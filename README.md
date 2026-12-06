@@ -58,6 +58,49 @@ Al terminar, `FiadoWeb.SiteUrl` es la dirección HTTPS del sitio y
 `FiadoApi.ApiUrl` la de la API. `GET <ApiUrl>/health` debe responder
 `{"status": "ok", "service": "fiado"}`.
 
+## Puesta en marcha con pey
+
+CDK crea tres contenedores de secretos con el marcador `PENDIENTE`. Los valores
+reales se cargan a mano y nunca pasan por el repositorio. El orden importa,
+porque cada API key de pey admite un solo webhook y su secreto se muestra una
+sola vez:
+
+1. Despliega (`npm run deploy`). Anota las salidas de `FiadoApi`.
+2. Carga la API key y la cuenta que recibe los cobros:
+   ```bash
+   aws secretsmanager put-secret-value --secret-id <PeyApiKeySecretArn> --secret-string "<API key>"
+   aws secretsmanager put-secret-value --secret-id <PeyBankAccountIdSecretArn> --secret-string "<bankAccountId>"
+   ```
+3. Registra `PeyWebhookUrl` en [portal.pey.mx/developers](https://portal.pey.mx/developers):
+   engrane de la API key, URL, "Crear Webhook".
+4. Carga el secreto que muestra el portal:
+   ```bash
+   aws secretsmanager put-secret-value --secret-id <PeyWebhookSecretArn> --secret-string "<secreto>"
+   ```
+
+Mientras el secreto del webhook siga en `PENDIENTE`, la ruta responde 503 y no
+guarda nada.
+
+### Primera prueba real
+
+No hay ambiente de pruebas en pey: cada QR es un cobro real. La Lambda
+`PeyOpsFunctionName` existe solo para esta prueba y no tiene ruta HTTP.
+
+```bash
+# Crea un QR de un centavo, vigente 6 minutos, y guarda la imagen
+aws lambda invoke --function-name <PeyOpsFunctionName> \
+  --cli-binary-format raw-in-base64-out \
+  --payload '{"action": "create_qr", "amountCents": 1}' qr.json
+
+# Si el aviso no llega, concilia contra pey con el peyQrId de qr.json
+aws lambda invoke --function-name <PeyOpsFunctionName> \
+  --cli-binary-format raw-in-base64-out \
+  --payload '{"action": "verify", "channel": "QR", "reference": "<peyQrId>"}' verify.json
+```
+
+El pago queda en la tabla como `PK = STORE#main`, `SK = PAY#<transactionId>`,
+una sola vez aunque el aviso se repita o se concilie después.
+
 ## Convenciones
 
 - Commits con [Conventional Commits](https://www.conventionalcommits.org/).
