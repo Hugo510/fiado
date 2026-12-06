@@ -1,0 +1,140 @@
+#!/usr/bin/env node
+// Entorno local de Fiado con un solo comando: npm run dev
+//
+//   1. Crea .env.local a partir de .env.example si no existe.
+//   2. Levanta DynamoDB Local con Docker y crea la tabla.
+//   3. Escribe web/public/config.json apuntando a la API local.
+//   4. Arranca la API local y Next.js, y los detiene juntos con Ctrl+C.
+//
+// Opciones: --no-web (solo API), --no-docker (DynamoDB Local ya está en marcha).
+import { spawn, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { ROOT, SERVICES, findPython, pythonEnv } from "./python.mjs";
+
+const flags = new Set(process.argv.slice(2));
+const WEB = path.join(ROOT, "web");
+const ENV_FILE = path.join(ROOT, ".env.local");
+const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+
+function log(message) {
+  console.log(`[dev] ${message}`);
+}
+
+function fail(message) {
+  console.error(`[dev] ${message}`);
+  process.exit(1);
+}
+
+function readEnv(file) {
+  const values = {};
+  for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/.exec(line);
+    if (match && !line.trim().startsWith("#")) values[match[1]] = match[2];
+  }
+  return values;
+}
+
+function waitForPort(port, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve, reject) => {
+    const attempt = () => {
+      const socket = net.connect({ port, host: "127.0.0.1" });
+      socket.once("connect", () => {
+        socket.destroy();
+        resolve();
+      });
+      socket.once("error", () => {
+        socket.destroy();
+        if (Date.now() > deadline) reject(new Error(`El puerto ${port} no respondió`));
+        else setTimeout(attempt, 500);
+      });
+    };
+    attempt();
+  });
+}
+
+// 1. Configuración local.
+if (!existsSync(ENV_FILE)) {
+  copyFileSync(path.join(ROOT, ".env.example"), ENV_FILE);
+  log("Creé .env.local a partir de .env.example (modo simulador).");
+}
+const env = readEnv(ENV_FILE);
+if (env.FIADO_ENV !== "local") fail("FIADO_ENV debe ser 'local' en .env.local.");
+const apiPort = Number(env.LOCAL_API_PORT || 8787);
+const webPort = Number(env.LOCAL_WEB_PORT || 3000);
+const dynamoPort = Number(new URL(env.AWS_ENDPOINT_URL_DYNAMODB).port || 8000);
+
+// 2. DynamoDB Local y su tabla.
+if (!flags.has("--no-docker")) {
+  log("Levantando DynamoDB Local con Docker...");
+  const compose = spawnSync("docker", ["compose", "up", "-d", "dynamodb"], {
+    cwd: ROOT,
+    stdio: "inherit",
+  });
+  if (compose.error || compose.status !== 0) {
+    fail("No pude ejecutar 'docker compose'. Abre Docker Desktop o usa --no-docker.");
+  }
+}
+await waitForPort(dynamoPort).catch((error) => fail(`DynamoDB Local: ${error.message}`));
+
+const python = findPython();
+const table = spawnSync(python, ["-m", "fiado_local.table"], {
+  cwd: SERVICES,
+  env: pythonEnv(),
+  stdio: "inherit",
+});
+if (table.status !== 0) fail("No pude crear la tabla. ¿Instalaste las dependencias de services/?");
+
+// 3. Configuración de la web: misma forma que el config.json que genera CDK.
+mkdirSync(path.join(WEB, "public"), { recursive: true });
+writeFileSync(
+  path.join(WEB, "public", "config.json"),
+  `${JSON.stringify(
+    {
+      apiUrl: `http://localhost:${apiPort}`,
+      region: "local",
+      userPoolId: "local",
+      userPoolClientId: "local",
+      authMode: "dev",
+    },
+    null,
+    2,
+  )}\n`,
+);
+
+// 4. Procesos de larga duración.
+const children = [];
+function start(name, command, args, options) {
+  const child = spawn(command, args, { stdio: "inherit", ...options });
+  child.on("exit", (code) => {
+    log(`${name} terminó (${code ?? "señal"}). Deteniendo el resto.`);
+    shutdown(code ?? 1);
+  });
+  children.push(child);
+}
+
+let stopping = false;
+function shutdown(code = 0) {
+  if (stopping) return;
+  stopping = true;
+  for (const child of children) child.kill();
+  process.exit(code);
+}
+process.on("SIGINT", () => shutdown(0));
+process.on("SIGTERM", () => shutdown(0));
+
+start("API", python, ["-m", "fiado_local.server"], { cwd: SERVICES, env: pythonEnv() });
+await waitForPort(apiPort).catch((error) => fail(`API local: ${error.message}`));
+
+if (!flags.has("--no-web")) {
+  if (!existsSync(path.join(WEB, "node_modules"))) fail("Falta 'npm ci' en web/.");
+  start("Web", npm, ["run", "dev", "--", "--port", String(webPort)], {
+    cwd: WEB,
+    shell: process.platform === "win32",
+  });
+  log(`Web en http://localhost:${webPort}`);
+}
+log(`API en http://localhost:${apiPort} (pagos: ${env.FIADO_PAYMENTS_MODE}). Ctrl+C para detener.`);
+log("Usuarios de desarrollo: 'Bearer dev-owner' y 'Bearer dev-employee'.");

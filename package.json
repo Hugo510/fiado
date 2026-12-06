@@ -1,0 +1,13 @@
+{
+  "name": "fiado",
+  "private": true,
+  "description": "Comandos del entorno local. Cada carpeta tiene sus propias dependencias.",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:api": "node scripts/dev.mjs --no-web",
+    "dev:down": "docker compose down",
+    "emit": "node scripts/py.mjs -m fiado_local.emit",
+    "invoke": "node scripts/py.mjs -m fiado_local.invoke",
+    "test:services": "node scripts/py.mjs -m pytest"
+  }
+}
