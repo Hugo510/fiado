@@ -67,7 +67,7 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Deuda | `STORE#<storeId>` | `DEBT#<debtId>` | `customerId`, concepto, monto en centavos, estado, quién la anotó, fechas |
 | Cobro | `STORE#<storeId>` | `CHARGE#<chargeId>` | `customerId`, lista de `debtId`, monto, canal, referencia de pey, estado, vigencia |
 | Pago | `STORE#<storeId>` | `PAY#<transactionId>` | `chargeId`, monto recibido, `datePaid`, `numRef`, tipo de evento |
-| Excepción | `STORE#<storeId>` | `EXC#<fecha>#<transactionId>` | motivo, monto, `chargeId` si se conoce, estado de conciliación |
+| Excepción | `STORE#<storeId>` | `EXC#<fecha>#<transactionId>` o `EXC#<fecha>#WH#<webhook-id>` | motivo, monto, `chargeId` si se conoce, estado de conciliación |
 | Evento de mostrador | `STORE#<storeId>` | `EVT#<fecha>#<id>` | tipo, nombre del cliente, `chargeId`; caduca solo |
 | Entrega de webhook | `WH#<webhook-id>` | `WH` | fecha de recepción; caduca sola |
 
@@ -167,7 +167,9 @@ Decisiones sobre esos campos:
 | Otro `transactionId` para un cobro ya pagado | Se guarda el pago y se abre una excepción "segundo pago". Ninguna deuda cambia. |
 | Monto distinto al esperado | Se guarda el pago y se abre una excepción. El cobro sigue pendiente. |
 | Cobro inexistente, vencido o cancelado | Se guarda el pago y se abre una excepción "pago sin cobro vigente". |
-| `apiKeyId` que no corresponde | Se rechaza y se registra. |
+| `apiKeyId` distinto al de la instalación | Se guarda el pago y se abre una excepción "apiKeyId ajeno". Ninguna deuda cambia. |
+| `storeId` de la metadata distinto al de la instalación | El pago se guarda bajo el negocio configurado y se abre una excepción. La llave del pago nunca depende de la metadata. |
+| Evento con firma válida pero mal formado | Responde 200, se guarda la entrega y se abre una excepción con el motivo, sin el cuerpo del aviso. |
 | Firma inválida | Se rechaza sin guardar el contenido. |
 
 El dinero de una excepción ya está en la cuenta del negocio. El sistema no lo devuelve: lo muestra al dueño para que lo arregle con su cliente.
@@ -237,7 +239,7 @@ Seis hitos, alineados con el cierre de postulación del 10 de diciembre y la ent
 | 1. Primer cobro real | Lunes 7 | Cliente de pey, ruta del webhook con verificación de firma, registro de entregas | Un QR de monto mínimo se paga desde una app bancaria y el webhook queda guardado una sola vez. |
 | 2. Dominio del fiado | Martes 8 | Clientes, deudas, cobros por los tres canales, transacción que salda | Anotar, cobrar y saldar funciona de punta a punta por la API. Pruebas unitarias del dominio en verde. |
 | 3. Pantallas y roles | Miércoles 9 | Inicio de sesión, vista de empleado, vista de dueño, aviso en mostrador | Dos dispositivos: el empleado ve "pagado" segundos después del pago y no ve montos acumulados. |
-| 4. Casos límite | Jueves 10 | Bandeja de excepciones, vigencias, doble toque, avisos repetidos | Los seis casos de la tabla de excepciones se reproducen y se resuelven sin intervención manual en la base. |
+| 4. Casos límite | Jueves 10 | Bandeja de excepciones, vigencias, doble toque, avisos repetidos | Los casos de la tabla de excepciones se reproducen y se resuelven sin intervención manual en la base. |
 | 5. Piloto y entrega | Viernes 11 y sábado 12 | Prueba con el negocio, cuenta de demostración, video, descripción e instrucciones | Demo pública accesible, video de menos de tres minutos con un cobro completo. |
 
 La postulación se envía el miércoles 9, sin esperar al cierre.
@@ -288,7 +290,7 @@ Trabaja por hitos y detente al terminar cada uno para que yo lo revise:
 1. Cliente de pey, ruta POST /webhooks/pey con verificación de firma e
    idempotencia por webhook-id y por transactionId.
 2. Dominio: clientes, deudas, cobros y la transacción que salda, con pruebas
-   unitarias que cubran los seis casos de la tabla de excepciones.
+   unitarias que cubran los casos de la tabla de excepciones.
 3. Aplicación web: inicio de sesión, vista de empleado, vista de dueño y
    aviso en mostrador.
 4. Bandeja de excepciones y vigencias.

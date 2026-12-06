@@ -50,8 +50,11 @@ Desde la raíz, ese comando:
 4. Arranca la API en `http://localhost:8787` y la web en `http://localhost:3000`.
 
 `Ctrl+C` detiene la API y la web. `npm run dev:down` apaga DynamoDB Local, que
-guarda en memoria: al apagarlo se pierden los datos. `npm run dev:api` arranca
-sin la web.
+guarda en memoria: al apagarlo se pierden los datos. Por eso, cuando
+`npm run dev` encuentra la base vacía y crea la tabla, también borra el estado
+del simulador de pey (`.local/pey-simulator.json`), para que no queden cobros
+sin contraparte. Si la tabla ya existía, el simulador se conserva.
+`npm run dev:api` arranca sin la web.
 
 ### Qué cambia entre local y AWS
 
@@ -98,8 +101,15 @@ npm run emit -- second-payment            # dos pagos del mismo QR
 npm run emit -- wrong-amount              # monto distinto al del cobro
 npm run emit -- unknown-charge            # cobro que no existe
 npm run emit -- foreign-api-key           # apiKeyId de otra llave
+npm run emit -- foreign-store             # metadata con otro storeId: se guarda bajo STORE_ID y abre excepción
+npm run emit -- malformed                 # firmado pero sin codiQrId: responde 200 y abre excepción
 npm run emit -- invalid-signature         # firmado con otro secreto: responde 401
 ```
+
+Un evento con firma válida que no se puede interpretar responde 200, porque
+reintentarlo no lo arreglaría: se guarda la entrega y se abre una excepción con
+el motivo (sin el cuerpo del aviso). Las excepciones viven en la tabla bajo
+`PK = STORE#<STORE_ID>` y `SK` que empieza con `EXC#`.
 
 Para crear un cobro y conciliarlo, igual que con `aws lambda invoke`:
 
@@ -218,6 +228,23 @@ sola vez:
 
 Mientras el secreto del webhook siga en `PENDIENTE`, la ruta responde 503 y no
 guarda nada.
+
+#### Formato del secreto del webhook
+
+pey no documenta el formato del secreto. El código no lo adivina:
+
+- Si empieza con `whsec_`, lo interpreta la librería de Standard Webhooks.
+- Si no trae prefijo, decide la configuración `PEY_WEBHOOK_SECRET_FORMAT`:
+  `base64` (valor por defecto, lo que marca el estándar) o `text` (el valor tal
+  cual).
+
+En AWS se cambia con el contexto de CDK y un nuevo despliegue:
+`npm run deploy -- -c peyWebhookSecretFormat=text`. En local, en `.env.local`.
+
+Si la firma falla, el registro `pey_webhook_invalid_signature` dice el motivo
+(encabezados, antigüedad o firma) y cómo se leyó el secreto, nunca su valor. Un
+secreto sin prefijo que no es base64 con el formato `base64` responde 503 y el
+registro `webhook_secret_not_configured` indica cambiar a `text`.
 
 ### Primera prueba real
 
