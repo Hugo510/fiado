@@ -1,0 +1,4 @@
+# Dependencias de las Lambdas que no vienen en el runtime de Python.
+# boto3 ya está en el runtime y no se empaqueta.
+standardwebhooks==1.4.2
+aws-lambda-powertools==3.41.0
