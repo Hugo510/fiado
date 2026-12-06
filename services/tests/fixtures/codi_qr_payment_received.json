@@ -1,0 +1,22 @@
+{
+  "type": "codi.qr.payment_received",
+  "transactionId": "01TXQRFICTICIA000000000001",
+  "codiQrId": "IDCFICTICIO0001",
+  "apiKeyId": "01APIKEYFICTICIA0000000001",
+  "bankAccountId": "01CUENTAFICTICIA0000000001",
+  "amount": 150.5,
+  "concept": "Fiado de prueba",
+  "datePaid": 1799999995,
+  "numRef": "1234567",
+  "metadata": {
+    "clabe": "000000000000000000",
+    "bankCode": 40012,
+    "accountType": 40,
+    "description": "Fiado de prueba",
+    "trackingKey": "0000000001",
+    "externalMetadata": {
+      "storeId": "tienda-demo",
+      "chargeId": "cobro-demo-qr"
+    }
+  }
+}

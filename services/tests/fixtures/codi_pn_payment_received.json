@@ -1,0 +1,19 @@
+{
+  "type": "codi.pn.payment_received",
+  "transactionId": "01TXPNFICTICIA000000000001",
+  "apiKeyId": "01APIKEYFICTICIA0000000001",
+  "amount": 100,
+  "concept": "Fiado de prueba",
+  "datePaid": 1799999990,
+  "numRef": "4567",
+  "metadata": {
+    "clabe": "000000000000000000",
+    "bankCode": 40012,
+    "accountType": 40,
+    "trackingKey": "0000000002",
+    "externalMetadata": {
+      "storeId": "tienda-demo",
+      "chargeId": "cobro-demo-pn"
+    }
+  }
+}

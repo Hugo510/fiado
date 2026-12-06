@@ -1,0 +1,32 @@
+{
+  "type": "payment_link.status_updated",
+  "apiKeyId": "01APIKEYFICTICIA0000000001",
+  "paymentLinkId": "01LINKFICTICIO000000000001",
+  "status": "PAID",
+  "clientReferenceId": "cobro-demo-link",
+  "remainingAmount": 0,
+  "transactions": [
+    {
+      "transactionId": "01TXLINKFICTICIA0000000001",
+      "paymentMethod": "CARD",
+      "datePaid": 1799999900,
+      "amount": 63.5,
+      "amountBreakdown": { "base": 60.0, "fee": 3.5 },
+      "applicationFee": null,
+      "metadata": {
+        "externalMetadata": { "storeId": "tienda-demo", "chargeId": "cobro-demo-link" }
+      }
+    },
+    {
+      "transactionId": "01TXLINKFICTICIA0000000002",
+      "paymentMethod": "CODI",
+      "datePaid": 1799999950,
+      "amount": 40,
+      "amountBreakdown": { "base": 40 },
+      "applicationFee": null,
+      "metadata": {
+        "externalMetadata": { "storeId": "tienda-demo", "chargeId": "cobro-demo-link" }
+      }
+    }
+  ]
+}

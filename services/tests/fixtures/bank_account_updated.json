@@ -1,0 +1,11 @@
+{
+  "type": "bank.account.updated",
+  "bankAccountId": "01CUENTAFICTICIA0000000001",
+  "name": "Abarrotes Ficticios SA de CV",
+  "ownerType": "API_KEY",
+  "ownerId": "01APIKEYFICTICIA0000000001",
+  "taxId": "XAXX010101000",
+  "codiStatus": "ACTIVE",
+  "clabe": "000000000000000000",
+  "entity": "BUSINESS"
+}
