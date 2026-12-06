@@ -12,6 +12,8 @@ export interface FiadoAppProps {
   readonly env?: Environment;
   /** Código Python de las Lambdas. Por defecto, services/src. */
   readonly servicesSourcePath?: string;
+  /** requirements.txt de la capa de Python. Por defecto, services/layer. */
+  readonly layerRequirementsPath?: string;
   /** Sitio compilado por Next.js. Por defecto, web/out. */
   readonly webAssetPath?: string;
 }
@@ -35,6 +37,9 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
     userPool: auth.userPool,
     userPoolClient: auth.webClient,
     servicesSourcePath: props.servicesSourcePath ?? path.join(REPO_ROOT, "services", "src"),
+    layerRequirementsPath:
+      props.layerRequirementsPath ?? path.join(REPO_ROOT, "services", "layer"),
+    storeId: contextString(app, "storeId") ?? "main",
   });
   const web = new WebStack(app, "FiadoWeb", {
     env,
@@ -45,4 +50,10 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
   });
 
   return { data, auth, api, web };
+}
+
+/** Lee configuración de `cdk.json` o de `-c clave=valor`. Vacío cuenta como ausente. */
+function contextString(app: App, key: string): string | undefined {
+  const value: unknown = app.node.tryGetContext(key);
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 }

@@ -13,7 +13,14 @@ function synth() {
   const servicesSourcePath = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-services-"));
   fs.writeFileSync(path.join(servicesSourcePath, "placeholder.py"), "");
 
-  const stacks = buildFiadoApp(new App(), { webAssetPath, servicesSourcePath });
+  const layerRequirementsPath = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-layer-"));
+  fs.writeFileSync(path.join(layerRequirementsPath, "requirements.txt"), "");
+
+  // Sin empaquetar: las pruebas no ejecutan pip ni tocan la red.
+  const app = new App({
+    context: { "aws:cdk:bundling-stacks": [] },
+  });
+  const stacks = buildFiadoApp(app, { webAssetPath, servicesSourcePath, layerRequirementsPath });
   return {
     stacks,
     data: Template.fromStack(stacks.data),
@@ -63,6 +70,70 @@ test("API: Lambda en Python, salud pública y ruta /api protegida con JWT", () =
   t.api.hasResourceProperties("AWS::ApiGatewayV2::Route", {
     RouteKey: "GET /api/health",
     AuthorizationType: "JWT",
+  });
+});
+
+test("API: el webhook es público, limitado en frecuencia y con capa de dependencias ARM64", () => {
+  t.api.hasResourceProperties("AWS::ApiGatewayV2::Route", {
+    RouteKey: "POST /webhooks/pey",
+    AuthorizationType: "NONE",
+  });
+  t.api.hasResourceProperties("AWS::ApiGatewayV2::Stage", {
+    StageName: "$default",
+    DefaultRouteSettings: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 40 },
+  });
+  t.api.hasResourceProperties("AWS::Lambda::LayerVersion", {
+    CompatibleArchitectures: ["arm64"],
+  });
+  t.api.hasResourceProperties("AWS::Lambda::Function", {
+    Handler: "fiado.entrypoints.webhook.handler",
+    Architectures: ["arm64"],
+    Layers: Match.anyValue(),
+  });
+});
+
+test("API: los secretos nacen con un marcador, nunca con un valor real", () => {
+  t.api.resourceCountIs("AWS::SecretsManager::Secret", 3);
+  t.api.allResourcesProperties("AWS::SecretsManager::Secret", { SecretString: "PENDIENTE" });
+});
+
+test("API: cada Lambda lee solo su secreto y el webhook solo escribe en la tabla", () => {
+  const template = t.api.toJSON() as {
+    Resources: Record<string, { Type: string; Properties: Record<string, unknown> }>;
+  };
+  const policyOf = (role: string) =>
+    JSON.stringify(
+      Object.entries(template.Resources)
+        .filter(([name, r]) => r.Type === "AWS::IAM::Policy" && name.startsWith(role))
+        .map(([, r]) => r.Properties.PolicyDocument),
+    );
+
+  const webhook = policyOf("WebhookFunctionServiceRole");
+  assert.match(webhook, /PeyWebhookSecret/);
+  assert.doesNotMatch(webhook, /PeyApiKey|PeyBankAccountId/);
+  assert.match(webhook, /dynamodb:PutItem/);
+  assert.doesNotMatch(webhook, /dynamodb:(\*|GetItem|Query|Scan|DeleteItem|UpdateItem)/);
+
+  const ops = policyOf("PeyOpsFunctionServiceRole");
+  assert.match(ops, /PeyApiKey/);
+  assert.match(ops, /PeyBankAccountId/);
+  assert.doesNotMatch(ops, /PeyWebhookSecret/);
+
+  assert.equal(policyOf("HealthFunctionServiceRole"), "[]");
+});
+
+test("API: el negocio llega como configuración y la cuenta de pey como secreto", () => {
+  const template = JSON.stringify(t.api.toJSON());
+  assert.doesNotMatch(template, /PEY_BANK_ACCOUNT_ID"/, "el bankAccountId no va en claro");
+  t.api.hasResourceProperties("AWS::Lambda::Function", {
+    Handler: "fiado.entrypoints.pey_ops.handler",
+    Environment: {
+      Variables: Match.objectLike({
+        STORE_ID: "main",
+        PEY_BANK_ACCOUNT_SECRET_ID: Match.anyValue(),
+        PEY_API_KEY_SECRET_ID: Match.anyValue(),
+      }),
+    },
   });
 });
 
