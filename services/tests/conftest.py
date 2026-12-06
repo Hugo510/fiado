@@ -52,6 +52,8 @@ def local_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> dict[str, str]:
 def dynamodb_table(local_env: dict[str, str]) -> Iterator[tuple[object, str]]:
     """Tabla real en DynamoDB Local, creada con el mismo script que usa el entorno local."""
     if not _reachable(DYNAMODB_LOCAL):
+        if os.environ.get("FIADO_REQUIRE_DYNAMODB"):
+            pytest.fail(f"DynamoDB Local no responde en {DYNAMODB_LOCAL}")
         pytest.skip(f"DynamoDB Local no responde en {DYNAMODB_LOCAL} (docker compose up -d)")
     import boto3
 

@@ -1,0 +1,85 @@
+name: CI
+
+# Protege el despliegue: cada PR debe pasar las pruebas de los tres paquetes
+# y sintetizar los cuatro stacks de CDK. No despliega nada ni usa credenciales.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  services:
+    name: Servicios (Python)
+    runs-on: ubuntu-latest
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:latest
+        ports:
+          - 8000:8000
+    defaults:
+      run:
+        working-directory: services
+    env:
+      # Sin DynamoDB Local las pruebas de integración fallan en vez de saltarse.
+      FIADO_REQUIRE_DYNAMODB: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: services/pyproject.toml
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest
+
+  web-infra:
+    name: Web e infraestructura
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            infra/package-lock.json
+      # pip construye la capa de dependencias de las Lambdas durante cdk synth.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Web - dependencias
+        run: npm ci
+        working-directory: web
+      - name: Web - lint
+        run: npm run lint
+        working-directory: web
+      - name: Web - pruebas del service worker
+        run: npm test
+        working-directory: web
+      - name: Web - compilación estática
+        run: npm run build
+        working-directory: web
+
+      - name: Infra - dependencias
+        run: npm ci
+        working-directory: infra
+      - name: Infra - tipos
+        run: npm run typecheck
+        working-directory: infra
+      - name: Infra - pruebas
+        run: npm test
+        working-directory: infra
+      - name: Infra - cdk synth
+        run: npm run synth
+        working-directory: infra
