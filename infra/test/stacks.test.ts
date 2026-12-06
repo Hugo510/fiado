@@ -164,3 +164,86 @@ test("Dependencias: API depende de Datos e Identidad; Web, de API e Identidad", 
   assert.deepEqual(names(t.stacks.api), ["FiadoAuth", "FiadoData"]);
   assert.deepEqual(names(t.stacks.web), ["FiadoApi", "FiadoAuth"]);
 });
+
+// --- Paridad con el entorno local ------------------------------------------------
+// El entorno local describe la tabla y las rutas en services/local/*.json. Estas
+// pruebas fallan si CDK y local dejan de coincidir.
+
+const LOCAL = path.resolve(__dirname, "..", "..", "services", "local");
+const readJson = (name: string) => JSON.parse(fs.readFileSync(path.join(LOCAL, name), "utf8"));
+
+test("Local: la tabla de DynamoDB Local tiene las llaves, índices y TTL de CDK", () => {
+  const schema = readJson("table.json");
+  const keySchema = (partitionKey: string, sortKey?: string) => [
+    { AttributeName: partitionKey, KeyType: "HASH" },
+    ...(sortKey ? [{ AttributeName: sortKey, KeyType: "RANGE" }] : []),
+  ];
+  const [table] = Object.values(t.data.findResources("AWS::DynamoDB::GlobalTable"));
+  const properties = table.Properties;
+
+  assert.deepEqual(properties.KeySchema, keySchema(schema.partitionKey, schema.sortKey));
+  assert.equal(properties.TimeToLiveSpecification.AttributeName, schema.timeToLiveAttribute);
+  assert.deepEqual(
+    properties.GlobalSecondaryIndexes.map(
+      (index: { IndexName: string; KeySchema: unknown; Projection: unknown }) => ({
+        indexName: index.IndexName,
+        keySchema: index.KeySchema,
+        projection: index.Projection,
+      }),
+    ),
+    schema.globalSecondaryIndexes.map(
+      (index: { indexName: string; partitionKey: string; sortKey?: string }) => ({
+        indexName: index.indexName,
+        keySchema: keySchema(index.partitionKey, index.sortKey),
+        projection: { ProjectionType: "ALL" },
+      }),
+    ),
+  );
+});
+
+test("Local: el servidor de desarrollo expone las mismas rutas, handlers y protección que CDK", () => {
+  const template = t.api.toJSON() as {
+    Resources: Record<string, { Type: string; Properties: Record<string, any> }>;
+  };
+  const resources = template.Resources;
+  const handlerOf = (route: { Properties: Record<string, any> }) => {
+    const integrationId = route.Properties.Target["Fn::Join"][1][1].Ref as string;
+    const functionId = resources[integrationId].Properties.IntegrationUri["Fn::GetAtt"][0];
+    return resources[functionId].Properties.Handler as string;
+  };
+  const deployed = Object.fromEntries(
+    Object.values(resources)
+      .filter((resource) => resource.Type === "AWS::ApiGatewayV2::Route")
+      .map((route) => [
+        route.Properties.RouteKey,
+        { handler: handlerOf(route), auth: route.Properties.AuthorizationType === "JWT" },
+      ]),
+  );
+
+  assert.deepEqual(deployed, readJson("routes.json"));
+});
+
+test("Web: el config.json local de desarrollo no se sube al bucket", () => {
+  const webOut = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-web-config-"));
+  fs.writeFileSync(path.join(webOut, "index.html"), "<!doctype html>");
+  fs.writeFileSync(path.join(webOut, "config.json"), '{"apiUrl":"http://localhost:8787"}');
+  const app = new App({ outdir: fs.mkdtempSync(path.join(os.tmpdir(), "fiado-cdk-")) });
+  app.node.setContext("aws:cdk:bundling-stacks", []);
+  const layer = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-layer-"));
+  fs.writeFileSync(path.join(layer, "requirements.txt"), "");
+  buildFiadoApp(app, {
+    webAssetPath: webOut,
+    servicesSourcePath: layer,
+    layerRequirementsPath: layer,
+  });
+
+  const assembly = app.synth();
+  const staged = fs
+    .readdirSync(assembly.directory)
+    .filter((name) => name.startsWith("asset."))
+    .map((name) => path.join(assembly.directory, name))
+    .filter((dir) => fs.statSync(dir).isDirectory() && fs.existsSync(path.join(dir, "index.html")));
+
+  assert.equal(staged.length, 1);
+  assert.equal(fs.existsSync(path.join(staged[0], "config.json")), false);
+});
