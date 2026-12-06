@@ -19,12 +19,13 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "local", "."]
+markers = ["integration: necesita DynamoDB Local en marcha"]
 testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests"]
+src = ["src", "local", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

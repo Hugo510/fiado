@@ -115,10 +115,9 @@ class PeyClient:
         generate_image: bool = False,
     ) -> QrCharge:
         # Un QR sin vigencia no expira y puede pagarse varias veces: siempre lleva una.
-        _require_expiration(expiration_seconds)
-        _require_positive(amount_cents)
-        if len(concept) > MAX_QR_CONCEPT_LENGTH:
-            raise ValueError(f"El concepto del QR admite hasta {MAX_QR_CONCEPT_LENGTH} caracteres")
+        require_expiration(expiration_seconds)
+        require_positive(amount_cents)
+        require_qr_concept(concept)
         payload: dict[str, Any] = {
             "amount": _pesos(amount_cents),
             "concept": concept,
@@ -145,10 +144,9 @@ class PeyClient:
         metadata: ChargeMetadata,
         bank_account_id: str | None = None,
     ) -> PushCharge:
-        _require_expiration(expiration_seconds)
-        _require_positive(amount_cents)
-        if not (phone_number.isascii() and phone_number.isdigit() and len(phone_number) == 10):
-            raise ValueError("El celular debe tener exactamente 10 dígitos")
+        require_expiration(expiration_seconds)
+        require_positive(amount_cents)
+        require_phone_number(phone_number)
         payload: dict[str, Any] = {
             "amount": _pesos(amount_cents),
             "phoneNumber": phone_number,
@@ -172,10 +170,8 @@ class PeyClient:
         back_url: str,
         metadata: ChargeMetadata,
     ) -> PaymentLink:
-        _require_positive(amount_cents)
-        for url in (success_url, back_url):
-            if not url.startswith("https://"):
-                raise ValueError("successUrl y backUrl deben ser HTTPS")
+        require_positive(amount_cents)
+        require_https(success_url, back_url)
         payload = {
             "amount": _pesos(amount_cents),
             "successUrl": success_url,
@@ -278,12 +274,28 @@ def _pesos(amount_cents: int) -> float:
     return float(cents_to_pesos(amount_cents))
 
 
-def _require_positive(amount_cents: int) -> None:
+def require_positive(amount_cents: int) -> None:
     if isinstance(amount_cents, bool) or not isinstance(amount_cents, int) or amount_cents <= 0:
         raise ValueError("El monto debe ser un entero de centavos mayor a cero")
 
 
-def _require_expiration(expiration_seconds: int) -> None:
+def require_qr_concept(concept: str) -> None:
+    if len(concept) > MAX_QR_CONCEPT_LENGTH:
+        raise ValueError(f"El concepto del QR admite hasta {MAX_QR_CONCEPT_LENGTH} caracteres")
+
+
+def require_phone_number(phone_number: str) -> None:
+    if not (phone_number.isascii() and phone_number.isdigit() and len(phone_number) == 10):
+        raise ValueError("El celular debe tener exactamente 10 dígitos")
+
+
+def require_https(*urls: str) -> None:
+    for url in urls:
+        if not url.startswith("https://"):
+            raise ValueError("successUrl y backUrl deben ser HTTPS")
+
+
+def require_expiration(expiration_seconds: int) -> None:
     if expiration_seconds < MIN_EXPIRATION_SECONDS:
         raise ValueError(f"La vigencia mínima es de {MIN_EXPIRATION_SECONDS} segundos")
 

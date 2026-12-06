@@ -13,16 +13,12 @@ import time
 import uuid
 from typing import Any
 
-import boto3
 from aws_lambda_powertools import Logger
 
 from fiado.application.ports import ChargeMetadata
-from fiado.application.record_payments import RecordPeyPayments
-from fiado.application.verify_payment import VerifyPeyPayment
 from fiado.domain.payments import Channel
-from fiado.infrastructure.dynamodb_payment_inbox import DynamoDbPaymentInbox
-from fiado.infrastructure.pey_client import MIN_EXPIRATION_SECONDS, PeyClient, PeyError
-from fiado.infrastructure.secrets import SecretsManagerSecret
+from fiado.entrypoints import bootstrap
+from fiado.infrastructure.pey_client import MIN_EXPIRATION_SECONDS, PeyError
 
 logger = Logger(service="fiado-pey-ops")
 
@@ -30,13 +26,12 @@ MAX_AMOUNT_CENTS = 1000
 
 
 def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
-    client = PeyClient(api_key=SecretsManagerSecret(os.environ["PEY_API_KEY_SECRET_ID"]))
     try:
         action = event.get("action")
         if action == "create_qr":
-            return _create_qr(client, event)
+            return _create_qr(event)
         if action == "verify":
-            return _verify(client, event)
+            return _verify(event)
         raise ValueError("action debe ser create_qr o verify")
     except PeyError as error:
         logger.error(
@@ -50,19 +45,18 @@ def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
         raise
 
 
-def _create_qr(client: PeyClient, event: dict[str, Any]) -> dict[str, Any]:
+def _create_qr(event: dict[str, Any]) -> dict[str, Any]:
     amount_cents = event.get("amountCents", 1)
     if type(amount_cents) is not int or not 0 < amount_cents <= MAX_AMOUNT_CENTS:
         raise ValueError(f"amountCents debe ser un entero entre 1 y {MAX_AMOUNT_CENTS}")
 
     charge_id = f"prueba-{uuid.uuid4().hex[:12]}"
-    bank_account_id = SecretsManagerSecret(os.environ["PEY_BANK_ACCOUNT_SECRET_ID"])()
-    qr = client.create_qr(
+    qr = bootstrap.pey_gateway().create_qr(
         amount_cents=amount_cents,
         concept="Prueba Fiado",
         expiration_seconds=MIN_EXPIRATION_SECONDS,
         metadata=ChargeMetadata(store_id=os.environ["STORE_ID"], charge_id=charge_id),
-        bank_account_id=bank_account_id,
+        bank_account_id=bootstrap.bank_account_id()(),
         generate_image=bool(event.get("generateImage", True)),
     )
     logger.info("qr_created", extra={"charge_id": charge_id, "pey_qr_id": qr.id})
@@ -76,19 +70,8 @@ def _create_qr(client: PeyClient, event: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _verify(client: PeyClient, event: dict[str, Any]) -> dict[str, Any]:
-    use_case = VerifyPeyPayment(
-        pey=client,
-        recorder=RecordPeyPayments(
-            inbox=DynamoDbPaymentInbox(
-                client=boto3.client("dynamodb"), table_name=os.environ["TABLE_NAME"]
-            ),
-            default_store_id=os.environ["STORE_ID"],
-            clock=lambda: int(time.time()),
-        ),
-        sleep=time.sleep,
-    )
-    result = use_case.execute(
+def _verify(event: dict[str, Any]) -> dict[str, Any]:
+    result = bootstrap.verify_pey_payment().execute(
         channel=Channel(str(event.get("channel", "QR")).upper()),
         reference=str(event["reference"]),
     )

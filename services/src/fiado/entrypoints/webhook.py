@@ -6,18 +6,12 @@ No llama a pey ni registra el cuerpo recibido, solo identificadores.
 
 import base64
 import json
-import os
-import time
-from functools import cache
 from typing import Any
 
 from aws_lambda_powertools import Logger
 
-from fiado.application.receive_pey_webhook import (
-    ReceivePeyWebhook,
-    WebhookResult,
-    WebhookStatus,
-)
+from fiado.application.receive_pey_webhook import WebhookResult, WebhookStatus
+from fiado.entrypoints import bootstrap
 from fiado.infrastructure.secrets import SecretNotConfigured
 
 logger = Logger(service="fiado-webhook")
@@ -33,31 +27,8 @@ _HTTP_STATUS = {
 }
 
 
-@cache
-def _use_case() -> ReceivePeyWebhook:
-    # Los adaptadores se importan aquí para que las pruebas del handler no
-    # necesiten boto3 ni credenciales.
-    import boto3
-
-    from fiado.application.record_payments import RecordPeyPayments
-    from fiado.infrastructure.dynamodb_payment_inbox import DynamoDbPaymentInbox
-    from fiado.infrastructure.secrets import SecretsManagerSecret
-    from fiado.infrastructure.webhook_verifier import StandardWebhooksVerifier
-
-    return ReceivePeyWebhook(
-        verifier=StandardWebhooksVerifier(SecretsManagerSecret(os.environ["WEBHOOK_SECRET_ID"])),
-        recorder=RecordPeyPayments(
-            inbox=DynamoDbPaymentInbox(
-                client=boto3.client("dynamodb"), table_name=os.environ["TABLE_NAME"]
-            ),
-            default_store_id=os.environ["STORE_ID"],
-            clock=lambda: int(time.time()),
-        ),
-    )
-
-
 def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
-    return handle(event, _use_case)
+    return handle(event, bootstrap.receive_pey_webhook)
 
 
 def handle(event: dict[str, Any], use_case_factory: Any) -> dict[str, Any]:
