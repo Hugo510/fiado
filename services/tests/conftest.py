@@ -1,0 +1,63 @@
+"""Configuración común de las pruebas. Todo corre con datos ficticios."""
+
+import os
+import socket
+import uuid
+from collections.abc import Iterator
+from urllib.parse import urlsplit
+
+import pytest
+
+from tests.fakes import FAKE_WEBHOOK_SECRET
+
+DYNAMODB_LOCAL = os.environ.get("FIADO_TEST_DYNAMODB_ENDPOINT", "http://localhost:8000")
+
+
+def _reachable(url: str) -> bool:
+    parts = urlsplit(url)
+    try:
+        with socket.create_connection((parts.hostname, parts.port or 80), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+@pytest.fixture
+def local_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> dict[str, str]:
+    """Entorno local completo, con simulador y una tabla propia de la prueba."""
+    values = {
+        "FIADO_ENV": "local",
+        "FIADO_PAYMENTS_MODE": "simulator",
+        "STORE_ID": "tienda-demo",
+        "TABLE_NAME": f"fiado-test-{uuid.uuid4().hex[:12]}",
+        "AWS_ENDPOINT_URL_DYNAMODB": DYNAMODB_LOCAL,
+        "AWS_DEFAULT_REGION": "us-east-1",
+        "AWS_ACCESS_KEY_ID": "local",
+        "AWS_SECRET_ACCESS_KEY": "local",
+        "PEY_WEBHOOK_SECRET": FAKE_WEBHOOK_SECRET,
+        "PEY_SIMULATOR_STATE": str(tmp_path / "pey-simulator.json"),
+    }
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+
+    from fiado.entrypoints import bootstrap
+
+    bootstrap.reset()
+    yield values
+    bootstrap.reset()
+
+
+@pytest.fixture
+def dynamodb_table(local_env: dict[str, str]) -> Iterator[tuple[object, str]]:
+    """Tabla real en DynamoDB Local, creada con el mismo script que usa el entorno local."""
+    if not _reachable(DYNAMODB_LOCAL):
+        pytest.skip(f"DynamoDB Local no responde en {DYNAMODB_LOCAL} (docker compose up -d)")
+    import boto3
+
+    from fiado_local.table import ensure_table
+
+    client = boto3.client("dynamodb")
+    ensure_table(client, local_env["TABLE_NAME"])
+    yield client, local_env["TABLE_NAME"]
+    client.delete_table(TableName=local_env["TABLE_NAME"])

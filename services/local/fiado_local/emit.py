@@ -1,0 +1,227 @@
+"""Emite webhooks firmados contra la API local, como los enviaría pey.
+
+Usa el simulador para crear y "pagar" cobros, firma cada aviso con Standard
+Webhooks y el secreto de prueba de `.env.local`, y lo envía a
+POST /webhooks/pey. La verificación de firma del servidor no se desactiva.
+
+    python -m fiado_local.emit normal                 # pago de un QR nuevo
+    python -m fiado_local.emit normal --event pn      # qr | pn | link | bank
+    python -m fiado_local.emit normal --reference ID  # paga un cobro ya creado
+    python -m fiado_local.emit duplicate              # mismo webhook-id dos veces
+    python -m fiado_local.emit second-payment         # dos pagos del mismo QR
+    python -m fiado_local.emit wrong-amount           # monto distinto al del cobro
+    python -m fiado_local.emit unknown-charge         # cobro que no existe
+    python -m fiado_local.emit foreign-api-key        # apiKeyId de otra llave
+    python -m fiado_local.emit invalid-signature      # firmado con otro secreto
+"""
+
+import argparse
+import base64
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from standardwebhooks.webhooks import Webhook
+
+from fiado.application.ports import ChargeMetadata
+from fiado.infrastructure.pey_simulator import SimulatedPeyGateway
+from fiado_local.env import load_env, require_local
+
+CASES = (
+    "normal",
+    "duplicate",
+    "second-payment",
+    "wrong-amount",
+    "unknown-charge",
+    "foreign-api-key",
+    "invalid-signature",
+)
+EVENTS = ("qr", "pn", "link", "bank")
+DEFAULT_AMOUNT_CENTS = 15050
+FOREIGN_API_KEY_ID = "01LLAVEAJENAFICTICIA000001"
+# Secreto distinto al configurado, para el caso de firma inválida.
+WRONG_SECRET = "whsec_" + base64.b64encode(b"otro-secreto-ficticio-de-prueba!").decode()
+
+
+@dataclass(frozen=True, slots=True)
+class Delivery:
+    """Un aviso listo para enviar."""
+
+    event: dict[str, Any]
+    webhook_id: str
+    secret: str
+    note: str
+
+
+@dataclass(frozen=True, slots=True)
+class Sent:
+    note: str
+    webhook_id: str
+    status: int
+    body: str
+
+
+def _webhook_id() -> str:
+    return f"msg_sim_{uuid.uuid4().hex[:16]}"
+
+
+def _create(simulator: SimulatedPeyGateway, kind: str, amount_cents: int, store_id: str) -> str:
+    metadata = ChargeMetadata(store_id=store_id, charge_id=f"cobro-sim-{uuid.uuid4().hex[:8]}")
+    if kind == "pn":
+        return simulator.create_push(
+            amount_cents=amount_cents,
+            phone_number="5500000000",
+            concept="Fiado simulado",
+            expiration_seconds=360,
+            metadata=metadata,
+        ).transaction_id
+    if kind == "link":
+        return simulator.create_payment_link(
+            amount_cents=amount_cents,
+            success_url="https://fiado.example/ok",
+            back_url="https://fiado.example/volver",
+            metadata=metadata,
+        ).id
+    return simulator.create_qr(
+        amount_cents=amount_cents,
+        concept="Fiado simulado",
+        expiration_seconds=360,
+        metadata=metadata,
+    ).id
+
+
+def _bank_event() -> dict[str, Any]:
+    return {
+        "type": "bank.account.updated",
+        "bankAccountId": "01CUENTASIMULADA0000000001",
+        "name": "Abarrotes Ficticios SA de CV",
+        "ownerType": "API_KEY",
+        "ownerId": "01SIMULADORAPIKEY000000001",
+        "codiStatus": "ACTIVE",
+        "clabe": "000000000000000000",
+        "entity": "BUSINESS",
+    }
+
+
+def build_deliveries(
+    case: str,
+    *,
+    simulator: SimulatedPeyGateway,
+    secret: str,
+    store_id: str,
+    event: str = "qr",
+    reference: str | None = None,
+    amount_cents: int = DEFAULT_AMOUNT_CENTS,
+) -> list[Delivery]:
+    """Arma los avisos de un caso. Crea en el simulador los cobros que hagan falta."""
+    if case not in CASES:
+        raise ValueError(f"Caso desconocido: {case}")
+
+    def charge(kind: str = "qr") -> str:
+        return reference or _create(simulator, kind, amount_cents, store_id)
+
+    if case == "normal":
+        if event == "bank":
+            return [Delivery(_bank_event(), _webhook_id(), secret, "cuenta bancaria activa")]
+        return [
+            Delivery(simulator.pay(charge(event)), _webhook_id(), secret, f"pago normal ({event})")
+        ]
+
+    if case == "duplicate":
+        delivery = Delivery(simulator.pay(charge()), _webhook_id(), secret, "primera entrega")
+        repeated = Delivery(delivery.event, delivery.webhook_id, secret, "misma entrega otra vez")
+        return [delivery, repeated]
+
+    if case == "second-payment":
+        qr = charge()
+        return [
+            Delivery(simulator.pay(qr), _webhook_id(), secret, "primer pago del QR"),
+            Delivery(simulator.pay(qr), _webhook_id(), secret, "segundo pago del mismo QR"),
+        ]
+
+    if case == "wrong-amount":
+        qr = charge()
+        paid = simulator.pay(qr, amount_cents=amount_cents + 100)
+        return [Delivery(paid, _webhook_id(), secret, "monto distinto al esperado")]
+
+    if case == "unknown-charge":
+        paid = simulator.pay(_create(simulator, "qr", amount_cents, store_id))
+        paid["codiQrId"] = f"SIMQRINEXISTENTE{uuid.uuid4().hex[:8].upper()}"
+        paid["metadata"]["externalMetadata"]["chargeId"] = "cobro-que-no-existe"
+        return [Delivery(paid, _webhook_id(), secret, "cobro inexistente")]
+
+    if case == "foreign-api-key":
+        paid = simulator.pay(charge())
+        paid["apiKeyId"] = FOREIGN_API_KEY_ID
+        return [Delivery(paid, _webhook_id(), secret, "apiKeyId ajeno")]
+
+    paid = simulator.pay(charge())
+    return [Delivery(paid, _webhook_id(), WRONG_SECRET, "firma inválida")]
+
+
+def sign(delivery: Delivery) -> tuple[bytes, dict[str, str]]:
+    body = json.dumps(delivery.event)
+    now = datetime.now(tz=UTC)
+    return body.encode("utf-8"), {
+        "content-type": "application/json",
+        "webhook-id": delivery.webhook_id,
+        "webhook-timestamp": str(int(now.timestamp())),
+        "webhook-signature": Webhook(delivery.secret).sign(delivery.webhook_id, now, body),
+    }
+
+
+def send(delivery: Delivery, url: str) -> Sent:
+    body, headers = sign(delivery)
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
+            status, text = response.status, response.read().decode("utf-8")
+    except urllib.error.HTTPError as error:
+        status, text = error.code, error.read().decode("utf-8")
+    except urllib.error.URLError as error:
+        raise SystemExit(
+            f"No hay respuesta en {url}. ¿Está en marcha la API local (npm run dev)?"
+        ) from error
+    return Sent(delivery.note, delivery.webhook_id, status, text)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Emite webhooks firmados contra la API local.")
+    parser.add_argument("case", choices=CASES)
+    parser.add_argument("--event", choices=EVENTS, default="qr")
+    parser.add_argument("--reference", help="Cobro existente en el simulador")
+    parser.add_argument("--amount-cents", type=int, default=DEFAULT_AMOUNT_CENTS)
+    parser.add_argument("--url", help="Por defecto, la API local")
+    arguments = parser.parse_args()
+
+    load_env()
+    require_local()
+    port = os.environ.get("LOCAL_API_PORT", "8787")
+    url = arguments.url or f"http://localhost:{port}/webhooks/pey"
+    simulator = SimulatedPeyGateway(
+        state_path=Path(os.environ["PEY_SIMULATOR_STATE"]), clock=lambda: int(time.time())
+    )
+    deliveries = build_deliveries(
+        arguments.case,
+        simulator=simulator,
+        secret=os.environ["PEY_WEBHOOK_SECRET"],
+        store_id=os.environ["STORE_ID"],
+        event=arguments.event,
+        reference=arguments.reference,
+        amount_cents=arguments.amount_cents,
+    )
+    for delivery in deliveries:
+        sent = send(delivery, url)
+        reference = delivery.event.get("codiQrId") or delivery.event.get("paymentLinkId") or ""
+        print(f"{sent.note}: HTTP {sent.status} {sent.body}  [{sent.webhook_id}] {reference}")
+
+
+if __name__ == "__main__":
+    main()

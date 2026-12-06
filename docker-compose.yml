@@ -1,0 +1,7 @@
+# Solo para desarrollo local. En AWS la tabla la crea CDK (infra/lib/data-stack.ts).
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:latest
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-inMemory"]
+    ports:
+      - "127.0.0.1:8000:8000"

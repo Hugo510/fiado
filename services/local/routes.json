@@ -1,0 +1,5 @@
+{
+  "GET /health": { "handler": "fiado.entrypoints.health.handler", "auth": false },
+  "GET /api/health": { "handler": "fiado.entrypoints.health.handler", "auth": true },
+  "POST /webhooks/pey": { "handler": "fiado.entrypoints.webhook.handler", "auth": false }
+}

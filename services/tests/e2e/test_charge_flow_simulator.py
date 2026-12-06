@@ -1,0 +1,173 @@
+"""Flujo de cobro de punta a punta en local, con el simulador de pey.
+
+Levanta el servidor HTTP de desarrollo contra DynamoDB Local y recorre el
+camino real: crear el cobro, recibir el webhook firmado por HTTP, guardarlo una
+sola vez y conciliar. Nada se sustituye por dobles salvo pey.
+"""
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from fiado.infrastructure.pey_simulator import SimulatedPeyGateway
+from fiado_local.emit import CASES, build_deliveries, send
+from fiado_local.invoke import invoke
+from fiado_local.server import create_server, load_routes
+from tests.fakes import FAKE_NOW, FAKE_WEBHOOK_SECRET
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def api(dynamodb_table, local_env):
+    server = create_server(port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def simulator(local_env) -> SimulatedPeyGateway:
+    return SimulatedPeyGateway(
+        state_path=Path(local_env["PEY_SIMULATOR_STATE"]), clock=lambda: FAKE_NOW
+    )
+
+
+def _get(url: str, token: str | None = None) -> tuple[int, dict]:
+    headers = {"authorization": f"Bearer {token}"} if token else {}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers)) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
+def _payments(dynamodb_table) -> dict[str, dict]:
+    client, table = dynamodb_table
+    items = client.scan(TableName=table, ConsistentRead=True)["Items"]
+    return {i["transactionId"]["S"]: i for i in items if i["SK"]["S"].startswith("PAY#")}
+
+
+def _emit(case: str, api: str, simulator: SimulatedPeyGateway, **kwargs):
+    deliveries = build_deliveries(
+        case, simulator=simulator, secret=FAKE_WEBHOOK_SECRET, store_id="tienda-demo", **kwargs
+    )
+    return [send(delivery, f"{api}/webhooks/pey") for delivery in deliveries], deliveries
+
+
+def test_las_rutas_locales_responden_y_las_protegidas_piden_usuario(api) -> None:
+    assert _get(f"{api}/health") == (200, {"status": "ok", "service": "fiado"})
+    assert _get(f"{api}/api/health")[0] == 401
+    assert _get(f"{api}/api/health", "token-inventado")[0] == 401
+    assert _get(f"{api}/api/health", "dev-owner")[0] == 200
+    assert _get(f"{api}/api/health", "dev-employee")[0] == 200
+    assert _get(f"{api}/no-existe")[0] == 404
+    assert set(load_routes()) == {"GET /health", "GET /api/health", "POST /webhooks/pey"}
+
+
+def test_cobro_con_qr_pago_webhook_y_conciliacion(api, simulator, dynamodb_table) -> None:
+    # 1. Se crea el cobro por el mismo handler que en AWS.
+    qr = invoke("pey_ops", {"action": "create_qr", "amountCents": 250})
+    assert qr["peyQrId"].startswith("SIMQR")
+
+    # 2. El cliente "paga" y pey avisa con un webhook firmado.
+    [sent], [delivery] = _emit("normal", api, simulator, reference=qr["peyQrId"])
+    assert (sent.status, json.loads(sent.body)) == (200, {"status": "RECORDED"})
+
+    # 3. El pago quedó guardado una vez, con el monto en centavos y su cobro.
+    payments = _payments(dynamodb_table)
+    assert list(payments) == [delivery.event["transactionId"]]
+    [payment] = payments.values()
+    assert payment["amountCents"] == {"N": "250"}
+    assert payment["chargeId"] == {"S": qr["chargeId"]}
+    assert payment["peyReference"] == {"S": qr["peyQrId"]}
+    assert payment["source"] == {"S": "WEBHOOK"}
+
+    # 4. Verificar el pago después no cambia nada.
+    verified = invoke("pey_ops", {"action": "verify", "channel": "QR", "reference": qr["peyQrId"]})
+    assert verified["paidTransactions"] == 1
+    assert verified["recorded"] == []
+    assert verified["alreadyRecorded"] == [delivery.event["transactionId"]]
+    assert len(_payments(dynamodb_table)) == 1
+
+
+def test_sin_webhook_la_conciliacion_registra_el_pago(api, simulator, dynamodb_table) -> None:
+    qr = invoke("pey_ops", {"action": "create_qr", "amountCents": 100})
+    paid = simulator.pay(qr["peyQrId"])
+
+    verified = invoke("pey_ops", {"action": "verify", "channel": "QR", "reference": qr["peyQrId"]})
+
+    assert verified["recorded"] == [paid["transactionId"]]
+    [payment] = _payments(dynamodb_table).values()
+    assert payment["source"] == {"S": "RECONCILIATION"}
+
+
+@pytest.mark.parametrize("event", ["qr", "pn", "link", "bank"])
+def test_los_cuatro_eventos_se_aceptan(api, simulator, dynamodb_table, event: str) -> None:
+    [sent], _ = _emit("normal", api, simulator, event=event)
+
+    assert sent.status == 200
+    assert json.loads(sent.body)["status"] == ("IGNORED" if event == "bank" else "RECORDED")
+    assert len(_payments(dynamodb_table)) == (0 if event == "bank" else 1)
+
+
+def test_webhook_duplicado_se_guarda_una_vez(api, simulator, dynamodb_table) -> None:
+    sent, _ = _emit("duplicate", api, simulator)
+
+    assert [json.loads(s.body)["status"] for s in sent] == ["RECORDED", "DUPLICATE"]
+    assert [s.status for s in sent] == [200, 200]
+    assert len(_payments(dynamodb_table)) == 1
+
+
+def test_segundo_pago_del_mismo_qr_son_dos_pagos(api, simulator, dynamodb_table) -> None:
+    sent, deliveries = _emit("second-payment", api, simulator)
+
+    assert [json.loads(s.body)["status"] for s in sent] == ["RECORDED", "RECORDED"]
+    payments = _payments(dynamodb_table)
+    assert len(payments) == 2
+    assert len({p["peyReference"]["S"] for p in payments.values()}) == 1
+
+
+def test_monto_distinto_se_guarda_con_el_monto_recibido(api, simulator, dynamodb_table) -> None:
+    [sent], _ = _emit("wrong-amount", api, simulator, amount_cents=5000)
+
+    assert sent.status == 200
+    [payment] = _payments(dynamodb_table).values()
+    assert payment["amountCents"] == {"N": "5100"}
+
+
+@pytest.mark.parametrize("case", ["unknown-charge", "foreign-api-key"])
+def test_casos_que_el_hito_2_convertira_en_excepciones_ya_se_guardan(
+    api, simulator, dynamodb_table, case: str
+) -> None:
+    [sent], [delivery] = _emit(case, api, simulator)
+
+    assert sent.status == 200
+    [payment] = _payments(dynamodb_table).values()
+    assert payment["apiKeyId"] == {"S": delivery.event["apiKeyId"]}
+
+
+def test_firma_invalida_se_rechaza_y_no_guarda_nada(api, simulator, dynamodb_table) -> None:
+    [sent], _ = _emit("invalid-signature", api, simulator)
+
+    assert (sent.status, json.loads(sent.body)) == (401, {"status": "INVALID_SIGNATURE"})
+    client, table = dynamodb_table
+    assert client.scan(TableName=table, ConsistentRead=True)["Items"] == []
+
+
+def test_el_emisor_cubre_todos_los_casos_pedidos() -> None:
+    assert set(CASES) == {
+        "normal",
+        "duplicate",
+        "second-payment",
+        "wrong-amount",
+        "unknown-charge",
+        "foreign-api-key",
+        "invalid-signature",
+    }

@@ -14,3 +14,8 @@ __pycache__/
 # CDK
 cdk.out/
 cdk.context.json
+
+# Entorno local
+.local/
+web/public/config.json
+!.env.example
