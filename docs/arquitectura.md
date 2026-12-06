@@ -1,0 +1,300 @@
+# Arquitectura en AWS: libreta de fiado con cobro CoDi
+
+Dec 5, 2026 · Equipo AMIR
+
+La libreta de fiado se construye sobre el stack que exigen los bounties de pey, de modo que sirva igual para los premios generales: todo se despliega con AWS CDK, la API corre en Lambda con Python detrás de API Gateway y los datos viven en DynamoDB. Este documento es la especificación para implementarla en Claude Code.
+
+## Decisiones de arquitectura
+
+| Decisión | Elección | Motivo |
+| --- | --- | --- |
+| Infraestructura | AWS CDK, un solo `cdk deploy` para todo | Requisito del bounty: todo el proyecto se despliega con CDK. |
+| Lenguaje de CDK | TypeScript | El requisito de Python aplica a las funciones. El equipo ya trabaja en TypeScript. Queda como punto a confirmar con los organizadores. |
+| API | API Gateway HTTP API con funciones Lambda en Python | Requisito del bounty. |
+| Datos | DynamoDB, una sola tabla | Requisito del bounty. Las escrituras condicionales y las transacciones resuelven los pagos repetidos. |
+| Aplicación web | Next.js con TypeScript, exportada como sitio estático en S3 y CloudFront | Se despliega con CDK y no necesita servidor propio. La lógica vive en las Lambdas. |
+| Identidad y roles | Cognito con dos grupos: dueño y empleado | API Gateway valida el token sin código propio. Los permisos se aplican en el servidor. |
+| Aviso en mostrador | Consulta periódica a un registro de eventos, cada 2 o 3 segundos | Es lo más simple que funciona en una semana. Un canal WebSocket queda como mejora. |
+| Secretos | La llave de pey y el secreto del webhook en un almacén de secretos de AWS | Nunca en el repositorio, en el navegador ni en variables visibles. |
+| Alcance | Una instalación por negocio | Las reglas piden que cada negocio cobre a su propia cuenta con sus credenciales. |
+| Dinero | Montos en centavos, como enteros | Evita errores de redondeo al comparar el monto esperado con el recibido. |
+
+Tres principios guían el resto:
+
+- **La deuda es el objeto central.** Un cobro existe para saldar deudas, y un pago solo tiene efecto si corresponde a un cobro pendiente.
+- **Nada cambia de estado dos veces.** Cada transición es condicional, y lo que no encaja va a una bandeja de excepciones.
+- **El empleado nunca ve dinero acumulado.** Ve quién debe y quién pagó. El corte y el historial son del dueño.
+
+## Vista general
+
+&#91;embedded content: arquitectura en AWS · 6 componentes y la API de pey\]
+
+El dueño y el empleado usan la aplicación web. La Lambda de API crea el cobro en pey con la llave guardada en el servidor. El cliente autoriza en la app de su banco. pey avisa por webhook; la Lambda de webhook verifica la firma y salda la deuda en DynamoDB. El mostrador se entera al consultar el registro de eventos.
+
+## Alcance funcional
+
+La primera versión cubre un negocio, dos roles y un ciclo completo: anotar, cobrar, saldar y revisar.
+
+| Caso de uso | Dueño | Empleado |
+| --- | --- | --- |
+| Dar de alta un cliente con nombre y celular, con su consentimiento | Sí | Sí |
+| Anotar un fiado a un cliente | Sí | Sí |
+| Ver quién debe y quién ya pagó | Sí | Sí |
+| Cobrar: enviar solicitud al celular, mostrar QR o compartir link | Sí | Sí |
+| Recibir el aviso de "pagado" en el mostrador | Sí | Sí |
+| Ver montos acumulados, corte del día e historial | Sí | No |
+| Revisar y conciliar excepciones | Sí | No |
+| Cancelar una deuda o corregir un monto | Sí | No |
+| Invitar o dar de baja a un empleado | Sí | No |
+
+Queda fuera de la primera versión:
+
+- Pagos parciales. Un cobro cubre deudas completas.
+- Intereses, recargos o fechas de vencimiento con penalización.
+- Varios negocios en una misma instalación.
+- Reembolsos. La API documentada no los ofrece.
+
+## Modelo de datos en DynamoDB
+
+Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índices secundarios. La unicidad de cada pago se garantiza con una escritura condicional sobre el identificador de la transacción.
+
+### Entidades
+
+| Entidad | PK | SK | Atributos principales |
+| --- | --- | --- | --- |
+| Negocio | `STORE#<storeId>` | `META` | nombre, `bankAccountId` de pey, fecha de alta |
+| Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo en centavos |
+| Deuda | `STORE#<storeId>` | `DEBT#<debtId>` | `customerId`, concepto, monto en centavos, estado, quién la anotó, fechas |
+| Cobro | `STORE#<storeId>` | `CHARGE#<chargeId>` | `customerId`, lista de `debtId`, monto, canal, referencia de pey, estado, vigencia |
+| Pago | `STORE#<storeId>` | `PAY#<transactionId>` | `chargeId`, monto recibido, `datePaid`, `numRef`, tipo de evento |
+| Excepción | `STORE#<storeId>` | `EXC#<fecha>#<transactionId>` | motivo, monto, `chargeId` si se conoce, estado de conciliación |
+| Evento de mostrador | `STORE#<storeId>` | `EVT#<fecha>#<id>` | tipo, nombre del cliente, `chargeId`; caduca solo |
+| Entrega de webhook | `WH#<webhook-id>` | `WH` | fecha de recepción; caduca sola |
+
+### Estados
+
+| Entidad | Estados | Transiciones permitidas |
+| --- | --- | --- |
+| Deuda | `OPEN`, `CHARGING`, `PAID`, `CANCELLED` | `OPEN` → `CHARGING` → `PAID`. `CHARGING` → `OPEN` si el cobro vence. `OPEN` → `CANCELLED` solo por el dueño. |
+| Cobro | `PENDING`, `PAID`, `EXPIRED`, `CANCELLED` | `PENDING` → `PAID` una sola vez. `PENDING` → `EXPIRED` al vencer. |
+| Excepción | `OPEN`, `RESOLVED` | La cierra el dueño con una nota. |
+
+### Índices y patrones de acceso
+
+| Necesidad | Cómo se resuelve |
+| --- | --- |
+| Listar clientes, deudas o cobros del negocio | Consulta por `PK` con prefijo de `SK` |
+| Deudas de un cliente, de la más reciente a la más antigua | Índice 1: `GSI1PK = CUST#<customerId>`, `GSI1SK = DEBT#<fecha>` |
+| Encontrar el cobro a partir de un webhook | Índice 2: `GSI2PK = PEYREF#<referencia>`, donde la referencia es el `id` del QR, el `transactionId` de la solicitud al celular o el `id` del link |
+| Saber si un pago ya se procesó | Escritura de `PAY#<transactionId>` con condición de que no exista |
+| Saber si una entrega de webhook ya llegó | Escritura de `WH#<webhook-id>` con condición de que no exista |
+| Novedades para el mostrador | Consulta de `EVT#` posteriores a la última fecha vista |
+| Corte del día | Consulta de `PAY#` y filtro por fecha; a esta escala no hace falta otro índice |
+
+El saldo del cliente se actualiza en la misma transacción que la deuda y el pago, para que nunca queden desfasados.
+
+## API propia
+
+Todas las rutas bajo `/api` exigen un token de Cognito. La ruta del webhook no lleva token: se protege con la firma.
+
+| Método y ruta | Qué hace | Rol |
+| --- | --- | --- |
+| `GET /api/me` | Devuelve el usuario, su rol y el negocio | Ambos |
+| `GET /api/customers` | Lista clientes con su estado: debe o al corriente | Ambos. El empleado no recibe saldos acumulados. |
+| `POST /api/customers` | Alta de cliente con consentimiento | Ambos |
+| `GET /api/customers/{id}/debts` | Deudas del cliente | Ambos |
+| `POST /api/debts` | Anota un fiado | Ambos |
+| `POST /api/debts/{id}/cancel` | Cancela una deuda abierta | Dueño |
+| `POST /api/charges` | Crea un cobro por una o varias deudas. Canal: `PUSH`, `QR` o `LINK` | Ambos |
+| `GET /api/charges/{id}` | Estado del cobro | Ambos |
+| `GET /api/events?since=` | Novedades para el mostrador | Ambos |
+| `GET /api/summary?date=` | Corte del día e historial | Dueño |
+| `GET /api/exceptions` | Bandeja de excepciones | Dueño |
+| `POST /api/exceptions/{id}/resolve` | Cierra una excepción con nota | Dueño |
+| `POST /webhooks/pey` | Recibe los avisos de pey | Sin token, firma obligatoria |
+
+Reglas del contrato:
+
+- Los montos viajan en centavos como enteros. La conversión a pesos ocurre solo al llamar a pey y al mostrar en pantalla.
+- `POST /api/charges` acepta una clave de idempotencia del cliente, para que un doble toque no cree dos cobros.
+- Los errores responden con un código estable y un mensaje legible, sin detalles internos.
+- La respuesta para el empleado se filtra en el servidor. Ocultar campos en la pantalla no cuenta como permiso.
+
+## Integración con pey
+
+La API de pey vive en `https://api.pey.mx` y se autentica con la llave como token Bearer. Los datos de esta sección salen de su [especificación OpenAPI](https://docs.pey.mx/openapi.json), versión 2026-10-20, y de sus páginas de [webhooks](https://docs.pey.mx/docs/webhooks/introduction/).
+
+### Tres canales de cobro
+
+| Canal | Llamada | Campos que se envían | Respuesta que se guarda |
+| --- | --- | --- | --- |
+| Solicitud al celular | `POST /codi/pn` | `amount` mayor a 0, `phoneNumber` de 10 dígitos, `concept`, `expiration`, `metadata` | `transactionId` y `codiId` |
+| QR en mostrador | `POST /codi/qr` | `amount`, `concept` de hasta 40 caracteres, `expiration`, `generateImage`, `metadata` | `id`, `qrString` y `qrImage` |
+| Link de pago | `POST /payment-link/create` | `amount`, `successUrl` y `backUrl` en HTTPS, `clientReferenceId`, `metadata` | `id` y `url` |
+
+Decisiones sobre esos campos:
+
+- **`metadata` lleva `storeId` y `chargeId`.** pey la devuelve en el webhook, así que el cobro se localiza sin depender de un solo identificador.
+- **Todo QR lleva vigencia.** Por defecto un QR no expira y puede pagarse varias veces. Se envía `expiration` con el mínimo permitido de 360 segundos o un valor corto mayor.
+- **La solicitud al celular vence en 360 segundos si no se indica otra cosa.** Para el fiado conviene una vigencia más larga. El máximo permitido no está documentado y hay que probarlo.
+- **`clientReferenceId` del link lleva el `chargeId`.** `isMultiplePayments` se deja en falso.
+- **El QR se dibuja en el navegador a partir de `qrString`.** Así se evita pedir la imagen.
+
+### Eventos que se escuchan
+
+| Evento | Cuándo llega | Campos útiles |
+| --- | --- | --- |
+| `codi.qr.payment_received` | Cada pago de un QR | `transactionId`, `codiQrId`, `apiKeyId`, `amount`, `metadata`, `datePaid`, `numRef` |
+| `codi.pn.payment_received` | Pago de una solicitud al celular | `transactionId`, `apiKeyId`, `amount`, `metadata`, `datePaid`, `numRef` |
+| Actualización de link de pago | Cambio de estado del link | Por confirmar en la documentación del evento |
+| Actualización de cuenta bancaria | La cuenta pasa a `ACTIVE` | Sirve para avisar que ya se puede cobrar |
+
+### Qué hace la Lambda de webhook
+
+1. Lee el cuerpo tal como llegó, sin reinterpretarlo.
+2. Verifica la firma con la librería oficial de Standard Webhooks para Python y el secreto guardado. Si falla, responde con error y no procesa nada.
+3. Registra el encabezado `webhook-id` con una escritura condicional. Si ya existía, responde 200 y termina.
+4. Localiza el cobro por `metadata.chargeId` y lo confirma contra la referencia de pey en el índice 2.
+5. Compara `apiKeyId` y el monto recibido con el monto esperado.
+6. Ejecuta una sola transacción de DynamoDB: crea el pago si no existe, pasa el cobro de `PENDING` a `PAID`, marca las deudas como `PAID`, descuenta el saldo del cliente y escribe el evento de mostrador.
+7. Responde 200 en cuanto la transacción termina.
+
+### Excepciones
+
+| Situación | Resultado |
+| --- | --- |
+| Mismo `webhook-id` o mismo `transactionId` otra vez | Sin efecto. Responde 200. |
+| Otro `transactionId` para un cobro ya pagado | Se guarda el pago y se abre una excepción "segundo pago". Ninguna deuda cambia. |
+| Monto distinto al esperado | Se guarda el pago y se abre una excepción. El cobro sigue pendiente. |
+| Cobro inexistente, vencido o cancelado | Se guarda el pago y se abre una excepción "pago sin cobro vigente". |
+| `apiKeyId` que no corresponde | Se rechaza y se registra. |
+| Firma inválida | Se rechaza sin guardar el contenido. |
+
+El dinero de una excepción ya está en la cuenta del negocio. El sistema no lo devuelve: lo muestra al dueño para que lo arregle con su cliente.
+
+## Estructura del repositorio y stacks de CDK
+
+Un solo repositorio con tres carpetas: infraestructura, servicios y aplicación web. Las funciones siguen arquitectura limpia para que el dominio se pruebe sin AWS.
+
+```text
+fiado/
+├── infra/                      CDK en TypeScript
+│   ├── bin/app.ts
+│   └── lib/
+│       ├── data-stack.ts       tabla e índices
+│       ├── auth-stack.ts       Cognito y grupos
+│       ├── api-stack.ts        API Gateway, Lambdas, secretos
+│       └── web-stack.ts        S3, CloudFront y despliegue del sitio
+├── services/                   Python
+│   ├── src/fiado/
+│   │   ├── domain/             entidades, estados y reglas; sin dependencias
+│   │   ├── application/        casos de uso y puertos
+│   │   ├── infrastructure/     DynamoDB, cliente de pey, secretos
+│   │   └── entrypoints/        handlers de Lambda: api y webhook
+│   └── tests/                  unitarias de dominio y de casos de uso
+├── web/                        Next.js con TypeScript, exportación estática
+│   └── src/
+│       ├── app/                pantallas de dueño y de empleado
+│       ├── features/           clientes, deudas, cobros, mostrador
+│       └── lib/                cliente de la API y sesión
+└── docs/                       esta especificación y decisiones
+```
+
+| Stack | Contiene | Depende de |
+| --- | --- | --- |
+| Datos | Tabla de DynamoDB con dos índices y caducidad automática | Nada |
+| Identidad | Grupo de usuarios de Cognito, grupos de dueño y empleado, cliente web | Nada |
+| API | API Gateway, Lambda de API, Lambda de webhook, permisos mínimos sobre la tabla y los secretos | Datos, Identidad |
+| Web | Bucket privado, distribución de CloudFront y carga del sitio compilado | API, Identidad |
+
+Convenciones:
+
+- Commits con Conventional Commits.
+- Cada Lambda recibe solo los permisos que usa. La de webhook no puede leer la llave de pey; la de API no puede leer el secreto del webhook.
+- La dirección de la API y los identificadores de Cognito llegan a la aplicación web como configuración generada en el despliegue, no escritos a mano.
+
+## Seguridad, datos personales y costos
+
+| Tema | Medida |
+| --- | --- |
+| Llave de pey y secreto del webhook | En el almacén de secretos de AWS. Se cargan a mano una vez; no pasan por el repositorio ni por CDK. |
+| Ruta del webhook | Firma obligatoria. Rechazo sin procesar si falla. Límite de tamaño y de frecuencia en API Gateway. |
+| Permisos por rol | Se deciden en la Lambda con el grupo del token. Las respuestas del empleado se filtran en el servidor. |
+| Datos de clientes | Solo nombre y celular. Consentimiento registrado con fecha. Aviso de privacidad propio visible en la aplicación. |
+| Registros | Sin celulares completos ni cuerpos de webhook en los registros. Se guardan identificadores. |
+| Demo y video | Datos ficticios. Una cuenta de demostración para el jurado, separada del negocio piloto. |
+| Borrado | El dueño puede eliminar un cliente sin deudas abiertas. |
+
+Sobre costos: el diseño usa solo servicios que cobran por uso y evita los que cobran por hora, como redes privadas con salida a internet o bases de datos siempre encendidas. A la escala de una demo el gasto esperado es mínimo, pero la cifra depende de la cuenta y de su capa gratuita; conviene activar una alerta de presupuesto desde el primer día.
+
+## Plan de construcción
+
+Seis hitos, alineados con el cierre de postulación del 10 de diciembre y la entrega del 12. Cada uno termina con algo que se puede demostrar.
+
+| Hito | Fecha objetivo | Qué se construye | Criterio de aceptación |
+| --- | --- | --- | --- |
+| 0. Cimientos | Domingo 6 | Cuenta de AWS preparada para CDK, repositorio con las tres carpetas, los cuatro stacks vacíos desplegados, CLABE registrada en pey | `cdk deploy` termina sin errores y el sitio vacío abre por HTTPS. |
+| 1. Primer cobro real | Lunes 7 | Cliente de pey, ruta del webhook con verificación de firma, registro de entregas | Un QR de monto mínimo se paga desde una app bancaria y el webhook queda guardado una sola vez. |
+| 2. Dominio del fiado | Martes 8 | Clientes, deudas, cobros por los tres canales, transacción que salda | Anotar, cobrar y saldar funciona de punta a punta por la API. Pruebas unitarias del dominio en verde. |
+| 3. Pantallas y roles | Miércoles 9 | Inicio de sesión, vista de empleado, vista de dueño, aviso en mostrador | Dos dispositivos: el empleado ve "pagado" segundos después del pago y no ve montos acumulados. |
+| 4. Casos límite | Jueves 10 | Bandeja de excepciones, vigencias, doble toque, avisos repetidos | Los seis casos de la tabla de excepciones se reproducen y se resuelven sin intervención manual en la base. |
+| 5. Piloto y entrega | Viernes 11 y sábado 12 | Prueba con el negocio, cuenta de demostración, video, descripción e instrucciones | Demo pública accesible, video de menos de tres minutos con un cobro completo. |
+
+La postulación se envía el miércoles 9, sin esperar al cierre.
+
+Si el tiempo aprieta, este es el orden para recortar: primero el link de pago, después la vista de corte del dueño y al final la solicitud al celular. El QR con webhook y los dos roles son el mínimo que sostiene la propuesta.
+
+## Pendientes por verificar
+
+- [ ] Bases de los bounties: qué hay que construir y si CDK puede escribirse en TypeScript.
+- [ ] Cómo se registra la dirección del webhook y dónde se obtiene su secreto. Está en el tutorial [Configurar webhooks](https://docs.pey.mx/docs/tutorials/getting-started/set-up-webhooks/), que no se leyó aquí.
+- [ ] Política de reintentos de pey y tiempo máximo de respuesta. La documentación revisada no los menciona.
+- [ ] Nombre y campos del evento de link de pago.
+- [ ] Si el `transactionId` que devuelve `POST /codi/pn` es el mismo que llega en el webhook.
+- [ ] Vigencia máxima de una solicitud al celular.
+- [ ] Si los bancos de prueba aceptan cobros de un centavo.
+- [ ] Versiones vigentes de AWS CDK, del runtime de Python en Lambda y de Next.js, consultadas en su documentación al momento de implementar.
+
+## Prompt de arranque para Claude Code
+
+```text
+Vamos a construir "Fiado", una libreta de fiado con cobro CoDi para el
+Hackatón México 2026. La especificación completa está en docs/arquitectura.md
+(pégala ahí antes de empezar). Léela entera antes de escribir código.
+
+Restricciones que no se negocian:
+- Todo se despliega con AWS CDK (en TypeScript).
+- La API son funciones Lambda en Python detrás de API Gateway.
+- Los datos viven en DynamoDB, en una sola tabla.
+- La aplicación web es Next.js con TypeScript, exportada como sitio estático
+  a S3 y CloudFront.
+- Arquitectura limpia en services/: domain sin dependencias, application con
+  puertos, infrastructure con adaptadores, entrypoints con los handlers.
+- Conventional Commits.
+- Nunca escribas llaves, secretos ni datos personales reales en el código,
+  en las pruebas ni en los commits. Usa datos ficticios.
+- Los montos se manejan en centavos como enteros.
+
+Antes de usar cualquier librería o servicio (AWS CDK, Powertools, boto3,
+Standard Webhooks, Next.js, Cognito), consulta su documentación actual con
+Context7. No asumas versiones ni firmas de memoria.
+
+La API de pey está en https://docs.pey.mx/openapi.json. No hay ambiente de
+pruebas: el cliente de pey debe poder sustituirse por un doble en las pruebas,
+y las llamadas reales solo ocurren en el entorno desplegado.
+
+Trabaja por hitos y detente al terminar cada uno para que yo lo revise:
+0. Estructura del repositorio y cuatro stacks vacíos que despliegan.
+1. Cliente de pey, ruta POST /webhooks/pey con verificación de firma e
+   idempotencia por webhook-id y por transactionId.
+2. Dominio: clientes, deudas, cobros y la transacción que salda, con pruebas
+   unitarias que cubran los seis casos de la tabla de excepciones.
+3. Aplicación web: inicio de sesión, vista de empleado, vista de dueño y
+   aviso en mostrador.
+4. Bandeja de excepciones y vigencias.
+
+Empieza por el hito 0. Antes de escribir, dime qué dudas tienes de la
+especificación y qué puntos de "Pendientes por verificar" bloquean el hito.
+```
+
+Para usar el prompt, copia el contenido de esta pestaña a `docs/arquitectura.md` en el repositorio. Las pestañas de investigación y de propuestas no hacen falta para implementar.

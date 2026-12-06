@@ -1,0 +1,16 @@
+node_modules/
+.DS_Store
+.env*
+*.pem
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# CDK
+cdk.out/
+cdk.context.json
