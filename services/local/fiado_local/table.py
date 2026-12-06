@@ -68,12 +68,38 @@ def ensure_table(client: Any, table_name: str) -> bool:
     return True
 
 
+def reset_simulator_state(state_path: str | None) -> bool:
+    """Borra el archivo de estado del simulador. Devuelve `True` si existía."""
+    if not state_path:
+        return False
+    path = Path(state_path)
+    if not path.is_file():
+        return False
+    path.unlink()
+    return True
+
+
+def prepare(client: Any, table_name: str, simulator_state: str | None) -> tuple[bool, bool]:
+    """Deja lista la tabla y devuelve `(tabla creada, simulador limpiado)`.
+
+    DynamoDB Local corre en memoria: si la tabla es nueva, la base arrancó
+    vacía y los cobros que recuerde el simulador ya no tienen contraparte, así
+    que su estado se borra. Si la tabla ya existía, el simulador se conserva.
+    """
+    created = ensure_table(client, table_name)
+    return created, created and reset_simulator_state(simulator_state)
+
+
 def main() -> None:
     load_env()
     require_local()
     table_name = os.environ["TABLE_NAME"]
-    created = ensure_table(boto3.client("dynamodb"), table_name)
+    created, reset = prepare(
+        boto3.client("dynamodb"), table_name, os.environ.get("PEY_SIMULATOR_STATE")
+    )
     print(f"Tabla {table_name}: {'creada' if created else 'ya existía'}")
+    if reset:
+        print("Simulador de pey: estado anterior borrado (la base arrancó vacía)")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from fiado.application.record_payments import RecordPeyPayments
 from fiado.domain.payments import InvalidPaymentNotification, payments_from_webhook_event
 
 WEBHOOK_ID_HEADER = "webhook-id"
+UNKNOWN_EVENT_TYPE = "unknown"
 
 
 class WebhookStatus(StrEnum):
@@ -22,7 +23,8 @@ class WebhookStatus(StrEnum):
     INVALID_SIGNATURE = "INVALID_SIGNATURE"
     """Firma inválida. No se guarda nada."""
     MALFORMED = "MALFORMED"
-    """Firma válida pero el contenido no se entiende. No se guarda nada."""
+    """Firma válida pero el contenido no se entiende. Se guarda la entrega y se
+    abre una excepción; se responde 200 porque reintentar no lo arreglaría."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,18 +56,16 @@ class ReceivePeyWebhook:
         try:
             event = json.loads(body)
         except ValueError:
-            return WebhookResult(WebhookStatus.MALFORMED, delivery_id, detail="JSON inválido")
+            return self._malformed(delivery_id, None, "JSON inválido")
         if not isinstance(event, dict) or not isinstance(event.get("type"), str):
-            return WebhookResult(WebhookStatus.MALFORMED, delivery_id, detail="Falta type")
+            return self._malformed(delivery_id, None, "Falta type")
         event_type: str = event["type"]
 
         # 2. Los tipos que no traen pagos, conocidos o no, devuelven lista vacía.
         try:
             payments = payments_from_webhook_event(event)
         except InvalidPaymentNotification as error:
-            return WebhookResult(
-                WebhookStatus.MALFORMED, delivery_id, event_type, detail=str(error)
-            )
+            return self._malformed(delivery_id, event_type, str(error))
 
         # 3. Entrega y pagos se escriben juntos: si algo falla, pey reintenta y
         #    no queda una entrega marcada como vista sin sus pagos.
@@ -84,3 +84,10 @@ class ReceivePeyWebhook:
         else:
             status = WebhookStatus.IGNORED
         return WebhookResult(status, delivery_id, event_type, result.recorded, result.duplicates)
+
+    def _malformed(self, delivery_id: str, event_type: str | None, detail: str) -> WebhookResult:
+        result = self._recorder.record_malformed(
+            Delivery(delivery_id, event_type or UNKNOWN_EVENT_TYPE), detail
+        )
+        status = WebhookStatus.DUPLICATE if result.duplicate_delivery else WebhookStatus.MALFORMED
+        return WebhookResult(status, delivery_id, event_type, detail=detail)

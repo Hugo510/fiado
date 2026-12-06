@@ -23,8 +23,10 @@ _HTTP_STATUS = {
     WebhookStatus.DUPLICATE: 200,
     WebhookStatus.IGNORED: 200,
     WebhookStatus.INVALID_SIGNATURE: 401,
-    WebhookStatus.MALFORMED: 422,
+    # Firmado pero ilegible: reintentar no lo arregla. Queda como excepción.
+    WebhookStatus.MALFORMED: 200,
 }
+_WARNINGS = {WebhookStatus.INVALID_SIGNATURE, WebhookStatus.MALFORMED}
 
 
 def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
@@ -43,12 +45,27 @@ def handle(event: dict[str, Any], use_case_factory: Any) -> dict[str, Any]:
         result: WebhookResult = use_case_factory().execute(
             body=body, headers=event.get("headers") or {}
         )
-    except SecretNotConfigured:
-        # Desplegado pero sin secreto cargado: pey debe reintentar más tarde.
-        logger.error("webhook_secret_not_configured")
+    except SecretNotConfigured as error:
+        # Desplegado pero sin secreto cargado o con formato mal configurado:
+        # pey debe reintentar más tarde. El mensaje no contiene el secreto.
+        logger.error("webhook_secret_not_configured", extra={"detail": str(error)})
         return _response(503, "NOT_READY")
 
-    log = logger.info if _HTTP_STATUS[result.status] == 200 else logger.warning
+    if result.status is WebhookStatus.INVALID_SIGNATURE:
+        logger.warning(
+            "pey_webhook_invalid_signature",
+            extra={
+                "detail": result.detail,
+                "webhook_id": _header(event, "webhook-id"),
+                "hint": (
+                    "Si la URL y el secreto son los del portal de pey, revisa "
+                    "PEY_WEBHOOK_SECRET_FORMAT (base64 o text) y el reloj del emisor."
+                ),
+            },
+        )
+        return _response(401, result.status.value)
+
+    log = logger.warning if result.status in _WARNINGS else logger.info
     log(
         "pey_webhook",
         extra={
@@ -61,6 +78,13 @@ def handle(event: dict[str, Any], use_case_factory: Any) -> dict[str, Any]:
         },
     )
     return _response(_HTTP_STATUS[result.status], result.status.value)
+
+
+def _header(event: dict[str, Any], name: str) -> str | None:
+    for key, value in (event.get("headers") or {}).items():
+        if key.lower() == name:
+            return str(value)[:128]
+    return None
 
 
 def _raw_body(event: dict[str, Any]) -> bytes:

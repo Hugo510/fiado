@@ -3,7 +3,14 @@ from typing import Any
 import pytest
 from botocore.exceptions import ClientError
 
-from fiado.application.ports import Delivery, InboxResult, PaymentSource, StoredPayment
+from fiado.application.ports import (
+    Delivery,
+    ExceptionNote,
+    ExceptionReason,
+    InboxResult,
+    PaymentSource,
+    StoredPayment,
+)
 from fiado.domain.payments import payments_from_webhook_event
 from fiado.infrastructure.dynamodb_payment_inbox import (
     DELIVERY_RETENTION_SECONDS,
@@ -28,8 +35,14 @@ class FakeDynamoDb:
             raise self.fail_with
         puts = [item["Put"] for item in TransactItems]
         keys = [(put["Item"]["PK"]["S"], put["Item"]["SK"]["S"]) for put in puts]
-        assert all(put["ConditionExpression"] == "attribute_not_exists(PK)" for put in puts)
-        reasons = [{"Code": "ConditionalCheckFailed" if k in self.items else "None"} for k in keys]
+        # Entregas y pagos son condicionales; las excepciones (EXC#) no.
+        conditional = [not key[1].startswith("EXC#") for key in keys]
+        for put, expected in zip(puts, conditional, strict=True):
+            assert (put.get("ConditionExpression") == "attribute_not_exists(PK)") is expected
+        reasons = [
+            {"Code": "ConditionalCheckFailed" if checked and key in self.items else "None"}
+            for key, checked in zip(keys, conditional, strict=True)
+        ]
         if any(reason["Code"] != "None" for reason in reasons):
             raise ClientError(
                 {
@@ -60,7 +73,13 @@ def _record(
 ) -> InboxResult:
     payments = [StoredPayment("tienda-demo", p) for p in payments_from_webhook_event(event)]
     delivery = Delivery(delivery_id, event["type"]) if delivery_id else None
-    return inbox.record(delivery=delivery, payments=payments, source=source, received_at=FAKE_NOW)
+    return inbox.record(
+        delivery=delivery,
+        payments=payments,
+        source=source,
+        received_at=FAKE_NOW,
+        store_id="tienda-demo",
+    )
 
 
 def test_escribe_entrega_y_pago_con_las_claves_del_modelo(
@@ -159,3 +178,73 @@ def test_otros_errores_se_propagan_para_que_pey_reintente(
     with pytest.raises(ClientError):
         _record(inbox, "msg_1", fixture(QR_EVENT))
     assert db.items == {}
+
+
+# --- Excepciones ----------------------------------------------------------------
+
+EXCEPTION_SK_PREFIX = "EXC#2027-01-15T08:00:00Z#"  # FAKE_NOW en UTC
+MISMATCH = ExceptionNote(ExceptionReason.STORE_MISMATCH, "storeId ajeno")
+MALFORMED = ExceptionNote(ExceptionReason.MALFORMED_EVENT, "Falta codiQrId")
+
+
+def _record_with_exception(inbox: DynamoDbPaymentInbox, delivery_id: str) -> InboxResult:
+    [payment] = payments_from_webhook_event(fixture(QR_EVENT))
+    return inbox.record(
+        delivery=Delivery(delivery_id, QR_EVENT),
+        payments=[StoredPayment("tienda-demo", payment, MISMATCH)],
+        source=PaymentSource.WEBHOOK,
+        received_at=FAKE_NOW,
+        store_id="tienda-demo",
+    )
+
+
+def test_pago_con_excepcion_escribe_la_excepcion_en_la_misma_transaccion(
+    inbox: DynamoDbPaymentInbox, db: FakeDynamoDb
+) -> None:
+    _record_with_exception(inbox, "msg_1")
+
+    assert db.transactions == 1
+    exception = db.items[("STORE#tienda-demo", f"{EXCEPTION_SK_PREFIX}{QR_TX}")]
+    assert exception["entity"] == {"S": "Exception"}
+    assert exception["status"] == {"S": "OPEN"}
+    assert exception["reason"] == {"S": "STORE_MISMATCH"}
+    assert exception["transactionId"] == {"S": QR_TX}
+    assert exception["amountCents"] == {"N": "15050"}
+    assert "expiresAt" not in exception
+
+
+def test_pago_repetido_no_abre_otra_excepcion(
+    inbox: DynamoDbPaymentInbox, db: FakeDynamoDb
+) -> None:
+    _record_with_exception(inbox, "msg_1")
+
+    result = _record_with_exception(inbox, "msg_2")
+
+    assert result.duplicates == (QR_TX,)
+    assert len([key for key in db.items if key[1].startswith("EXC#")]) == 1
+
+
+def test_entrega_mal_formada_guarda_entrega_y_excepcion_una_sola_vez(
+    inbox: DynamoDbPaymentInbox, db: FakeDynamoDb
+) -> None:
+    def record() -> InboxResult:
+        return inbox.record(
+            delivery=Delivery("msg_9", QR_EVENT),
+            payments=[],
+            source=PaymentSource.WEBHOOK,
+            received_at=FAKE_NOW,
+            store_id="tienda-demo",
+            delivery_exception=MALFORMED,
+        )
+
+    assert record() == InboxResult()
+    assert record().duplicate_delivery
+
+    assert set(db.items) == {
+        ("WH#msg_9", "WH"),
+        ("STORE#tienda-demo", f"{EXCEPTION_SK_PREFIX}WH#msg_9"),
+    }
+    exception = db.items[("STORE#tienda-demo", f"{EXCEPTION_SK_PREFIX}WH#msg_9")]
+    assert exception["reason"] == {"S": "MALFORMED_EVENT"}
+    assert exception["detail"] == {"S": "Falta codiQrId"}
+    assert exception["webhookId"] == {"S": "msg_9"}

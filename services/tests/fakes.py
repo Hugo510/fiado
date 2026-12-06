@@ -12,6 +12,7 @@ from standardwebhooks.webhooks import Webhook
 
 from fiado.application.ports import (
     Delivery,
+    ExceptionNote,
     InboxResult,
     PaymentLinkStatus,
     PaymentSource,
@@ -20,12 +21,17 @@ from fiado.application.ports import (
 )
 from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
-from fiado.infrastructure.webhook_verifier import StandardWebhooksVerifier
+from fiado.infrastructure.webhook_verifier import (
+    DEFAULT_SECRET_FORMAT,
+    SecretFormat,
+    StandardWebhooksVerifier,
+)
 
 # Secreto ficticio con el formato del estándar: whsec_ + base64.
 FAKE_WEBHOOK_SECRET = "whsec_" + base64.b64encode(b"secreto-ficticio-de-pruebas-0001").decode()
 FAKE_NOW = 1_800_000_000
-DEFAULT_STORE = "tienda-por-defecto"
+# El negocio de la instalación. Las fixtures traen este mismo storeId.
+DEFAULT_STORE = "tienda-demo"
 _FIXTURES = Path(__file__).parent / "fixtures"
 
 QR_EVENT = "codi_qr_payment_received"
@@ -48,6 +54,8 @@ class InMemoryPaymentInbox:
         self.deliveries: dict[str, str] = {}
         self.payments: dict[tuple[str, str], StoredPayment] = {}
         self.sources: dict[str, PaymentSource] = {}
+        self.exceptions: list[tuple[str, str, ExceptionNote]] = []
+        """(storeId, sujeto, nota). El sujeto es el transactionId o WH#<webhook-id>."""
 
     def record(
         self,
@@ -56,11 +64,15 @@ class InMemoryPaymentInbox:
         payments: Sequence[StoredPayment],
         source: PaymentSource,
         received_at: int,
+        store_id: str,
+        delivery_exception: ExceptionNote | None = None,
     ) -> InboxResult:
         if delivery is not None:
             if delivery.id in self.deliveries:
                 return InboxResult(duplicate_delivery=True)
             self.deliveries[delivery.id] = delivery.event_type
+            if delivery_exception:
+                self.exceptions.append((store_id, f"WH#{delivery.id}", delivery_exception))
         recorded, duplicates = [], []
         for stored in payments:
             key = (stored.store_id, stored.payment.transaction_id)
@@ -69,6 +81,10 @@ class InMemoryPaymentInbox:
             else:
                 self.payments[key] = stored
                 self.sources[stored.payment.transaction_id] = source
+                if stored.exception:
+                    self.exceptions.append(
+                        (stored.store_id, stored.payment.transaction_id, stored.exception)
+                    )
                 recorded.append(stored.payment.transaction_id)
         return InboxResult(recorded=tuple(recorded), duplicates=tuple(duplicates))
 
@@ -77,11 +93,17 @@ class InMemoryPaymentInbox:
 
 
 def recorder(inbox: InMemoryPaymentInbox) -> RecordPeyPayments:
-    return RecordPeyPayments(inbox=inbox, default_store_id=DEFAULT_STORE, clock=lambda: FAKE_NOW)
+    return RecordPeyPayments(inbox=inbox, store_id=DEFAULT_STORE, clock=lambda: FAKE_NOW)
 
 
-def webhook_use_case(inbox: InMemoryPaymentInbox, secret=lambda: FAKE_WEBHOOK_SECRET):
-    return ReceivePeyWebhook(verifier=StandardWebhooksVerifier(secret), recorder=recorder(inbox))
+def webhook_use_case(
+    inbox: InMemoryPaymentInbox,
+    secret=lambda: FAKE_WEBHOOK_SECRET,
+    secret_format: SecretFormat = DEFAULT_SECRET_FORMAT,
+):
+    return ReceivePeyWebhook(
+        verifier=StandardWebhooksVerifier(secret, secret_format), recorder=recorder(inbox)
+    )
 
 
 def signed_request(

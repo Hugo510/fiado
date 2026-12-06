@@ -13,10 +13,12 @@ from pathlib import Path
 
 import pytest
 
+from fiado.application.ports import ChargeMetadata
 from fiado.infrastructure.pey_simulator import SimulatedPeyGateway
 from fiado_local.emit import CASES, build_deliveries, send
 from fiado_local.invoke import invoke
 from fiado_local.server import create_server, load_routes
+from fiado_local.table import prepare
 from tests.fakes import FAKE_NOW, FAKE_WEBHOOK_SECRET
 
 pytestmark = pytest.mark.integration
@@ -153,6 +155,65 @@ def test_casos_que_el_hito_2_convertira_en_excepciones_ya_se_guardan(
     assert payment["apiKeyId"] == {"S": delivery.event["apiKeyId"]}
 
 
+def _exceptions(dynamodb_table) -> list[dict]:
+    client, table = dynamodb_table
+    items = client.scan(TableName=table, ConsistentRead=True)["Items"]
+    return [item for item in items if item["SK"]["S"].startswith("EXC#")]
+
+
+def test_store_id_ajeno_se_guarda_bajo_el_negocio_configurado_con_excepcion(
+    api, simulator, dynamodb_table
+) -> None:
+    [sent], _ = _emit("foreign-store", api, simulator)
+
+    assert (sent.status, json.loads(sent.body)) == (200, {"status": "RECORDED"})
+    [payment] = _payments(dynamodb_table).values()
+    assert payment["PK"] == {"S": "STORE#tienda-demo"}
+    [exception] = _exceptions(dynamodb_table)
+    assert exception["PK"] == {"S": "STORE#tienda-demo"}
+    assert exception["reason"] == {"S": "STORE_MISMATCH"}
+
+
+def test_evento_firmado_mal_formado_responde_200_y_abre_excepcion(
+    api, simulator, dynamodb_table
+) -> None:
+    [sent], [delivery] = _emit("malformed", api, simulator)
+
+    assert (sent.status, json.loads(sent.body)) == (200, {"status": "MALFORMED"})
+    assert _payments(dynamodb_table) == {}
+    [exception] = _exceptions(dynamodb_table)
+    assert exception["reason"] == {"S": "MALFORMED_EVENT"}
+    assert exception["webhookId"] == {"S": delivery.webhook_id}
+    assert exception["detail"] == {"S": "Falta codiQrId"}
+
+
+def test_base_nueva_limpia_el_simulador_y_base_existente_lo_conserva(
+    simulator, dynamodb_table, local_env
+) -> None:
+    client, table = dynamodb_table
+    state = Path(local_env["PEY_SIMULATOR_STATE"])
+    simulator.create_qr(
+        amount_cents=100,
+        concept="Cobro ficticio",
+        expiration_seconds=600,
+        metadata=ChargeMetadata("tienda-demo", "cobro-huerfano"),
+    )
+    assert state.is_file()
+
+    # La tabla ya existe: el entorno sigue vivo y el simulador no se toca.
+    assert prepare(client, table, str(state)) == (False, False)
+    assert state.is_file()
+
+    # Tabla nueva, como al reiniciar DynamoDB Local en memoria: se limpia.
+    other = f"{table}-nueva"
+    try:
+        assert prepare(client, other, str(state)) == (True, True)
+        assert not state.exists()
+        assert prepare(client, other, str(state)) == (False, False)
+    finally:
+        client.delete_table(TableName=other)
+
+
 def test_firma_invalida_se_rechaza_y_no_guarda_nada(api, simulator, dynamodb_table) -> None:
     [sent], _ = _emit("invalid-signature", api, simulator)
 
@@ -169,5 +230,7 @@ def test_el_emisor_cubre_todos_los_casos_pedidos() -> None:
         "wrong-amount",
         "unknown-charge",
         "foreign-api-key",
+        "foreign-store",
+        "malformed",
         "invalid-signature",
     }

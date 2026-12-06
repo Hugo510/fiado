@@ -7,6 +7,7 @@ from fiado.entrypoints.webhook import MAX_BODY_BYTES, handle
 from fiado.infrastructure.secrets import PLACEHOLDER, SecretNotConfigured
 from tests.fakes import (
     BANK_EVENT,
+    FAKE_WEBHOOK_SECRET,
     QR_EVENT,
     InMemoryPaymentInbox,
     fixture,
@@ -82,10 +83,48 @@ def test_sin_encabezados_responde_401() -> None:
     assert handle({"body": "{}"}, _factory(InMemoryPaymentInbox()))["statusCode"] == 401
 
 
-def test_contenido_firmado_ilegible_responde_422() -> None:
+def test_contenido_firmado_ilegible_responde_200_y_queda_como_excepcion(caplog) -> None:
+    inbox = InMemoryPaymentInbox()
     event = _event(*signed_request(fixture(QR_EVENT, amount="x")))
 
-    assert handle(event, _factory(InMemoryPaymentInbox()))["statusCode"] == 422
+    with caplog.at_level("WARNING"):
+        response = handle(event, _factory(inbox))
+
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {"status": "MALFORMED"}
+    assert list(inbox.deliveries) == ["msg_ficticio_0001"]
+    assert [note.reason.value for _, _, note in inbox.exceptions] == ["MALFORMED_EVENT"]
+    [record] = [r for r in caplog.records if r.getMessage() == "pey_webhook"]
+    assert record.levelname == "WARNING"
+
+
+def test_firma_invalida_deja_un_registro_claro_sin_el_secreto(caplog) -> None:
+    body, headers = signed_request(fixture(QR_EVENT), secret=b"otra-llave-ficticia-de-pruebas-01")
+
+    with caplog.at_level("WARNING"):
+        response = handle(_event(body, headers), _factory(InMemoryPaymentInbox()))
+
+    assert response["statusCode"] == 401
+    [record] = [r for r in caplog.records if r.getMessage() == "pey_webhook_invalid_signature"]
+    assert record.webhook_id == "msg_ficticio_0001"
+    assert "secreto leído como whsec_" in record.detail
+    assert "PEY_WEBHOOK_SECRET_FORMAT" in record.hint
+    logged = repr(vars(record))
+    assert FAKE_WEBHOOK_SECRET not in logged
+    assert FAKE_WEBHOOK_SECRET.removeprefix("whsec_") not in logged
+
+
+def test_formato_de_secreto_mal_configurado_responde_503_y_lo_explica(caplog) -> None:
+    text_secret = "secreto ficticio: no es base64!"
+    event = _event(*signed_request(fixture(QR_EVENT), secret=text_secret.encode()))
+
+    with caplog.at_level("ERROR"):
+        response = handle(event, _factory(InMemoryPaymentInbox(), secret=lambda: text_secret))
+
+    assert response["statusCode"] == 503
+    [record] = [r for r in caplog.records if r.getMessage() == "webhook_secret_not_configured"]
+    assert "PEY_WEBHOOK_SECRET_FORMAT=text" in record.detail
+    assert text_secret not in repr(vars(record))
 
 
 def test_cuerpo_demasiado_grande_responde_413_sin_verificar() -> None:

@@ -122,6 +122,15 @@ test("API: cada Lambda lee solo su secreto y el webhook solo escribe en la tabla
   assert.equal(policyOf("HealthFunctionServiceRole"), "[]");
 });
 
+test("API: el formato del secreto del webhook es configuración explícita", () => {
+  t.api.hasResourceProperties("AWS::Lambda::Function", {
+    Handler: "fiado.entrypoints.webhook.handler",
+    Environment: {
+      Variables: Match.objectLike({ PEY_WEBHOOK_SECRET_FORMAT: "base64" }),
+    },
+  });
+});
+
 test("API: el negocio llega como configuración y la cuenta de pey como secreto", () => {
   const template = JSON.stringify(t.api.toJSON());
   assert.doesNotMatch(template, /PEY_BANK_ACCOUNT_ID"/, "el bankAccountId no va en claro");

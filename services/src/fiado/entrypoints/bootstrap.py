@@ -104,7 +104,7 @@ def payment_recorder() -> RecordPeyPayments:
         inbox=DynamoDbPaymentInbox(
             client=boto3.client("dynamodb"), table_name=os.environ["TABLE_NAME"]
         ),
-        default_store_id=os.environ["STORE_ID"],
+        store_id=os.environ["STORE_ID"],
         clock=_clock,
     )
 
@@ -112,10 +112,16 @@ def payment_recorder() -> RecordPeyPayments:
 @cache
 def receive_pey_webhook() -> ReceivePeyWebhook:
     # La firma se verifica siempre, también en local y con el simulador.
-    from fiado.infrastructure.webhook_verifier import StandardWebhooksVerifier
+    from fiado.infrastructure.webhook_verifier import (
+        SECRET_FORMAT_VARIABLE,
+        StandardWebhooksVerifier,
+        parse_secret_format,
+    )
 
+    secret_format = parse_secret_format(os.environ.get(SECRET_FORMAT_VARIABLE))
     return ReceivePeyWebhook(
-        verifier=StandardWebhooksVerifier(webhook_secret()), recorder=payment_recorder()
+        verifier=StandardWebhooksVerifier(webhook_secret(), secret_format),
+        recorder=payment_recorder(),
     )
 
 

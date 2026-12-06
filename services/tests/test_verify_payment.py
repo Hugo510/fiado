@@ -4,6 +4,7 @@ from fiado.application.ports import PaymentLinkStatus, PaymentSource, Transactio
 from fiado.application.verify_payment import MAX_QR_PAGES, VerifyPeyPayment
 from fiado.domain.payments import Channel
 from tests.fakes import (
+    DEFAULT_STORE,
     LINK_EVENT,
     QR_EVENT,
     FakePeyGateway,
@@ -71,6 +72,38 @@ def test_conciliacion_y_luego_webhook_tampoco_duplica() -> None:
 
     assert result.duplicates == ("01TXQRFICTICIA000000000001",)
     assert len(inbox.payments) == 1
+
+
+def test_webhook_sin_metadata_y_conciliacion_con_metadata_dejan_un_solo_registro() -> None:
+    """La llave no depende de la metadata: el mismo transactionId cae en el mismo lugar."""
+    inbox = InMemoryPaymentInbox()
+    body, headers = signed_request(fixture(QR_EVENT, metadata={}))
+    webhook_use_case(inbox).execute(body=body, headers=headers)
+    pey = FakePeyGateway(qr_pages=[TransactionPage((_qr_transaction(1),), None)])
+
+    result = _verify(inbox, pey).execute(channel=Channel.QR, reference=QR_ID)
+
+    assert result.inbox.recorded == ()
+    assert result.inbox.duplicates == ("01TXQRFICTICIA000000000001",)
+    assert list(inbox.payments) == [(DEFAULT_STORE, "01TXQRFICTICIA000000000001")]
+    assert inbox.sources["01TXQRFICTICIA000000000001"] is PaymentSource.WEBHOOK
+    assert inbox.exceptions == []
+
+
+def test_webhook_sin_metadata_y_conciliacion_con_store_id_ajeno_tampoco_duplica() -> None:
+    inbox = InMemoryPaymentInbox()
+    body, headers = signed_request(fixture(QR_EVENT, metadata={}))
+    webhook_use_case(inbox).execute(body=body, headers=headers)
+    foreign = _qr_transaction(1)
+    foreign["metadata"]["externalMetadata"]["storeId"] = "otra-tienda"
+    pey = FakePeyGateway(qr_pages=[TransactionPage((foreign,), None)])
+
+    result = _verify(inbox, pey).execute(channel=Channel.QR, reference=QR_ID)
+
+    assert result.inbox.duplicates == ("01TXQRFICTICIA000000000001",)
+    assert len(inbox.payments) == 1
+    # El pago ya existía: no se abre una excepción por verlo otra vez.
+    assert inbox.exceptions == []
 
 
 def test_transacciones_pendientes_no_se_registran() -> None:

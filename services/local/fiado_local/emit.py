@@ -12,6 +12,8 @@ POST /webhooks/pey. La verificación de firma del servidor no se desactiva.
     python -m fiado_local.emit wrong-amount           # monto distinto al del cobro
     python -m fiado_local.emit unknown-charge         # cobro que no existe
     python -m fiado_local.emit foreign-api-key        # apiKeyId de otra llave
+    python -m fiado_local.emit foreign-store          # metadata con otro storeId
+    python -m fiado_local.emit malformed              # firmado pero sin codiQrId
     python -m fiado_local.emit invalid-signature      # firmado con otro secreto
 """
 
@@ -28,10 +30,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from standardwebhooks.webhooks import Webhook
-
 from fiado.application.ports import ChargeMetadata
 from fiado.infrastructure.pey_simulator import SimulatedPeyGateway
+from fiado.infrastructure.webhook_verifier import (
+    DEFAULT_SECRET_FORMAT,
+    SECRET_FORMAT_VARIABLE,
+    SecretFormat,
+    build_webhook,
+    parse_secret_format,
+)
 from fiado_local.env import load_env, require_local
 
 CASES = (
@@ -41,6 +48,8 @@ CASES = (
     "wrong-amount",
     "unknown-charge",
     "foreign-api-key",
+    "foreign-store",
+    "malformed",
     "invalid-signature",
 )
 EVENTS = ("qr", "pn", "link", "bank")
@@ -162,23 +171,37 @@ def build_deliveries(
         paid["apiKeyId"] = FOREIGN_API_KEY_ID
         return [Delivery(paid, _webhook_id(), secret, "apiKeyId ajeno")]
 
+    if case == "foreign-store":
+        paid = simulator.pay(charge())
+        paid["metadata"]["externalMetadata"]["storeId"] = "otra-tienda-ficticia"
+        return [Delivery(paid, _webhook_id(), secret, "storeId ajeno en la metadata")]
+
+    if case == "malformed":
+        paid = simulator.pay(charge())
+        del paid["codiQrId"]
+        return [Delivery(paid, _webhook_id(), secret, "firmado pero mal formado")]
+
     paid = simulator.pay(charge())
     return [Delivery(paid, _webhook_id(), WRONG_SECRET, "firma inválida")]
 
 
-def sign(delivery: Delivery) -> tuple[bytes, dict[str, str]]:
+def sign(
+    delivery: Delivery, secret_format: SecretFormat = DEFAULT_SECRET_FORMAT
+) -> tuple[bytes, dict[str, str]]:
     body = json.dumps(delivery.event)
     now = datetime.now(tz=UTC)
     return body.encode("utf-8"), {
         "content-type": "application/json",
         "webhook-id": delivery.webhook_id,
         "webhook-timestamp": str(int(now.timestamp())),
-        "webhook-signature": Webhook(delivery.secret).sign(delivery.webhook_id, now, body),
+        "webhook-signature": build_webhook(delivery.secret, secret_format).sign(
+            delivery.webhook_id, now, body
+        ),
     }
 
 
-def send(delivery: Delivery, url: str) -> Sent:
-    body, headers = sign(delivery)
+def send(delivery: Delivery, url: str, secret_format: SecretFormat = DEFAULT_SECRET_FORMAT) -> Sent:
+    body, headers = sign(delivery, secret_format)
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
@@ -217,8 +240,9 @@ def main() -> None:
         reference=arguments.reference,
         amount_cents=arguments.amount_cents,
     )
+    secret_format = parse_secret_format(os.environ.get(SECRET_FORMAT_VARIABLE))
     for delivery in deliveries:
-        sent = send(delivery, url)
+        sent = send(delivery, url, secret_format)
         reference = delivery.event.get("codiQrId") or delivery.event.get("paymentLinkId") or ""
         print(f"{sent.note}: HTTP {sent.status} {sent.body}  [{sent.webhook_id}] {reference}")
 

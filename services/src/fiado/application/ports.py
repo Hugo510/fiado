@@ -30,10 +30,29 @@ class Delivery:
     event_type: str
 
 
+class ExceptionReason(StrEnum):
+    """Motivos por los que algo va a la bandeja de excepciones."""
+
+    STORE_MISMATCH = "STORE_MISMATCH"
+    """La metadata del pago trae un storeId distinto al de la instalación."""
+    MALFORMED_EVENT = "MALFORMED_EVENT"
+    """Evento con firma válida cuyo contenido no se pudo interpretar."""
+
+
+@dataclass(frozen=True, slots=True)
+class ExceptionNote:
+    reason: ExceptionReason
+    detail: str
+    """Texto corto para quien revisa la bandeja. Nunca incluye el cuerpo recibido."""
+
+
 @dataclass(frozen=True, slots=True)
 class StoredPayment:
     store_id: str
+    """Siempre el negocio configurado en la instalación, nunca el de la metadata."""
     payment: PaymentNotification
+    exception: ExceptionNote | None = None
+    """Si viene, se abre una excepción junto con el pago, solo si el pago es nuevo."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,8 +72,14 @@ class PaymentInbox(Protocol):
         payments: Sequence[StoredPayment],
         source: PaymentSource,
         received_at: int,
+        store_id: str,
+        delivery_exception: ExceptionNote | None = None,
     ) -> InboxResult:
         """Registra la entrega y sus pagos de forma atómica e idempotente.
+
+        - `store_id` es el negocio de la instalación; bajo él se guardan las
+          excepciones de la entrega (`delivery_exception`), que se escriben en
+          la misma transacción y solo si la entrega es nueva.
 
         - Entrega ya vista (`webhook-id`): `duplicate_delivery`, sin ningún efecto.
         - Pago ya visto (`transactionId`): queda en `duplicates`; el original no cambia.

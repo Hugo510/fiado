@@ -3,7 +3,8 @@
 import pytest
 
 from fiado.application.ports import Delivery, InboxResult, PaymentSource, StoredPayment
-from fiado.domain.payments import payments_from_webhook_event
+from fiado.application.record_payments import RecordPeyPayments
+from fiado.domain.payments import payment_from_transaction, payments_from_webhook_event
 from fiado.infrastructure.dynamodb_payment_inbox import DynamoDbPaymentInbox
 from fiado_local.table import ensure_table, load_schema
 from tests.fakes import FAKE_NOW, LINK_EVENT, QR_EVENT, fixture
@@ -15,7 +16,13 @@ QR_TX = "01TXQRFICTICIA000000000001"
 def _record(inbox, delivery_id, event, source=PaymentSource.WEBHOOK) -> InboxResult:
     payments = [StoredPayment("tienda-demo", p) for p in payments_from_webhook_event(event)]
     delivery = Delivery(delivery_id, event["type"]) if delivery_id else None
-    return inbox.record(delivery=delivery, payments=payments, source=source, received_at=FAKE_NOW)
+    return inbox.record(
+        delivery=delivery,
+        payments=payments,
+        source=source,
+        received_at=FAKE_NOW,
+        store_id="tienda-demo",
+    )
 
 
 def _items(client, table: str) -> dict[tuple[str, str], dict]:
@@ -111,3 +118,58 @@ def test_conciliacion_y_webhook_del_mismo_pago_dejan_un_registro(inbox, dynamodb
     assert second == InboxResult(duplicates=(QR_TX,))
     assert items[("STORE#tienda-demo", f"PAY#{QR_TX}")]["source"] == {"S": "RECONCILIATION"}
     assert len(items) == 2
+
+
+def test_webhook_sin_metadata_y_conciliacion_con_metadata_dejan_un_solo_pago(
+    inbox: DynamoDbPaymentInbox, dynamodb_table
+) -> None:
+    client, table = dynamodb_table
+    record = RecordPeyPayments(inbox=inbox, store_id="tienda-demo", clock=lambda: FAKE_NOW)
+    from_webhook = payments_from_webhook_event(fixture(QR_EVENT, metadata={}))
+    from_pey = payment_from_transaction(
+        {
+            "id": QR_TX,
+            "status": "PAID",
+            "amount": 150.5,
+            "payableType": "API_CODI_QR",
+            "payableId": "IDCFICTICIO0001",
+            "metadata": {"externalMetadata": {"storeId": "otra-tienda", "chargeId": "cobro-x"}},
+        }
+    )
+
+    first = record.execute(
+        from_webhook, source=PaymentSource.WEBHOOK, delivery=Delivery("msg_1", QR_EVENT)
+    )
+    second = record.execute([from_pey], source=PaymentSource.RECONCILIATION)
+
+    assert first.recorded == (QR_TX,)
+    assert second.duplicates == (QR_TX,)
+    assert set(_items(client, table)) == {("WH#msg_1", "WH"), ("STORE#tienda-demo", f"PAY#{QR_TX}")}
+
+
+def test_store_id_ajeno_y_evento_mal_formado_quedan_como_excepciones_consultables(
+    inbox: DynamoDbPaymentInbox, dynamodb_table
+) -> None:
+    client, table = dynamodb_table
+    record = RecordPeyPayments(inbox=inbox, store_id="tienda-demo", clock=lambda: FAKE_NOW)
+    foreign = {"externalMetadata": {"storeId": "otra-tienda", "chargeId": "cobro-x"}}
+
+    record.execute(
+        payments_from_webhook_event(fixture(QR_EVENT, metadata=foreign)),
+        source=PaymentSource.WEBHOOK,
+        delivery=Delivery("msg_1", QR_EVENT),
+    )
+    record.record_malformed(Delivery("msg_2", "unknown"), "JSON inválido")
+    assert record.record_malformed(Delivery("msg_2", "unknown"), "JSON inválido").duplicate_delivery
+
+    # Así las leerá la bandeja: por negocio y prefijo EXC#.
+    found = client.query(
+        TableName=table,
+        KeyConditionExpression="PK = :pk AND begins_with(SK, :sk)",
+        ExpressionAttributeValues={":pk": {"S": "STORE#tienda-demo"}, ":sk": {"S": "EXC#"}},
+        ConsistentRead=True,
+    )["Items"]
+    assert sorted(item["reason"]["S"] for item in found) == ["MALFORMED_EVENT", "STORE_MISMATCH"]
+    assert all(item["status"]["S"] == "OPEN" for item in found)
+    assert ("STORE#tienda-demo", f"PAY#{QR_TX}") in _items(client, table)
+    assert not any(key[0] == "STORE#otra-tienda" for key in _items(client, table))

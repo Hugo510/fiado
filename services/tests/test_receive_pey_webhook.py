@@ -1,13 +1,20 @@
 """El caso de uso con la librería real de Standard Webhooks y un inbox en memoria."""
 
+import base64
 import time
 
 import pytest
 
-from fiado.application.ports import PaymentSource
+from fiado.application.ports import ExceptionReason, InvalidSignature, PaymentSource
 from fiado.application.receive_pey_webhook import ReceivePeyWebhook, WebhookStatus
 from fiado.infrastructure.secrets import SecretNotConfigured
-from fiado.infrastructure.webhook_verifier import StandardWebhooksVerifier
+from fiado.infrastructure.webhook_verifier import (
+    DEFAULT_SECRET_FORMAT,
+    SecretFormat,
+    StandardWebhooksVerifier,
+    WebhookSecretMisconfigured,
+    parse_secret_format,
+)
 from tests.fakes import (
     BANK_EVENT,
     DEFAULT_STORE,
@@ -45,7 +52,7 @@ def test_pago_de_qr_se_guarda(use_case: ReceivePeyWebhook, inbox: InMemoryPaymen
     assert result.status is WebhookStatus.RECORDED
     assert result.recorded == ("01TXQRFICTICIA000000000001",)
     assert inbox.amounts() == {"01TXQRFICTICIA000000000001": 15050}
-    assert ("tienda-demo", "01TXQRFICTICIA000000000001") in inbox.payments
+    assert (DEFAULT_STORE, "01TXQRFICTICIA000000000001") in inbox.payments
     assert inbox.sources["01TXQRFICTICIA000000000001"] is PaymentSource.WEBHOOK
 
 
@@ -213,24 +220,118 @@ def test_encabezados_con_mayusculas_se_aceptan(use_case: ReceivePeyWebhook) -> N
 
 
 @pytest.mark.parametrize(
-    "event",
-    ["no es json", "[1, 2]", {"sin": "tipo"}, fixture(QR_EVENT, transactionId=None)],
+    ("event", "event_type"),
+    [
+        ("no es json", "unknown"),
+        ("[1, 2]", "unknown"),
+        ({"sin": "tipo"}, "unknown"),
+        (fixture(QR_EVENT, transactionId=None), "codi.qr.payment_received"),
+    ],
 )
-def test_contenido_firmado_pero_ilegible_no_guarda_nada(
-    use_case: ReceivePeyWebhook, inbox: InMemoryPaymentInbox, event: object
+def test_contenido_firmado_pero_ilegible_guarda_la_entrega_y_abre_excepcion(
+    use_case: ReceivePeyWebhook, inbox: InMemoryPaymentInbox, event: object, event_type: str
 ) -> None:
     result = _send(use_case, event)
+    repeated = _send(use_case, event)
 
     assert result.status is WebhookStatus.MALFORMED
-    assert inbox.deliveries == {}
+    assert repeated.status is WebhookStatus.DUPLICATE
+    assert inbox.deliveries == {"msg_ficticio_0001": event_type}
     assert inbox.payments == {}
+    [(store_id, subject, note)] = inbox.exceptions
+    assert (store_id, subject) == (DEFAULT_STORE, "WH#msg_ficticio_0001")
+    assert note.reason is ExceptionReason.MALFORMED_EVENT
+    assert note.detail == result.detail
 
 
-def test_secreto_sin_base64_se_usa_como_bytes_crudos() -> None:
-    raw_secret = "secreto ficticio: no es base64!"
-    body, headers = signed_request(fixture(QR_EVENT), secret=raw_secret.encode())
+# --- Llave del pago: siempre el negocio de la instalación -------------------------
 
-    StandardWebhooksVerifier(lambda: raw_secret).verify(body, headers)
+
+def test_store_id_ajeno_en_la_metadata_no_cambia_la_llave_y_abre_excepcion(
+    use_case: ReceivePeyWebhook, inbox: InMemoryPaymentInbox
+) -> None:
+    foreign = {"externalMetadata": {"storeId": "otra-tienda", "chargeId": "cobro-demo-qr"}}
+
+    result = _send(use_case, fixture(QR_EVENT, metadata=foreign))
+
+    assert result.status is WebhookStatus.RECORDED
+    assert list(inbox.payments) == [(DEFAULT_STORE, "01TXQRFICTICIA000000000001")]
+    [(store_id, subject, note)] = inbox.exceptions
+    assert (store_id, subject) == (DEFAULT_STORE, "01TXQRFICTICIA000000000001")
+    assert note.reason is ExceptionReason.STORE_MISMATCH
+    assert "otra-tienda" in note.detail
+
+
+def test_store_id_propio_o_ausente_no_abre_excepcion(
+    use_case: ReceivePeyWebhook, inbox: InMemoryPaymentInbox
+) -> None:
+    _send(use_case, fixture(QR_EVENT))
+    _send(use_case, fixture(PUSH_EVENT, metadata={}), webhook_id="msg_ficticio_0002")
+
+    assert len(inbox.payments) == 2
+    assert inbox.exceptions == []
+
+
+# --- Formato del secreto ----------------------------------------------------------
+
+RAW_KEY = b"secreto-ficticio-de-pruebas-0002"
+BASE64_SECRET = base64.b64encode(RAW_KEY).decode()  # sin prefijo whsec_
+TEXT_SECRET = "secreto ficticio: no es base64!"
+
+
+def _verify(secret: str, secret_format: SecretFormat, signing_key: str | bytes) -> None:
+    body, headers = signed_request(fixture(QR_EVENT), secret=signing_key)
+    StandardWebhooksVerifier(lambda: secret, secret_format).verify(body, headers)
+
+
+def test_el_formato_por_defecto_es_base64() -> None:
+    assert DEFAULT_SECRET_FORMAT is SecretFormat.BASE64
+    assert parse_secret_format(None) is SecretFormat.BASE64
+    assert parse_secret_format("  ") is SecretFormat.BASE64
+    assert parse_secret_format(" TEXT ") is SecretFormat.TEXT
+
+
+def test_formato_desconocido_es_un_error_de_configuracion() -> None:
+    with pytest.raises(WebhookSecretMisconfigured, match="PEY_WEBHOOK_SECRET_FORMAT"):
+        parse_secret_format("hex")
+
+
+def test_secreto_sin_prefijo_en_base64_se_decodifica() -> None:
+    _verify(BASE64_SECRET, SecretFormat.BASE64, RAW_KEY)
+
+
+def test_secreto_sin_prefijo_como_texto_se_usa_tal_cual() -> None:
+    _verify(TEXT_SECRET, SecretFormat.TEXT, TEXT_SECRET.encode())
+
+
+def test_el_formato_no_se_adivina_por_el_contenido() -> None:
+    """Un secreto que parece base64 se lee como texto si así está configurado."""
+    _verify(BASE64_SECRET, SecretFormat.TEXT, BASE64_SECRET.encode())
+    with pytest.raises(InvalidSignature):
+        _verify(BASE64_SECRET, SecretFormat.TEXT, RAW_KEY)
+    with pytest.raises(InvalidSignature):
+        _verify(BASE64_SECRET, SecretFormat.BASE64, BASE64_SECRET.encode())
+
+
+@pytest.mark.parametrize("secret_format", list(SecretFormat))
+def test_con_prefijo_whsec_el_formato_configurado_no_importa(secret_format: SecretFormat) -> None:
+    _verify(f"whsec_{BASE64_SECRET}", secret_format, RAW_KEY)
+
+
+def test_secreto_que_no_es_base64_con_formato_base64_es_error_de_configuracion() -> None:
+    with pytest.raises(WebhookSecretMisconfigured) as error:
+        _verify(TEXT_SECRET, SecretFormat.BASE64, TEXT_SECRET.encode())
+
+    assert "PEY_WEBHOOK_SECRET_FORMAT=text" in str(error.value)
+    assert TEXT_SECRET not in str(error.value)
+
+
+def test_el_motivo_de_firma_invalida_dice_como_se_leyo_el_secreto_sin_mostrarlo() -> None:
+    with pytest.raises(InvalidSignature) as error:
+        _verify(BASE64_SECRET, SecretFormat.BASE64, b"otra-llave-ficticia-de-pruebas-01")
+
+    assert "secreto leído como base64" in str(error.value)
+    assert BASE64_SECRET not in str(error.value)
 
 
 def test_secreto_vacio_no_verifica_nada() -> None:

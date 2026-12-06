@@ -40,6 +40,7 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
     layerRequirementsPath:
       props.layerRequirementsPath ?? path.join(REPO_ROOT, "services", "layer"),
     storeId: contextString(app, "storeId") ?? "main",
+    webhookSecretFormat: webhookSecretFormat(app),
   });
   const web = new WebStack(app, "FiadoWeb", {
     env,
@@ -50,6 +51,15 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
   });
 
   return { data, auth, api, web };
+}
+
+/** Contexto `peyWebhookSecretFormat`: "base64" (por defecto, el estándar) o "text". */
+function webhookSecretFormat(app: App): "base64" | "text" {
+  const value = contextString(app, "peyWebhookSecretFormat") ?? "base64";
+  if (value !== "base64" && value !== "text") {
+    throw new Error(`peyWebhookSecretFormat debe ser "base64" o "text", no "${value}"`);
+  }
+  return value;
 }
 
 /** Lee configuración de `cdk.json` o de `-c clave=valor`. Vacío cuenta como ausente. */

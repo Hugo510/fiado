@@ -22,6 +22,8 @@ export interface ApiStackProps extends StackProps {
   readonly layerRequirementsPath: string;
   /** Identificador del negocio de esta instalación. */
   readonly storeId: string;
+  /** Cómo leer el secreto del webhook cuando no trae prefijo `whsec_`. */
+  readonly webhookSecretFormat: "base64" | "text";
 }
 
 /**
@@ -84,6 +86,8 @@ export class ApiStack extends Stack {
       environment: {
         TABLE_NAME: props.table.tableName,
         WEBHOOK_SECRET_ID: peyWebhookSecret.secretArn,
+        // Cómo leer un secreto sin prefijo whsec_: "base64" (estándar) o "text".
+        PEY_WEBHOOK_SECRET_FORMAT: props.webhookSecretFormat,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-webhook",
       },
