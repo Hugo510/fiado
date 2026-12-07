@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import { Money } from "@/components/ui/Money";
 import { PastillaEstado } from "@/components/ui/PastillaEstado";
 import { useSession } from "@/features/sesion/SessionProvider";
@@ -18,6 +19,8 @@ import type { CounterEvent } from "@/lib/types";
 import { playPaidChime } from "./chime";
 
 const POLL_MS = 2500;
+/** Un pago que saldó su cobro, o uno tardío o adicional que bajó notas del cliente. */
+const PAID_EVENTS: ReadonlySet<string> = new Set(["CHARGE_PAID", "LATE_PAYMENT_APPLIED"]);
 const NOTICE_MS = 7000;
 
 interface Mostrador {
@@ -60,10 +63,11 @@ export function MostradorProvider({ children }: { children: ReactNode }) {
           const news = await api<{ events: CounterEvent[]; cursor: string }>(`/api/events${query}`);
           if (stopped) return;
           cursor.current = news.cursor;
-          const paid = news.events.filter((event) => event.type === "CHARGE_PAID");
+          const paid = news.events.filter((event) => PAID_EVENTS.has(event.type));
           if (paid.length > 0) {
             setRevision((current) => current + 1);
-            setLastPaidChargeId(paid[paid.length - 1].chargeId);
+            const settled = paid.filter((event) => event.type === "CHARGE_PAID");
+            if (settled.length > 0) setLastPaidChargeId(settled[settled.length - 1].chargeId);
             setNotices((current) => [...current, ...paid].slice(-3));
             navigator.vibrate?.([120, 60, 180]);
             if (soundEnabled()) playPaidChime();
@@ -102,7 +106,17 @@ export function MostradorProvider({ children }: { children: ReactNode }) {
               <span className="break-words">
                 {notice.customerName || "Un cliente"} pagó{" "}
                 <Money cents={notice.amountCents} className="text-cuerpo font-black" />
+                {notice.type === "LATE_PAYMENT_APPLIED" && " con un cobro que ya no estaba vigente"}
               </span>
+              {notice.receiptId && (
+                <Link
+                  href={`/comprobante/?id=${encodeURIComponent(notice.receiptId)}`}
+                  onClick={() => dismiss(notice.cursor)}
+                  className="text-etiqueta text-paprika underline underline-offset-4"
+                >
+                  Ver comprobante
+                </Link>
+              )}
             </p>
             <button
               type="button"

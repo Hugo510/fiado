@@ -15,6 +15,7 @@ import { Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toasts";
 import { ChargeSheet } from "@/features/cobros/ChargeSheet";
 import { PartialAmountSheet } from "@/features/cobros/PartialAmountSheet";
+import { CustomerReceipts } from "@/features/comprobantes/CustomerReceipts";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { cx } from "@/lib/cx";
@@ -268,6 +269,8 @@ function CustomerAccount({ id }: { id: string }) {
           </ul>
         </section>
       )}
+
+      <CustomerReceipts customerId={id} />
 
       {available > 0 && (
         <>

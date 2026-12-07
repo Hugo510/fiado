@@ -7,7 +7,13 @@ interface ReasonText {
 const REASONS: Record<string, ReasonText> = {
   SECOND_PAYMENT: {
     title: "Pago repetido",
-    explanation: "El cobro ya estaba pagado y llegó otro pago. Ninguna nota cambió.",
+    explanation:
+      "El cobro ya estaba pagado y llegó otro pago que no se pudo aplicar a sus notas. Ninguna nota cambió.",
+  },
+  OVERPAYMENT: {
+    title: "Pago de más",
+    explanation:
+      "Llegó un pago de un cobro que ya no estaba vigente y es más de lo que el cliente debe. Ninguna nota cambió: acuerda con tu cliente qué hacer.",
   },
   AMOUNT_MISMATCH: {
     title: "Monto distinto",
@@ -15,7 +21,7 @@ const REASONS: Record<string, ReasonText> = {
   },
   NO_ACTIVE_CHARGE: {
     title: "Pago sin cobro vigente",
-    explanation: "Llegó un pago de un cobro que ya venció, se canceló o no existe.",
+    explanation: "Llegó un pago de un cobro que no existe o que ya no se pudo aplicar al cliente.",
   },
   FOREIGN_API_KEY: {
     title: "Aviso de otra cuenta de pey",

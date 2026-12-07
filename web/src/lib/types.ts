@@ -74,17 +74,58 @@ export interface Charge {
   readonly createdAt: number;
   readonly validUntil: number;
   readonly paidAt: number | null;
+  /** El comprobante del pago que lo saldó. */
+  readonly receiptId: string | null;
   readonly qrString: string | null;
   readonly linkUrl: string | null;
 }
 
+export type Origin = "COUNTER" | "CUSTOMER" | "PAYDAY";
+
 export interface CounterEvent {
   readonly cursor: string;
+  /** `CHARGE_PAID`, o `LATE_PAYMENT_APPLIED` si el pago no saldó su cobro. */
   readonly type: string;
   readonly customerName: string;
   readonly chargeId: string;
   readonly amountCents: number;
   readonly createdAt: number;
+  readonly receiptId: string | null;
+  readonly origin: Origin | null;
+}
+
+export interface ReceiptLine {
+  readonly debtId: string;
+  readonly concept: string;
+  readonly cents: number;
+}
+
+/** Comprobante de un pago confirmado por pey, como lo ve la tienda. */
+export interface Receipt {
+  readonly id: string;
+  readonly folio: string;
+  readonly storeName: string;
+  readonly customerId: string;
+  readonly customerFirstName: string;
+  readonly amountCents: number;
+  /** Cuándo se registró el pago. */
+  readonly issuedAt: number;
+  readonly paidAt: number;
+  readonly channel: Channel;
+  readonly origin: Origin;
+  readonly kind: "FULL" | "PARTIAL";
+  readonly appliedAs: "CHARGE" | "LATE" | "ADDITIONAL";
+  /** Recibido fuera de tiempo: después de la vigencia de su cobro. */
+  readonly late: boolean;
+  readonly lines: readonly ReceiptLine[];
+  readonly balanceAfterCents: number;
+  readonly chargeId: string;
+  readonly trackingKey: string | null;
+}
+
+export interface ReceiptPage {
+  readonly receipts: readonly Receipt[];
+  readonly nextCursor: string | null;
 }
 
 export interface SummaryPayment {
@@ -95,6 +136,10 @@ export interface SummaryPayment {
   readonly settled: boolean;
   readonly customerName: string | null;
   readonly exceptionReason: string | null;
+  readonly receiptId: string | null;
+  readonly folio: string | null;
+  readonly origin: Origin | null;
+  readonly late: boolean;
 }
 
 export interface DaySummary {
@@ -102,6 +147,10 @@ export interface DaySummary {
   readonly isToday: boolean;
   readonly collectedCents: number;
   readonly collectedCount: number;
+  /** Lo cobrado según de dónde salió el cobro. */
+  readonly collectedByOrigin: Readonly<Record<Origin, number>>;
+  /** Cuántos de los pagos fueron abonos. */
+  readonly partialCount: number;
   readonly notedCents: number;
   readonly notedCount: number;
   readonly exceptionCents: number;
@@ -115,6 +164,7 @@ export interface DaySummary {
 
 export type ExceptionReason =
   | "SECOND_PAYMENT"
+  | "OVERPAYMENT"
   | "AMOUNT_MISMATCH"
   | "NO_ACTIVE_CHARGE"
   | "FOREIGN_API_KEY"

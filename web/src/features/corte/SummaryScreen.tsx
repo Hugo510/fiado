@@ -8,10 +8,11 @@ import { BotonCuadrado, CLASE_ENLACE, TRAZO } from "@/components/ui/botones";
 import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
 import { PastillaEstado } from "@/components/ui/PastillaEstado";
+import { FindReceipt } from "@/features/comprobantes/FindReceipt";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { clockTime, isoDay, longDay, shiftIsoDay } from "@/lib/time";
-import type { Channel, DaySummary } from "@/lib/types";
+import type { Channel, DaySummary, Origin } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
 const CHANNEL_LABEL: Record<Channel, string> = {
@@ -19,6 +20,13 @@ const CHANNEL_LABEL: Record<Channel, string> = {
   PUSH: "Solicitud al celular",
   LINK: "Link de pago",
 };
+
+const ORIGIN_COLLECTED: Record<Origin, string> = {
+  COUNTER: "En el mostrador",
+  CUSTOMER: "Desde su celular",
+  PAYDAY: "Día de pago",
+};
+const ORIGINS: readonly Origin[] = ["COUNTER", "CUSTOMER", "PAYDAY"];
 
 /** Corte del día e historial. Solo del dueño. */
 export function SummaryScreen() {
@@ -79,7 +87,21 @@ function Summary() {
             <Money size="grande" acento cents={data.collectedCents} />
             <p className="text-nota text-tinta-suave">
               {data.collectedCount === 1 ? "1 pago" : `${data.collectedCount} pagos`}
+              {data.partialCount > 0 &&
+                (data.partialCount === 1 ? ", 1 fue abono" : `, ${data.partialCount} fueron abonos`)}
             </p>
+            {data.collectedCents > 0 && (
+              <dl className="grid gap-1 pt-2">
+                {ORIGINS.filter((origin) => data.collectedByOrigin[origin] > 0).map((origin) => (
+                  <div key={origin} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <dt className="text-tinta-suave">{ORIGIN_COLLECTED[origin]}</dt>
+                    <dd>
+                      <Money cents={data.collectedByOrigin[origin]} />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
           </section>
 
           <div className="flex flex-wrap gap-2">
@@ -144,7 +166,16 @@ function Summary() {
                       </span>
                       <span className="text-nota text-tinta-suave">
                         {clockTime(payment.paidAt)} · {CHANNEL_LABEL[payment.channel]}
+                        {payment.late && " · fuera de tiempo"}
                       </span>
+                      {payment.receiptId && payment.folio && (
+                        <Link
+                          href={`/comprobante/?id=${encodeURIComponent(payment.receiptId)}&de=corte`}
+                          className={CLASE_ENLACE}
+                        >
+                          Comprobante {payment.folio}
+                        </Link>
+                      )}
                     </span>
                     <span className="grid justify-items-end gap-1">
                       <Money cents={payment.amountCents} />
@@ -157,6 +188,10 @@ function Summary() {
           </section>
         </div>
       )}
+
+      <div className="pt-5">
+        <FindReceipt />
+      </div>
     </>
   );
 }

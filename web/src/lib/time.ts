@@ -22,6 +22,25 @@ export function relativeDay(seconds: number, now: Date = new Date()): string {
   return DAY.format(date);
 }
 
+const DAY_TIME = new Intl.DateTimeFormat("es-MX", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+const DAY_MONTH = new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "long" });
+
+/** "7 dic 2026, 1:42 p.m.": fecha completa de un comprobante. */
+export function dayAndTime(seconds: number): string {
+  return DAY_TIME.format(new Date(seconds * 1000));
+}
+
+/** "1 de diciembre". */
+export function dayOfMonth(seconds: number): string {
+  return DAY_MONTH.format(new Date(seconds * 1000));
+}
+
 export function clockTime(seconds: number): string {
   return TIME.format(new Date(seconds * 1000));
 }

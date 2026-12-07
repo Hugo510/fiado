@@ -10,6 +10,7 @@ import {
   BotonSecundario,
   CLASE_ENLACE,
   CLASE_PRINCIPAL,
+  CLASE_SECUNDARIO,
 } from "@/components/ui/botones";
 import { ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
@@ -308,6 +309,14 @@ function Paid({ charge, name, back }: { charge: Charge; name?: string; back: str
               : `Sus ${charge.debtIds.length} notas quedaron saldadas.`}
         </p>
       </div>
+      {charge.receiptId && (
+        <Link
+          href={`/comprobante/?id=${encodeURIComponent(charge.receiptId)}`}
+          className={CLASE_SECUNDARIO}
+        >
+          Ver el comprobante
+        </Link>
+      )}
       <span className="flex-1" aria-hidden />
       <Link href={back} className={CLASE_PRINCIPAL}>
         Listo, volver a la cuenta
@@ -324,11 +333,10 @@ function Closed({ charge, back }: { charge: Charge; back: string }) {
         <h2 className="text-titular">{expired ? "El cobro venció" : "El cobro se canceló"}</h2>
         <Money size="grande" acento cents={charge.amountCents} />
         <p>No se recibió el pago. Las notas siguen abiertas y puedes cobrarlas otra vez.</p>
-        {!expired && (
-          <p className="text-nota text-tinta-suave">
-            Si el cliente paga con ese código de todos modos, el pago aparece en «Por revisar».
-          </p>
-        )}
+        <p className="text-nota text-tinta-suave">
+          Si el cliente paga con ese código de todos modos, el pago se aplica a sus notas más
+          viejas y queda su comprobante. Si es más de lo que debe, aparece en «Por revisar».
+        </p>
       </div>
       <span className="flex-1" aria-hidden />
       <Link href={back} className={CLASE_PRINCIPAL}>
