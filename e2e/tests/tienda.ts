@@ -79,6 +79,22 @@ export function payWithSimulator(chargeId: string): void {
   );
 }
 
+/** El banco entrega el pago cuando el cobro ya venció o se canceló en Fiado. */
+export function payLateWithSimulator(chargeId: string): void {
+  execFileSync(
+    process.execPath,
+    ["scripts/py.mjs", "-m", "fiado_local.emit", "late-payment", "--charge", chargeId],
+    { cwd: ROOT, stdio: "pipe" },
+  );
+}
+
+export async function receiptsOf(customerId: string) {
+  return api<{
+    receipts: { id: string; folio: string; amountCents: number; late: boolean; appliedAs: string }[];
+    nextCursor: string | null;
+  }>("dueña", "GET", `/api/customers/${customerId}/receipts`);
+}
+
 /** Un navegador aparte, con su propia sesión: otro dispositivo de la tienda. */
 export async function device(browser: Browser, who: Who): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext();

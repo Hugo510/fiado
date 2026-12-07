@@ -13,8 +13,8 @@ import {
  *
  * Dos navegadores con sesión propia: el empleado cobra en el mostrador y la
  * dueña mira la misma cuenta desde otro dispositivo. El pago lo confirma el
- * simulador de pey con un aviso firmado. El navegador del cliente y el
- * comprobante entran en los PR de comprobantes y de Mi cuenta.
+ * simulador de pey con un aviso firmado. El comprobante se recorre en
+ * comprobantes.spec.ts; el navegador del cliente entra en el PR de Mi cuenta.
  */
 test("un abono de $100 baja la nota más vieja y las dos pantallas lo ven sin recargar", async ({
   browser,
