@@ -78,5 +78,36 @@ export interface DaySummary {
   readonly exceptionCount: number;
   readonly outstandingCents: number;
   readonly owingCustomers: number;
+  /** Casos abiertos en la bandeja, de cualquier día. */
+  readonly openExceptions: number;
   readonly payments: readonly SummaryPayment[];
+}
+
+export type ExceptionReason =
+  | "SECOND_PAYMENT"
+  | "AMOUNT_MISMATCH"
+  | "NO_ACTIVE_CHARGE"
+  | "FOREIGN_API_KEY"
+  | "STORE_MISMATCH"
+  | "MALFORMED_EVENT";
+
+/** Un caso de la bandeja: algo que llegó de pey y no saldó ninguna nota. */
+export interface ExceptionCase {
+  readonly id: string;
+  readonly reason: ExceptionReason | string;
+  readonly detail: string;
+  readonly status: "OPEN" | "RESOLVED";
+  readonly createdAt: number;
+  readonly amountCents: number | null;
+  readonly channel: Channel | null;
+  readonly transactionId: string | null;
+  readonly chargeId: string | null;
+  readonly customerName: string | null;
+  readonly resolvedAt: number | null;
+  readonly resolutionNote: string | null;
+}
+
+export interface ExceptionTray {
+  readonly open: readonly ExceptionCase[];
+  readonly resolved: readonly ExceptionCase[];
 }

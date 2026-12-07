@@ -138,6 +138,7 @@ compartir lleven dirección completa, define `NEXT_PUBLIC_SITE_URL` al compilar.
 | `/cliente/?id=` | Cuenta del cliente: anotar fiado, elegir notas y cobrar | Dueño y empleado; solo el dueño cancela notas |
 | `/cobro/?id=` | Cobro en curso: QR, solicitud al celular o link, y el resultado | Dueño y empleado |
 | `/corte/` | Corte del día: cobrado, fiado y por cobrar | Solo dueño |
+| `/excepciones/` | Bandeja "Por revisar": pagos que no saldaron ninguna nota. Se cierran con una nota | Solo dueño |
 | `/cuenta/` | Sesión, tema y sonido del aviso | Dueño y empleado |
 
 En el buscador de la libreta también se puede anotar de prisa: al escribir a

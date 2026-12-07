@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
@@ -87,7 +88,7 @@ function Summary() {
             </p>
           </section>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="flex flex-wrap gap-2">
             <Tile
               label="Fiado anotado"
               cents={data.notedCents}
@@ -102,19 +103,36 @@ function Summary() {
             />
           </div>
 
-          {data.exceptionCount > 0 && (
-            <p className="grid gap-2 rounded-radio border border-renglon-fuerte bg-superficie p-4">
-              <span className="flex items-baseline gap-2">
-                <Status tone="pendiente">Por revisar</Status>
-                <Money cents={data.exceptionCents} />
-              </span>
-              <span className="text-nota">
-                {data.exceptionCount === 1
-                  ? "Llegó 1 pago que no saldó ninguna nota."
-                  : `Llegaron ${data.exceptionCount} pagos que no saldaron ninguna nota.`}{" "}
-                El dinero ya está en tu cuenta.
-              </span>
-            </p>
+          {(data.exceptionCount > 0 || data.openExceptions > 0) && (
+            <div className="grid gap-2 rounded-radio border border-renglon-fuerte bg-superficie p-4">
+              <p className="flex flex-wrap items-baseline gap-2">
+                {data.openExceptions > 0 ? (
+                  <Status tone="pendiente">Por revisar</Status>
+                ) : (
+                  <Status tone="pagado">Revisado</Status>
+                )}
+                {data.exceptionCount > 0 && <Money cents={data.exceptionCents} />}
+              </p>
+              {data.exceptionCount > 0 && (
+                <p className="text-nota">
+                  {data.exceptionCount === 1
+                    ? "Llegó 1 pago que no saldó ninguna nota."
+                    : `Llegaron ${data.exceptionCount} pagos que no saldaron ninguna nota.`}{" "}
+                  El dinero ya está en tu cuenta.
+                </p>
+              )}
+              <Link
+                href="/excepciones/"
+                className="inline-flex min-h-toque items-center gap-2 text-etiqueta text-paprika"
+              >
+                {data.openExceptions === 0
+                  ? "Ver casos resueltos"
+                  : data.openExceptions === 1
+                    ? "Revisar 1 caso"
+                    : `Revisar ${data.openExceptions} casos`}
+                <ChevronRight className="size-5" aria-hidden />
+              </Link>
+            </div>
           )}
 
           <section aria-labelledby="pagos" className="pt-2">
@@ -139,7 +157,7 @@ function Summary() {
                     </span>
                     <span className="grid justify-items-end">
                       <Money cents={payment.amountCents} />
-                      {!payment.settled && <Status tone="pendiente">Por revisar</Status>}
+                      {!payment.settled && <Status tone="neutral">No saldó nota</Status>}
                     </span>
                   </li>
                 ))}
@@ -154,7 +172,7 @@ function Summary() {
 
 function Tile({ label, cents, note }: { label: string; cents: number; note: string }) {
   return (
-    <section className="grid rounded-radio border border-renglon bg-superficie p-4">
+    <section className="grid min-w-32 flex-1 rounded-radio border border-renglon bg-superficie p-4">
       <p className="text-etiqueta text-tinta-suave">{label}</p>
       <Money cents={cents} />
       <p className="text-nota text-tinta-suave">{note}</p>
