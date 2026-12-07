@@ -115,3 +115,22 @@ export function chargeIdOf(page: Page): string {
   if (!id) throw new Error("La pantalla no es la de un cobro");
   return id;
 }
+
+/** Deja armada una falla del simulador de pey para la siguiente llamada de la aplicación. */
+export function armSimulator(fault: "push-rejected" | "rate-limited", times = 1): void {
+  execFileSync(
+    process.execPath,
+    ["scripts/py.mjs", "-m", "fiado_local.emit", fault, "--times", String(times)],
+    { cwd: ROOT, stdio: "pipe" },
+  );
+}
+
+/** El enlace de Mi cuenta de un cliente, como lo copiaría el tendero. */
+export async function accountLink(customerId: string): Promise<string> {
+  const { link } = await api<{ link: { path: string } }>(
+    "empleado",
+    "GET",
+    `/api/customers/${customerId}/link`,
+  );
+  return link.path;
+}
