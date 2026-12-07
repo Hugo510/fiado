@@ -49,6 +49,13 @@ class PaymentNotification:
     store_id: str | None = None
     charge_id: str | None = None
 
+    @property
+    def date_paid_seconds(self) -> int | None:
+        """`datePaid` en segundos. Acepta milisegundos por si pey los envía así."""
+        if self.date_paid is None or self.date_paid <= 0:
+            return None
+        return self.date_paid // 1000 if self.date_paid > 100_000_000_000 else self.date_paid
+
 
 def payments_from_webhook_event(event: Mapping[str, Any]) -> list[PaymentNotification]:
     """Pagos contenidos en un evento de webhook. Lista vacía si el evento no trae pagos."""
