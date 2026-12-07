@@ -106,12 +106,90 @@ npm run emit -- malformed                 # firmado pero sin codiQrId: responde 
 npm run emit -- invalid-signature         # firmado con otro secreto: responde 401
 ```
 
+Para reproducir un caso sobre un cobro creado desde la API, pasa su referencia
+de pey (el atributo `peyReference` del cobro en la tabla):
+`npm run emit -- second-payment --reference <peyReference>`.
+
 Un evento con firma válida que no se puede interpretar responde 200, porque
 reintentarlo no lo arreglaría: se guarda la entrega y se abre una excepción con
 el motivo (sin el cuerpo del aviso). Las excepciones viven en la tabla bajo
 `PK = STORE#<STORE_ID>` y `SK` que empieza con `EXC#`.
 
-Para crear un cobro y conciliarlo, igual que con `aws lambda invoke`:
+### API del fiado
+
+Todas las rutas bajo `/api` exigen usuario. En local son `Bearer dev-owner`
+(dueña) y `Bearer dev-employee` (empleado). Los montos viajan en centavos.
+
+| Ruta | Qué hace | Rol |
+| --- | --- | --- |
+| `GET /api/me` | Usuario, rol y negocio | Ambos |
+| `GET /api/customers` | Clientes, primero quien debe | Ambos. El empleado no recibe saldo ni celular completo. |
+| `POST /api/customers` | Alta con `name`, `phone` y `consent: true` | Ambos |
+| `GET /api/customers/{id}/debts` | Deudas del cliente | Ambos. El empleado ve lo que se debe y lo pagado en las últimas 24 horas. |
+| `POST /api/debts` | Anota un fiado: `customerId`, `concept`, `amountCents` | Ambos |
+| `POST /api/debts/{id}/cancel` | Cancela una deuda abierta | Dueño |
+| `POST /api/charges` | Cobra una o varias deudas: `debtIds`, `channel` (`QR`, `PUSH` o `LINK`) | Ambos |
+| `GET /api/charges/{id}` | Estado del cobro. Lo marca vencido si ya pasó su vigencia. | Ambos |
+| `POST /api/charges/{id}/verify` | "Verificar pago": pregunta a pey y registra igual que el webhook | Ambos |
+| `GET /api/events?since=` | Avisos para el mostrador. Sin `since` devuelve solo el cursor de arranque. | Ambos |
+
+```bash
+API=http://localhost:8787
+curl -s -X POST $API/api/customers -H "authorization: Bearer dev-employee" \
+  -H "content-type: application/json" \
+  -d '{"name": "Lupita Ficticia", "phone": "5555550101", "consent": true}'
+curl -s -X POST $API/api/debts -H "authorization: Bearer dev-employee" \
+  -H "content-type: application/json" \
+  -d '{"customerId": "<id>", "concept": "Refrescos", "amountCents": 4550}'
+curl -s -X POST $API/api/charges -H "authorization: Bearer dev-employee" \
+  -H "content-type: application/json" -H "idempotency-key: toque-0001" \
+  -d '{"debtIds": ["<id de la deuda>"], "channel": "QR"}'
+```
+
+Reglas que cumple el servidor:
+
+- Un cobro cubre deudas completas y abiertas de un solo cliente (hasta 20). Al
+  crearlo, las deudas pasan a `CHARGING` antes de llamar a pey; si pey falla,
+  el cobro queda `CANCELLED` y las deudas vuelven a `OPEN`.
+- `idempotency-key` (8 a 64 caracteres, letras, dígitos, `-` y `_`) hace que un
+  doble toque devuelva el mismo cobro sin llamar otra vez a pey. Dura 24 horas.
+- Vigencia: 10 minutos para QR y solicitud al celular, 24 horas para link. Un
+  pago se acepta hasta 2 minutos después de la vigencia. El link solo está
+  disponible si la instalación conoce la dirección HTTPS del sitio (`WEB_URL`
+  en local, contexto `webUrl` en CDK).
+- Los errores responden `{"code": "...", "message": "..."}` con un código
+  estable y un mensaje apto para mostrarse.
+
+### Qué pasa con cada pago
+
+El webhook y "verificar pago" terminan en el mismo caso de uso. El cobro se
+localiza siempre por la referencia de pey (índice 2); la metadata sola no basta.
+Si el pago es nuevo, corresponde a un cobro pendiente y vigente, y el monto es
+exacto, una sola transacción de DynamoDB guarda el pago, pasa el cobro y sus
+deudas a `PAID`, baja el saldo del cliente y escribe el aviso de mostrador.
+Todo lo demás se guarda sin tocar deudas y abre una excepción:
+
+| Situación | Resultado | Motivo de la excepción |
+| --- | --- | --- |
+| Mismo `webhook-id` o mismo `transactionId` | Sin efecto, responde 200 | Ninguna |
+| Otro pago para un cobro ya pagado | Se guarda el pago; ninguna deuda cambia | `SECOND_PAYMENT` |
+| Monto distinto al esperado | Se guarda el pago; el cobro sigue pendiente | `AMOUNT_MISMATCH` |
+| Cobro inexistente, vencido o cancelado | Se guarda el pago | `NO_ACTIVE_CHARGE` |
+| `apiKeyId` que no es el de la instalación | Se guarda el pago; no salda | `FOREIGN_API_KEY` |
+| Firma inválida | 401, no se guarda nada | Ninguna |
+| `storeId` ajeno en la metadata | Se guarda bajo el negocio de la instalación | `STORE_MISMATCH` |
+| Firmado pero ilegible | 200, se guarda la entrega | `MALFORMED_EVENT` |
+
+La comprobación del `apiKeyId` necesita saber cuál es el de la instalación: es
+un identificador, no un secreto. En local va en `PEY_API_KEY_ID` (el simulador
+usa el suyo); en AWS, en el contexto de CDK `peyApiKeyId`. Si no se configura,
+esa comprobación no se hace.
+
+### Operación manual de pey
+
+La Lambda temporal `pey_ops` crea un QR suelto y lo concilia, igual que con
+`aws lambda invoke`. Sus pagos no pertenecen a ningún cobro del fiado, así que
+quedan guardados con una excepción `NO_ACTIVE_CHARGE`:
 
 ```bash
 npm run invoke -- pey_ops '{"action": "create_qr", "amountCents": 250}'
@@ -264,7 +342,12 @@ aws lambda invoke --function-name <PeyOpsFunctionName> \
 ```
 
 El pago queda en la tabla como `PK = STORE#main`, `SK = PAY#<transactionId>`,
-una sola vez aunque el aviso se repita o se concilie después.
+una sola vez aunque el aviso se repita o se concilie después. Como ese QR no
+pertenece a un cobro del fiado, lo acompaña una excepción `NO_ACTIVE_CHARGE`.
+
+Configuración opcional por contexto de CDK (`npm run deploy -- -c clave=valor`):
+`storeName` (nombre del negocio en la aplicación), `peyApiKeyId` (rechaza avisos
+de otra llave) y `webUrl` (dirección HTTPS del sitio, habilita el link de pago).
 
 ## Convenciones
 
