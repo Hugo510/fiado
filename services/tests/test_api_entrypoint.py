@@ -79,6 +79,7 @@ def test_alta_de_cliente_y_filtro_por_rol_en_la_respuesta() -> None:
     assert status == 201
     assert set(created["customer"]) == {
         "id", "name", "phoneMasked", "owes", "balanceCents", "reservedCents", "availableCents",
+        "payday",
     }  # fmt: skip
     _, as_owner = _call(_event("GET", "/api/customers"))
     assert as_owner["customers"][0]["balanceCents"] == 0

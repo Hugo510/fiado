@@ -1,7 +1,9 @@
 """Configuración común de las pruebas. Todo corre con datos ficticios."""
 
+import importlib
 import os
 import socket
+import sys
 import uuid
 from collections.abc import Iterator
 from urllib.parse import urlsplit
@@ -20,6 +22,26 @@ def _reachable(url: str) -> bool:
             return True
     except OSError:
         return False
+
+
+class _CurrentStdout:
+    """Escribe en la salida estándar del momento, no en la que había al importar."""
+
+    def write(self, text: str) -> int:
+        return sys.stdout.write(text)
+
+    def flush(self) -> None:
+        sys.stdout.flush()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _logs_to_current_stdout() -> None:
+    """Los registros de las Lambdas salen por la salida que la prueba captura, sin
+    depender de qué prueba importó primero cada módulo."""
+    for name in ("api", "public", "webhook", "payday"):
+        module = importlib.import_module(f"fiado.entrypoints.{name}")
+        for handler in module.logger.handlers:
+            handler.setStream(_CurrentStdout())
 
 
 @pytest.fixture

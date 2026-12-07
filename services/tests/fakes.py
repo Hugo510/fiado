@@ -35,6 +35,7 @@ from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt
 from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.invariants import balance_violations
+from fiado.domain.payday import Payday, PayRun, RunResult
 from fiado.domain.receipts import FOLIO_ALPHABET, Receipt, new_folio
 from fiado.domain.settings import StoreSettings
 from fiado.infrastructure.webhook_verifier import (
@@ -76,6 +77,7 @@ class InMemoryLedger:
         self.exception_records: dict[str, ExceptionRecord] = {}
         self.settings: StoreSettings | None = None
         self.hits: dict[tuple[str, str, int], int] = {}
+        self.pay_runs: dict[tuple[str, str], PayRun] = {}
         self.link_seen_writes = 0
         self.reads = 0
 
@@ -178,6 +180,79 @@ class InMemoryLedger:
     def mark_link_seen(self, customer_id: str, *, day: str) -> None:
         self.link_seen_writes += 1
         self._change_customer(customer_id, link_last_seen_day=day)
+
+    def set_payday(
+        self,
+        customer_id: str,
+        *,
+        payday: Payday | None,
+        next_due_date: str | None,
+        by: str,
+        at: int,
+        auto_push: bool,
+        consent_by: str | None,
+    ) -> Customer:
+        changes: dict[str, Any] = {
+            "payday": payday,
+            "next_due_date": next_due_date if payday else None,
+            "payday_set_by": by,
+            "payday_set_at": at,
+            "auto_push": auto_push,
+        }
+        if consent_by:
+            changes |= {"auto_push_consent_at": at, "auto_push_consent_by": consent_by}
+        return self._change_customer(customer_id, **changes)
+
+    def advance_payday(self, customer_id: str, *, from_date: str, to_date: str) -> None:
+        if self.customers[customer_id].next_due_date == from_date:
+            self._change_customer(customer_id, next_due_date=to_date)
+
+    def list_paydays(self, *, until: str, limit: int | None = None) -> Sequence[Customer]:
+        due = sorted(
+            (c for c in self.customers.values() if c.next_due_date and c.next_due_date <= until),
+            key=lambda c: (c.next_due_date or "", c.id),
+        )
+        return due[:limit] if limit is not None else due
+
+    def get_pay_run(self, customer_id: str, due_date: str) -> PayRun | None:
+        return self.pay_runs.get((customer_id, due_date))
+
+    def _pay_run(self, customer_id: str, due_date: str) -> PayRun:
+        return self.pay_runs.get((customer_id, due_date)) or PayRun(customer_id, due_date)
+
+    def claim_auto_attempt(
+        self, customer_id: str, due_date: str, *, attempts_before: int, at: int
+    ) -> None:
+        run = self._pay_run(customer_id, due_date)
+        if run.attempts != attempts_before:
+            raise Conflict("Otra ejecución ya contó ese intento.", "ATTEMPT_TAKEN")
+        self.pay_runs[(customer_id, due_date)] = replace(
+            run, attempts=run.attempts + 1, updated_at=at
+        )
+
+    def release_auto_attempt(self, customer_id: str, due_date: str, *, at: int) -> None:
+        run = self._pay_run(customer_id, due_date)
+        if run.attempts > 0:
+            self.pay_runs[(customer_id, due_date)] = replace(
+                run, attempts=run.attempts - 1, updated_at=at
+            )
+
+    def record_pay_run(
+        self,
+        customer_id: str,
+        due_date: str,
+        *,
+        charge_id: str | None,
+        result: RunResult | None,
+        at: int,
+    ) -> None:
+        run = self._pay_run(customer_id, due_date)
+        self.pay_runs[(customer_id, due_date)] = replace(
+            run,
+            last_charge_id=charge_id or run.last_charge_id,
+            result=result or run.result,
+            updated_at=at,
+        )
 
     def count_hit(self, subject: str, action: str, *, window_start: int, expires_at: int) -> int:
         key = (subject, action, window_start)

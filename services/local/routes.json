@@ -19,6 +19,9 @@
   "GET /api/customers/{id}/link": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "POST /api/customers/{id}/link/rotate": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "PUT /api/customers/{id}/link": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "PUT /api/customers/{id}/payday": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "POST /api/customers/{id}/payday/push": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "GET /api/paydays/today": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/settings": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "PUT /api/settings": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/summary": { "handler": "fiado.entrypoints.api.handler", "auth": true },
@@ -30,6 +33,7 @@
   "GET /public/charges/{id}": { "handler": "fiado.entrypoints.public.handler", "auth": false },
   "POST /public/charges/{id}/verify": { "handler": "fiado.entrypoints.public.handler", "auth": false },
   "POST /public/charges/{id}/cancel": { "handler": "fiado.entrypoints.public.handler", "auth": false },
+  "PUT /public/payday": { "handler": "fiado.entrypoints.public.handler", "auth": false },
   "GET /public/receipts/{id}": { "handler": "fiado.entrypoints.public.handler", "auth": false },
   "GET /public/receipt": { "handler": "fiado.entrypoints.public.handler", "auth": false }
 }

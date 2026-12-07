@@ -177,6 +177,27 @@ def cancel_charge(charge_id: str) -> Response:
     return _json({"charge": presenters.own_charge(found)})
 
 
+@app.put("/public/payday")
+def set_payday() -> Response:
+    """El cliente fija, cambia o quita su día de pago y su cobro automático."""
+    body = _body()
+    updated = bootstrap.public_access().set_payday(
+        _token(),
+        frequency=body.get("frequency"),
+        day=body.get("day"),
+        auto_push=body.get("autoPush"),
+    )
+    logger.info(
+        "public_payday_set",
+        extra={
+            "customer_id": updated.id,
+            "frequency": updated.payday.frequency.value if updated.payday else None,
+            "auto_push": updated.auto_push,
+        },
+    )
+    return _json({"payday": presenters.payday(updated)})
+
+
 @app.get("/public/receipts/<receipt_id>")
 def own_receipt(receipt_id: str) -> Response:
     found = bootstrap.public_access().receipt(_token(), receipt_id)

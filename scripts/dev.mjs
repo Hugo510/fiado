@@ -76,6 +76,13 @@ if (!env.LINK_SIGNING_KEY) {
   log("Agregué LINK_SIGNING_KEY (valor ficticio) a .env.local.");
   env = readEnv(ENV_FILE);
 }
+// Lo mismo con el reloj simulado, que llegó con el día de pago.
+if (!env.FIADO_SIMULATED_CLOCK) {
+  const example = readEnv(path.join(ROOT, ".env.example")).FIADO_SIMULATED_CLOCK;
+  appendFileSync(ENV_FILE, `\n# Reloj simulado de desarrollo (día de pago).\nFIADO_SIMULATED_CLOCK=${example}\n`);
+  log("Agregué FIADO_SIMULATED_CLOCK a .env.local.");
+  env = readEnv(ENV_FILE);
+}
 if (env.FIADO_ENV !== "local") fail("FIADO_ENV debe ser 'local' en .env.local.");
 const apiPort = Number(env.LOCAL_API_PORT || 8787);
 const webPort = Number(env.LOCAL_WEB_PORT || 3000);

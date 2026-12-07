@@ -8,6 +8,7 @@ from typing import Any, Protocol
 from fiado.domain.charges import Charge, ChargeStatus
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt
+from fiado.domain.payday import Payday, PayRun, RunResult
 from fiado.domain.payments import PaymentNotification
 from fiado.domain.receipts import Receipt
 from fiado.domain.settings import StoreSettings
@@ -355,6 +356,58 @@ class Ledger(Protocol):
 
         El contador caduca solo cuando la ventana se cierra.
         """
+
+    def set_payday(
+        self,
+        customer_id: str,
+        *,
+        payday: Payday | None,
+        next_due_date: str | None,
+        by: str,
+        at: int,
+        auto_push: bool,
+        consent_by: str | None,
+    ) -> Customer:
+        """Fija o quita el día de pago y el cobro automático, y lo acomoda en su índice.
+
+        `consent_by` registra un consentimiento nuevo; `None` conserva el que había.
+        """
+        ...
+
+    def advance_payday(self, customer_id: str, *, from_date: str, to_date: str) -> None:
+        """Mueve la fecha de pago solo si sigue siendo `from_date`. Si no, no hace nada."""
+        ...
+
+    def list_paydays(self, *, until: str, limit: int | None = None) -> Sequence[Customer]:
+        """Clientes cuya fecha de pago es `until` o anterior, por fecha, desde su índice."""
+        ...
+
+    def get_pay_run(self, customer_id: str, due_date: str) -> PayRun | None: ...
+
+    def claim_auto_attempt(
+        self, customer_id: str, due_date: str, *, attempts_before: int, at: int
+    ) -> None:
+        """Cuenta un intento automático solo si llevaba `attempts_before`.
+
+        `Conflict` si otra ejecución lo contó primero: así nunca salen dos solicitudes.
+        """
+        ...
+
+    def release_auto_attempt(self, customer_id: str, due_date: str, *, at: int) -> None:
+        """Devuelve el intento que no se gastó (pey respondió con límite de llamadas)."""
+        ...
+
+    def record_pay_run(
+        self,
+        customer_id: str,
+        due_date: str,
+        *,
+        charge_id: str | None,
+        result: RunResult | None,
+        at: int,
+    ) -> None:
+        """Anota el último cobro y el resultado de la fecha, sin tocar los intentos."""
+        ...
 
     def get_customer(self, customer_id: str) -> Customer | None: ...
 

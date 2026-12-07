@@ -173,6 +173,7 @@ def test_el_empleado_ve_el_saldo_de_cada_cliente_pero_no_celulares_ni_el_corte(a
         "balanceCents": 15_050,
         "reservedCents": 0,
         "availableCents": 15_050,
+        "payday": None,
     }
     assert (as_owner["balanceCents"], as_owner["phone"]) == (15_050, "5555550101")
     employee_view = json.dumps(api.get(f"/api/customers/{customer_id}/debts", EMPLOYEE)[1])

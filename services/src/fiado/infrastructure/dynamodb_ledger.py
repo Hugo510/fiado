@@ -33,6 +33,13 @@ from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt, DebtStatus
 from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.ids import id_floor
+from fiado.domain.payday import (
+    PAYRUN_RETENTION_DAYS,
+    Payday,
+    PayRun,
+    RunResult,
+    decode_payday,
+)
 from fiado.domain.payments import Channel
 from fiado.domain.receipts import Receipt
 from fiado.domain.settings import StoreSettings
@@ -49,6 +56,8 @@ IDEMPOTENCY_RETENTION_SECONDS = 24 * 60 * 60
 CLOSED_DEBTS_PAGE = 50
 """Notas cerradas que muestra el historial de un cliente, de la más reciente hacia atrás."""
 PENDING_INDEX_KEY = "PENDING"
+PAYDAY_INDEX_KEY = "PAYDAY"
+"""Partición del índice 1 con los clientes que tienen día de pago, por fecha."""
 CUSTOMER_CHARGE_ATTRIBUTE = "customerChargeId"
 """Partición del índice 1 con los cobros pendientes, ordenados por vigencia."""
 OPEN_DEBT_PREFIX = "DEBT#"
@@ -162,6 +171,180 @@ class DynamoDbLedger:
             raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND") from None
         return _customer(_plain(response["Attributes"]))
 
+    # --- Día de pago -----------------------------------------------------------------
+
+    def set_payday(
+        self,
+        customer_id: str,
+        *,
+        payday: Payday | None,
+        next_due_date: str | None,
+        by: str,
+        at: int,
+        auto_push: bool,
+        consent_by: str | None,
+    ) -> Customer:
+        values: dict[str, Any] = {":by": _s(by), ":at": _n(at), ":auto": {"BOOL": auto_push}}
+        sets = ["paydaySetBy = :by", "paydaySetAt = :at", "autoPush = :auto"]
+        removes: list[str] = []
+        if payday is None or next_due_date is None:
+            removes += ["payday", "nextDueDate", "GSI1PK", "GSI1SK"]
+        else:
+            sets += ["payday = :payday", "nextDueDate = :due", "GSI1PK = :index", "GSI1SK = :sort"]
+            values |= {
+                ":payday": _s(payday.encode()),
+                ":due": _s(next_due_date),
+                ":index": _s(PAYDAY_INDEX_KEY),
+                ":sort": _s(f"{next_due_date}#{customer_id}"),
+            }
+        if consent_by:
+            sets += ["autoPushConsentAt = :at", "autoPushConsentBy = :consent"]
+            values[":consent"] = _s(consent_by)
+        expression = "SET " + ", ".join(sets)
+        if removes:
+            expression += " REMOVE " + ", ".join(removes)
+        return self._update_customer(customer_id, expression, values)
+
+    def advance_payday(self, customer_id: str, *, from_date: str, to_date: str) -> None:
+        try:
+            self._client.update_item(
+                TableName=self._table,
+                Key={"PK": self._pk, "SK": _s(f"CUST#{customer_id}")},
+                UpdateExpression="SET nextDueDate = :to, GSI1SK = :sort",
+                ConditionExpression="nextDueDate = :from",
+                ExpressionAttributeValues={
+                    ":to": _s(to_date),
+                    ":from": _s(from_date),
+                    ":sort": _s(f"{to_date}#{customer_id}"),
+                },
+            )
+        except ClientError as error:
+            # Otra ejecución ya la movió, o el cliente cambió su día de pago.
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+
+    def list_paydays(self, *, until: str, limit: int | None = None) -> Sequence[Customer]:
+        # El índice solo dice a quién le toca; cada cliente se lee después, en consistente.
+        found = self._query_all(
+            limit=limit,
+            IndexName="GSI1",
+            KeyConditionExpression="GSI1PK = :pk AND GSI1SK <= :until",
+            FilterExpression="PK = :store",
+            ExpressionAttributeValues={
+                ":pk": _s(PAYDAY_INDEX_KEY),
+                ":until": _s(f"{until}#\uffff"),
+                ":store": self._pk,
+            },
+        )
+        items = self._batch_get([item["SK"] for item in found])
+        customers = [_customer(item) for item in items]
+        due = [c for c in customers if c.next_due_date and c.next_due_date <= until]
+        return sorted(due, key=lambda c: (c.next_due_date or "", c.id))
+
+    def get_pay_run(self, customer_id: str, due_date: str) -> PayRun | None:
+        item = self._get(f"PAYRUN#{due_date}#{customer_id}")
+        if not item:
+            return None
+        return PayRun(
+            customer_id=customer_id,
+            due_date=due_date,
+            attempts=int(item.get("attempts", 0)),
+            last_charge_id=item.get("lastChargeId"),
+            result=RunResult(item["result"]) if item.get("result") else None,
+            updated_at=int(item["updatedAt"]) if "updatedAt" in item else None,
+        )
+
+    def _update_pay_run(
+        self,
+        customer_id: str,
+        due_date: str,
+        expression: str,
+        values: dict[str, Any],
+        *,
+        at: int,
+        condition: str | None = None,
+        names: dict[str, str] | None = None,
+    ) -> None:
+        request: dict[str, Any] = {
+            "TableName": self._table,
+            "Key": {"PK": self._pk, "SK": _s(f"PAYRUN#{due_date}#{customer_id}")},
+            "UpdateExpression": (
+                f"{expression}, entity = :entity, customerId = :customer, dueDate = :due, "
+                f"updatedAt = :at, {TTL_ATTRIBUTE} = :ttl"
+            ),
+            "ExpressionAttributeValues": values
+            | {
+                ":entity": _s("PayRun"),
+                ":customer": _s(customer_id),
+                ":due": _s(due_date),
+                ":at": _n(at),
+                ":ttl": _n(at + PAYRUN_RETENTION_DAYS * 24 * 60 * 60),
+            },
+        }
+        if condition:
+            request["ConditionExpression"] = condition
+        if names:
+            request["ExpressionAttributeNames"] = names
+        self._client.update_item(**request)
+
+    def claim_auto_attempt(
+        self, customer_id: str, due_date: str, *, attempts_before: int, at: int
+    ) -> None:
+        try:
+            self._update_pay_run(
+                customer_id,
+                due_date,
+                "SET attempts = :next",
+                {":next": _n(attempts_before + 1), ":before": _n(attempts_before)},
+                at=at,
+                condition=(
+                    "attempts = :before"
+                    if attempts_before
+                    else "attribute_not_exists(attempts) OR attempts = :before"
+                ),
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            raise Conflict("Otra ejecución ya contó ese intento.", "ATTEMPT_TAKEN") from None
+
+    def release_auto_attempt(self, customer_id: str, due_date: str, *, at: int) -> None:
+        try:
+            self._update_pay_run(
+                customer_id,
+                due_date,
+                "SET attempts = attempts - :one",
+                {":one": _n(1), ":zero": _n(0)},
+                at=at,
+                condition="attempts > :zero",
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+
+    def record_pay_run(
+        self,
+        customer_id: str,
+        due_date: str,
+        *,
+        charge_id: str | None,
+        result: RunResult | None,
+        at: int,
+    ) -> None:
+        sets, values, names = [], {}, {}
+        if charge_id:
+            sets.append("lastChargeId = :charge")
+            values[":charge"] = _s(charge_id)
+        if result:
+            sets.append("#r = :result")
+            values[":result"] = _s(result.value)
+            names["#r"] = "result"
+        if not sets:
+            return
+        self._update_pay_run(
+            customer_id, due_date, "SET " + ", ".join(sets), values, at=at, names=names or None
+        )
+
     # --- Límites de llamadas ---------------------------------------------------------
 
     def count_hit(self, subject: str, action: str, *, window_start: int, expires_at: int) -> int:
@@ -191,6 +374,11 @@ class DynamoDbLedger:
             ),
             min_partial_cents=int(item.get("minPartialCents", defaults.min_partial_cents)),
             link_idle_days=int(item.get("linkIdleDays", defaults.link_idle_days)),
+            payday_hour=int(item.get("paydayHour", defaults.payday_hour)),
+            payday_retry_hour=int(item.get("paydayRetryHour", defaults.payday_retry_hour)),
+            payday_push_validity_seconds=int(
+                item.get("paydayPushValiditySeconds", defaults.payday_push_validity_seconds)
+            ),
         )
 
     def put_settings(self, settings: StoreSettings) -> None:
@@ -203,6 +391,9 @@ class DynamoDbLedger:
                 "publicAccountEnabled": {"BOOL": settings.public_account_enabled},
                 "minPartialCents": _n(settings.min_partial_cents),
                 "linkIdleDays": _n(settings.link_idle_days),
+                "paydayHour": _n(settings.payday_hour),
+                "paydayRetryHour": _n(settings.payday_retry_hour),
+                "paydayPushValiditySeconds": _n(settings.payday_push_validity_seconds),
             },
         )
 
@@ -786,6 +977,15 @@ def _customer(item: dict[str, Any]) -> Customer:
         link_shared_at=int(item["linkSharedAt"]) if "linkSharedAt" in item else None,
         link_last_seen_day=item.get("linkLastSeenDay"),
         customer_charge_id=item.get(CUSTOMER_CHARGE_ATTRIBUTE),
+        payday=decode_payday(item["payday"]) if item.get("payday") else None,
+        payday_set_by=item.get("paydaySetBy"),
+        payday_set_at=int(item["paydaySetAt"]) if "paydaySetAt" in item else None,
+        next_due_date=item.get("nextDueDate"),
+        auto_push=bool(item.get("autoPush", False)),
+        auto_push_consent_at=(
+            int(item["autoPushConsentAt"]) if "autoPushConsentAt" in item else None
+        ),
+        auto_push_consent_by=item.get("autoPushConsentBy"),
     )
 
 

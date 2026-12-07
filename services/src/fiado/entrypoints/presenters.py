@@ -10,6 +10,7 @@ from typing import Any
 from fiado.application.customers import CustomerDebts
 from fiado.application.exceptions import ExceptionTray, ExceptionView
 from fiado.application.links import AccountLink
+from fiado.application.paydays import TodayEntry, TodayList
 from fiado.application.ports import CounterEvent, ReceiptPage
 from fiado.application.public_account import (
     OwnCharge,
@@ -21,6 +22,7 @@ from fiado.application.summary import DaySummary
 from fiado.domain.charges import Charge
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt
+from fiado.domain.payday import LAST_DAY, Frequency
 from fiado.domain.receipts import Receipt
 from fiado.domain.roles import Actor
 from fiado.domain.settings import StoreSettings
@@ -35,10 +37,42 @@ def customer(item: Customer, actor: Actor) -> dict[str, Any]:
         "balanceCents": item.balance_cents,
         "reservedCents": item.reserved_cents,
         "availableCents": item.available_cents,
+        "payday": payday(item),
     }
     if actor.is_owner:
         view |= {"phone": item.phone, "createdAt": item.created_at}
     return view
+
+
+def payday(item: Customer) -> dict[str, Any] | None:
+    """Su día de pago. El último día del mes viaja como `"LAST"`; la quincena, sin día."""
+    chosen = item.payday
+    if chosen is None:
+        return None
+    day: int | str | None = chosen.day
+    if chosen.frequency is Frequency.MONTHLY and chosen.day is None:
+        day = LAST_DAY
+    return {
+        "frequency": chosen.frequency.value,
+        "day": day,
+        "nextDueDate": item.next_due_date,
+        "autoPush": item.auto_push,
+        "autoPushConsentAt": item.auto_push_consent_at,
+    }
+
+
+def today_entry(item: TodayEntry, actor: Actor) -> dict[str, Any]:
+    return {
+        "customer": customer(item.customer, actor),
+        "status": item.status.value,
+        "scheduledHour": item.scheduled_hour,
+        "charge": charge(item.charge) if item.charge else None,
+    }
+
+
+def today_list(item: TodayList, actor: Actor) -> dict[str, Any]:
+    """«Hoy cobran»: a quién le toca hoy, con lo que pasó con su cobro."""
+    return {"date": item.date, "entries": [today_entry(each, actor) for each in item.entries]}
 
 
 def debt(item: Debt) -> dict[str, Any]:
@@ -154,6 +188,9 @@ def settings(item: StoreSettings) -> dict[str, Any]:
         "publicAccountEnabled": item.public_account_enabled,
         "minPartialCents": item.min_partial_cents,
         "linkIdleDays": item.link_idle_days,
+        "paydayHour": item.payday_hour,
+        "paydayRetryHour": item.payday_retry_hour,
+        "paydayPushValiditySeconds": item.payday_push_validity_seconds,
     }
 
 
@@ -167,6 +204,7 @@ def public_account(item: PublicAccount) -> dict[str, Any]:
             "balanceCents": item.customer.balance_cents,
             "reservedCents": item.customer.reserved_cents,
             "availableCents": item.customer.available_cents,
+            "payday": payday(item.customer),
         },
         "debts": [
             {

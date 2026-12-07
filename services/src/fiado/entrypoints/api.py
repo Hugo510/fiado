@@ -288,6 +288,46 @@ def set_link_state(customer_id: str) -> Response:
     return _json({"link": presenters.account_link(link)})
 
 
+@app.put("/api/customers/<customer_id>/payday")
+def set_payday(customer_id: str) -> Response:
+    """Fija, cambia o quita (`frequency: null`) el día de pago de un cliente."""
+    actor = current_actor()
+    body = _body()
+    updated = bootstrap.paydays().set_by_store(
+        actor,
+        customer_id,
+        frequency=body.get("frequency"),
+        day=body.get("day"),
+        auto_push=body.get("autoPush"),
+        consent_confirmed=body.get("consentConfirmed", False),
+    )
+    logger.info(
+        "payday_set",
+        extra={
+            "customer_id": updated.id,
+            "frequency": updated.payday.frequency.value if updated.payday else None,
+            "auto_push": updated.auto_push,
+            "by": actor.user_id,
+        },
+    )
+    return _json({"customer": presenters.customer(updated, actor)})
+
+
+@app.post("/api/customers/<customer_id>/payday/push")
+def push_payday(customer_id: str) -> Response:
+    """«Mandar el cobro ahora» desde «Hoy cobran». No cuenta como intento automático."""
+    actor = current_actor()
+    charge = bootstrap.paydays().push_now(actor, customer_id)
+    logger.info("payday_push_now", extra={"charge_id": charge.id, "by": actor.user_id})
+    return _json({"charge": presenters.charge(charge)}, 201)
+
+
+@app.get("/api/paydays/today")
+def paydays_today() -> Response:
+    actor = current_actor()
+    return _json(presenters.today_list(bootstrap.paydays().today(), actor))
+
+
 @app.get("/api/settings")
 def get_settings() -> Response:
     """Ajustes del negocio. Solo del dueño."""
@@ -303,12 +343,16 @@ def put_settings() -> Response:
         actor,
         public_account_enabled=body.get("publicAccountEnabled"),
         min_partial_cents=body.get("minPartialCents"),
+        payday_hour=body.get("paydayHour"),
+        payday_retry_hour=body.get("paydayRetryHour"),
     )
     logger.info(
         "settings_changed",
         extra={
             "public_account_enabled": updated.public_account_enabled,
             "min_partial_cents": updated.min_partial_cents,
+            "payday_hour": updated.payday_hour,
+            "payday_retry_hour": updated.payday_retry_hour,
             "by": actor.user_id,
         },
     )

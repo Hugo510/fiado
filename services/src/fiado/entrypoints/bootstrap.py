@@ -24,6 +24,7 @@ from fiado.application.charges import Charges, ChargeSettings
 from fiado.application.customers import Customers
 from fiado.application.exceptions import Exceptions
 from fiado.application.links import Links
+from fiado.application.paydays import Paydays
 from fiado.application.ports import Ledger, PeyGateway
 from fiado.application.public_account import PublicAccess
 from fiado.application.rate_limits import RateLimiter
@@ -38,6 +39,7 @@ from fiado.domain.ids import time_ordered_id
 from fiado.domain.links import LinkSigner
 from fiado.domain.receipts import new_folio
 from fiado.domain.settings import StoreSettings
+from fiado.infrastructure.clock import SimulatedClock
 
 PAYMENTS_MODE_VARIABLE = "FIADO_PAYMENTS_MODE"
 
@@ -94,8 +96,29 @@ def bank_account_id() -> Callable[[], str | None]:
     return _secret("PEY_BANK_ACCOUNT_SECRET_ID", "PEY_BANK_ACCOUNT_ID")
 
 
+SIMULATED_CLOCK_VARIABLE = "FIADO_SIMULATED_CLOCK"
+
+
+@cache
+def simulated_clock() -> SimulatedClock | None:
+    """El reloj simulado de desarrollo, si `FIADO_SIMULATED_CLOCK` dice dónde guardarlo.
+
+    Lo comparten la API local y los comandos. Se niega a existir dentro de Lambda.
+    """
+    path = os.environ.get(SIMULATED_CLOCK_VARIABLE, "").strip()
+    if not path:
+        return None
+    if running_in_lambda():
+        raise UnsafeConfiguration(
+            f"{SIMULATED_CLOCK_VARIABLE} es solo para desarrollo local "
+            "y no puede usarse dentro de Lambda"
+        )
+    return SimulatedClock(Path(path))
+
+
 def _clock() -> int:
-    return int(time.time())
+    simulated = simulated_clock()
+    return simulated() if simulated is not None else int(time.time())
 
 
 @cache
@@ -163,6 +186,11 @@ def settings() -> Settings:
 
 
 @cache
+def paydays() -> Paydays:
+    return Paydays(ledger=ledger(), charges=charges, settings=settings(), clock=_clock)
+
+
+@cache
 def links() -> Links:
     return Links(ledger=ledger(), signer=link_signer, settings=settings(), clock=_clock)
 
@@ -176,6 +204,7 @@ def public_access() -> PublicAccess:
         limiter=RateLimiter(ledger=ledger(), clock=_clock),
         clock=_clock,
         charges=charges,
+        paydays=paydays,
     )
 
 
@@ -317,6 +346,8 @@ def reset() -> None:
         settings,
         links,
         public_access,
+        paydays,
+        simulated_clock,
         _link_key,
     ):
         factory.cache_clear()

@@ -11,11 +11,13 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from fiado.application.charges import Charges
+from fiado.application.paydays import Paydays
 from fiado.application.ports import Ledger
 from fiado.application.rate_limits import (
     CHARGE_CHECKS,
     NEW_CHARGES,
     NEW_CHARGES_PER_DAY,
+    PAYDAY_CHANGES,
     PUBLIC_READS,
     RateLimiter,
 )
@@ -82,8 +84,10 @@ class PublicAccess:
         limiter: RateLimiter,
         clock: Callable[[], int],
         charges: Callable[[], Charges],
+        paydays: Callable[[], Paydays] | None = None,
     ) -> None:
         self._charges = charges
+        self._paydays = paydays
         self._ledger = ledger
         self._signer = signer
         self._settings = settings
@@ -153,6 +157,21 @@ class PublicAccess:
         if found.origin is not ChargeOrigin.CUSTOMER:
             raise Conflict("Ese cobro lo hizo la tienda. Pide ahí que lo cancelen.", "STORE_CHARGE")
         return OwnCharge(self._charges().cancel(charge_id), customer.phone[-4:])
+
+    # --- Día de pago ------------------------------------------------------------------
+
+    def set_payday(
+        self, token: object, *, frequency: object, day: object = None, auto_push: object = None
+    ) -> Customer:
+        """El cliente fija, cambia o quita su día de pago, y enciende o apaga el cobro
+        automático. Encenderlo aquí es su consentimiento."""
+        customer, _ = self._enter(token)
+        if self._paydays is None:  # pragma: no cover - siempre se inyecta fuera de pruebas
+            raise NotFound("La ruta no existe.", "NOT_FOUND")
+        self._limiter.hit(customer.id, PAYDAY_CHANGES)
+        return self._paydays().set_by_customer(
+            customer.id, frequency=frequency, day=day, auto_push=auto_push
+        )
 
     def phone_last4(self, charge: Charge) -> str:
         """La terminación del celular del dueño de un cobro, ya comprobado su enlace."""

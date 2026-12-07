@@ -29,7 +29,6 @@ import argparse
 import base64
 import json
 import os
-import time
 import urllib.error
 import urllib.request
 import uuid
@@ -39,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from fiado.application.ports import ChargeMetadata
+from fiado.entrypoints import bootstrap
 from fiado.infrastructure.pey_simulator import FAULTS, SimulatedPeyGateway
 from fiado.infrastructure.webhook_verifier import (
     DEFAULT_SECRET_FORMAT,
@@ -279,8 +279,9 @@ def main() -> None:
             )
     port = os.environ.get("LOCAL_API_PORT", "8787")
     url = arguments.url or f"http://localhost:{port}/webhooks/pey"
+    # El pago ocurre a la hora que marca el reloj compartido con la API local.
     simulator = SimulatedPeyGateway(
-        state_path=Path(os.environ["PEY_SIMULATOR_STATE"]), clock=lambda: int(time.time())
+        state_path=Path(os.environ["PEY_SIMULATOR_STATE"]), clock=bootstrap._clock
     )
     if arguments.case in FAULTS:
         simulator.arm(arguments.case, arguments.times)

@@ -148,3 +148,31 @@ def test_env_local_manda_sobre_credenciales_reales_de_la_terminal(monkeypatch, t
     assert os.environ["AWS_ACCESS_KEY_ID"] == "local"
     assert "AWS_SESSION_TOKEN" not in os.environ
     assert "AWS_PROFILE" not in os.environ
+
+
+def test_el_reloj_simulado_se_niega_dentro_de_lambda(local_env, monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv(bootstrap.SIMULATED_CLOCK_VARIABLE, str(tmp_path / "reloj.json"))
+    bootstrap.reset()
+    clock = bootstrap.simulated_clock()
+    assert clock is not None
+    clock.set_to(1_800_000_000)
+    assert abs(bootstrap._clock() - 1_800_000_000) <= 2
+    clock.reset()
+    assert clock.offset_seconds() == 0
+
+    bootstrap.reset()
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "FiadoPayday-Funcion")
+    with pytest.raises(bootstrap.UnsafeConfiguration):
+        bootstrap.simulated_clock()
+    with pytest.raises(bootstrap.UnsafeConfiguration):
+        bootstrap._clock()
+
+
+def test_sin_la_variable_el_reloj_es_el_del_sistema(local_env, monkeypatch) -> None:
+    import time
+
+    monkeypatch.delenv(bootstrap.SIMULATED_CLOCK_VARIABLE, raising=False)
+    bootstrap.reset()
+
+    assert bootstrap.simulated_clock() is None
+    assert abs(bootstrap._clock() - int(time.time())) <= 2

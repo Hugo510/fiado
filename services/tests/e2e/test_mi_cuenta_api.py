@@ -67,6 +67,7 @@ def test_el_cliente_abre_su_enlace_sin_sesion_y_ve_solo_lo_suyo(api: Api, emit, 
         "balanceCents": 10_000,
         "reservedCents": 0,
         "availableCents": 10_000,
+        "payday": None,
     }
     assert [(d["concept"], d["remainingCents"]) for d in account["debts"]] == [("Nota 2", 10_000)]
     assert [r["folio"] for r in account["receipts"]] == [receipt["folio"]]
@@ -175,6 +176,9 @@ def test_los_ajustes_los_cambia_el_dueno_y_surten_efecto_al_instante(api: Api) -
         "publicAccountEnabled": True,
         "minPartialCents": 1_000,
         "linkIdleDays": 180,
+        "paydayHour": 10,
+        "paydayRetryHour": 18,
+        "paydayPushValiditySeconds": 600,
     }
 
     status, body = api.call(

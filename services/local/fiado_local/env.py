@@ -44,9 +44,10 @@ def load_env(path: Path = ENV_FILE) -> None:
     for variable in REAL_AWS_VARIABLES:
         os.environ.pop(variable, None)
     # Las rutas relativas del archivo se resuelven desde la raíz del repositorio.
-    state = os.environ.get("PEY_SIMULATOR_STATE")
-    if state and not Path(state).is_absolute():
-        os.environ["PEY_SIMULATOR_STATE"] = str(REPO_ROOT / state)
+    for variable in ("PEY_SIMULATOR_STATE", "FIADO_SIMULATED_CLOCK"):
+        value = os.environ.get(variable)
+        if value and not Path(value).is_absolute():
+            os.environ[variable] = str(REPO_ROOT / value)
 
 
 def require_local() -> None:

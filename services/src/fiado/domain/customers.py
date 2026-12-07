@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from fiado.domain.errors import ValidationError
+from fiado.domain.payday import Payday
 
 MAX_NAME_LENGTH = 60
 PHONE_DIGITS = 10
@@ -30,6 +31,18 @@ class Customer:
     customer_charge_id: str | None = None
     """El cobro pendiente que el cliente creó desde Mi cuenta. Solo puede tener uno:
     se fija al apartar y se quita al saldar, vencer o cancelar ese cobro."""
+    payday: Payday | None = None
+    """Su día de pago, si tiene uno."""
+    payday_set_by: str | None = None
+    """Quién lo fijó: el usuario de la tienda o `customer:<id>`."""
+    payday_set_at: int | None = None
+    next_due_date: str | None = None
+    """Su siguiente fecha de pago (ISO, zona del negocio). Ordena el índice del día de pago."""
+    auto_push: bool = False
+    """Cobro automático a su celular en su día de pago. Solo con consentimiento."""
+    auto_push_consent_at: int | None = None
+    auto_push_consent_by: str | None = None
+    """Quién registró el consentimiento: `customer:<id>` o el usuario que lo confirmó."""
 
     @property
     def owes(self) -> bool:

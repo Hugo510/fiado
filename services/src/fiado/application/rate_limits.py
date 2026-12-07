@@ -26,6 +26,10 @@ CHARGE_CHECKS = Limit("verify", 10, 10 * 60)
 """«Ya pagué, revisar»: cada una pregunta a pey. 10 cada 10 minutos por cliente."""
 
 
+PAYDAY_CHANGES = Limit("payday", 10, 10 * 60)
+"""Cambios al día de pago desde Mi cuenta: 10 cada 10 minutos por cliente."""
+
+
 class RateLimiter:
     def __init__(self, *, ledger: Ledger, clock: Callable[[], int]) -> None:
         self._ledger = ledger

@@ -24,11 +24,20 @@ class Settings:
         return self.current()
 
     def update(
-        self, actor: Actor, *, public_account_enabled: object, min_partial_cents: object
+        self,
+        actor: Actor,
+        *,
+        public_account_enabled: object,
+        min_partial_cents: object,
+        payday_hour: object = None,
+        payday_retry_hour: object = None,
     ) -> StoreSettings:
         actor.require_owner()
         updated = self.current().changed(
-            public_account_enabled=public_account_enabled, min_partial_cents=min_partial_cents
+            public_account_enabled=public_account_enabled,
+            min_partial_cents=min_partial_cents,
+            payday_hour=payday_hour,
+            payday_retry_hour=payday_retry_hour,
         )
         self._ledger.put_settings(updated)
         return updated

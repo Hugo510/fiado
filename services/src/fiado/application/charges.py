@@ -187,6 +187,37 @@ class Charges:
             # Otra pestaña creó su cobro en este instante: se muestra ese.
             raise CustomerChargePending(self._own_pending(customer_id)) from None
 
+    def create_for_payday(
+        self,
+        customer_id: str,
+        *,
+        created_by: str,
+        validity_seconds: int | None = None,
+    ) -> Charge:
+        """La solicitud al celular por todo lo disponible del cliente en su día de pago.
+
+        La crea el proceso programado (`system:payday`) o alguien de la tienda
+        con «Mandar el cobro ahora».
+        """
+        self.sweep_expired()
+
+        def split() -> tuple[Customer, Sequence[Debt], Split]:
+            customer = self._customer(customer_id)
+            if customer.available_cents <= 0:
+                raise Conflict(
+                    "El cliente no tiene nada disponible para cobrar.", "NOTHING_AVAILABLE"
+                )
+            return self._split_amount(customer_id, customer.available_cents, Channel.PUSH)
+
+        return self._reserve_and_request(
+            split,
+            channel=Channel.PUSH,
+            created_by=created_by,
+            origin=ChargeOrigin.PAYDAY,
+            idempotency_key=None,
+            validity_seconds=validity_seconds,
+        )
+
     def _own_pending(self, customer_id: str) -> Charge | None:
         """El cobro en curso que el cliente creó. Si ya venció, se suelta aquí mismo."""
         customer = self._customer(customer_id)
@@ -206,12 +237,16 @@ class Charges:
         created_by: str,
         origin: ChargeOrigin,
         idempotency_key: str | None,
+        validity_seconds: int | None = None,
     ) -> Charge:
-        validity = {
-            Channel.QR: QR_VALIDITY_SECONDS,
-            Channel.PUSH: PUSH_VALIDITY_SECONDS,
-            Channel.LINK: LINK_VALIDITY_SECONDS,
-        }[channel]
+        validity = (
+            validity_seconds
+            or {
+                Channel.QR: QR_VALIDITY_SECONDS,
+                Channel.PUSH: PUSH_VALIDITY_SECONDS,
+                Channel.LINK: LINK_VALIDITY_SECONDS,
+            }[channel]
+        )
 
         # 1. Apartar antes de pedir dinero: un peso nunca entra en dos cobros.
         #    Si otra escritura cambió las notas, se vuelve a leer y se reintenta.
