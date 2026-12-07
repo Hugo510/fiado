@@ -1,6 +1,5 @@
 "use client";
 
-import { ShieldCheck, UserRoundPlus } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
@@ -78,36 +77,32 @@ export function NewCustomerSheet({ open, onClose, onCreated }: Props) {
           error={digits.length > 10 ? "El celular debe tener 10 dígitos." : null}
           enterKeyHint="done"
         />
-        <label className="flex cursor-pointer items-start gap-3 rounded-2xl bg-surface-2 p-4">
+        <label className="flex min-h-toque cursor-pointer items-start gap-4">
           <input
             type="checkbox"
             checked={consent}
             onChange={(event) => setConsent(event.target.checked)}
-            className="mt-0.5 size-6 shrink-0 accent-(--brand)"
+            className="size-6 shrink-0 accent-paprika"
           />
-          <span className="text-sm">
-            <span className="flex items-center gap-1.5 font-semibold">
-              <ShieldCheck className="size-4 text-brand" aria-hidden />
-              El cliente está de acuerdo
-            </span>
-            <span className="mt-0.5 block text-muted">
-              Aceptó que guardemos su nombre y celular para llevar su cuenta y cobrarle. Puede leer
-              el{" "}
-              <Link href="/privacidad/" className="font-semibold text-brand underline">
-                aviso de privacidad
-              </Link>
-              .
+          <span>
+            <span className="block font-bold">El cliente está de acuerdo</span>
+            <span className="block text-nota text-tinta-suave">
+              Aceptó que guardemos su nombre y celular para llevar su cuenta y cobrarle.
             </span>
           </span>
         </label>
+        <Link
+          href="/privacidad/"
+          className="inline-flex min-h-toque items-center justify-self-start text-etiqueta text-paprika"
+        >
+          Leer el aviso de privacidad
+        </Link>
         <ErrorNote error={error} />
         <Button
           type="submit"
-          size="lg"
           block
           busy={busy}
           disabled={!ready}
-          icon={<UserRoundPlus className="size-5" aria-hidden />}
         >
           Guardar cliente
         </Button>

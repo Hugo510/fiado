@@ -72,14 +72,25 @@ test("nunca intercepta escrituras: sin conexión, anotar o cobrar falla", () => 
   }
 });
 
-test("guarda solo la interfaz: archivos estáticos, íconos, manifiesto y páginas", () => {
+test("guarda solo la interfaz: archivos estáticos, íconos, fuentes, manifiesto y páginas", () => {
   const { context } = loadWorker();
   assert.equal(context.strategyFor(get("/_next/static/chunks/app.js"), ORIGIN), "static");
   assert.equal(context.strategyFor(get("/icons/icon-192.png"), ORIGIN), "static");
+  assert.equal(
+    context.strategyFor(get("/fonts/atkinson-hyperlegible-next-latin-400-normal.woff2"), ORIGIN),
+    "static",
+  );
   assert.equal(context.strategyFor(get("/manifest.webmanifest"), ORIGIN), "static");
   assert.equal(context.strategyFor(get("/", { mode: "navigate" }), ORIGIN), "page");
   assert.equal(context.strategyFor(get("/clientes/", { mode: "navigate" }), ORIGIN), "page");
   assert.equal(context.strategyFor(get("/datos.json"), ORIGIN), "ignore");
+});
+
+test("fuera de las fuentes, nada nuevo entra a la caché", () => {
+  const { context } = loadWorker();
+  for (const path of ["/fiado-og-1200x630.png", "/fuentes/otra.woff2", "/fonts", "/logos/fiado.svg"]) {
+    assert.equal(context.strategyFor(get(path), ORIGIN), "ignore", path);
+  }
 });
 
 test("una petición a la API no recibe respondWith", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CircleAlert } from "lucide-react";
+import { Check } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -10,7 +10,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { cx } from "@/lib/cx";
 
 type Tone = "ok" | "error";
 interface Toast {
@@ -43,20 +42,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-0 bottom-24 z-40 grid justify-items-center gap-2 px-4"
+        className="pointer-events-none fixed inset-x-0 top-16 z-40 grid justify-items-center gap-2 px-4"
       >
         {toasts.map((toast) => (
           <p
             key={toast.id}
-            className={cx(
-              "flex animate-rise items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold shadow-float",
-              toast.tone === "ok" ? "bg-ink text-paper" : "bg-danger text-white",
-            )}
+            className="flex animate-rise items-center gap-2 rounded-radio border border-renglon-fuerte bg-superficie px-4 py-2 text-etiqueta text-tinta"
           >
-            {toast.tone === "ok" ? (
-              <Check className="size-4" aria-hidden />
-            ) : (
-              <CircleAlert className="size-4" aria-hidden />
+            {toast.tone === "ok" && (
+              <Check className="size-4 shrink-0 text-paprika" strokeWidth={3} aria-hidden />
             )}
             {toast.text}
           </p>

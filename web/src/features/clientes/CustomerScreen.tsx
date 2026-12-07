@@ -1,15 +1,14 @@
 "use client";
 
-import { BadgeCheck, Check, ChevronRight, HandCoins, NotebookPen, Plus, Trash2 } from "lucide-react";
+import { Check, ChevronRight, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { EmptyState, ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
-import { Pill } from "@/components/ui/Pill";
+import { Status } from "@/components/ui/Status";
 import { Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toasts";
 import { ChargeSheet } from "@/features/cobros/ChargeSheet";
@@ -77,34 +76,23 @@ function CustomerAccount({ id }: { id: string }) {
 
   return (
     <>
-      <section className="flex animate-rise items-center gap-4 pt-2 pb-5">
-        <Avatar name={customer.name} size="lg" />
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate font-display text-2xl leading-tight font-semibold tracking-tight">
-            {customer.name}
-          </h2>
-          <p className="text-sm text-muted">{customer.phone ?? customer.phoneMasked}</p>
-          <div className="mt-1.5">
-            {customer.owes ? (
-              isOwner && customer.balanceCents !== undefined ? (
-                <p className="text-amber-ink">
-                  <span className="text-sm font-semibold">Debe </span>
-                  <Money cents={customer.balanceCents} className="text-xl font-semibold" />
-                </p>
-              ) : (
-                <Pill tone="amber">Debe</Pill>
-              )
-            ) : (
-              <Pill tone="ok" icon={<BadgeCheck className="size-3.5" aria-hidden />}>
-                Al corriente
-              </Pill>
+      <section className="grid animate-rise gap-2 pb-4">
+        <h2 className="text-subtitulo">{customer.name}</h2>
+        <p className="text-nota text-tinta-suave">{customer.phone ?? customer.phoneMasked}</p>
+        {customer.owes ? (
+          <p className="flex items-baseline gap-2">
+            <Status tone="debe">Debe</Status>
+            {isOwner && customer.balanceCents !== undefined && (
+              <Money cents={customer.balanceCents} />
             )}
-          </div>
-        </div>
+          </p>
+        ) : (
+          <Status tone="pagado">Al corriente</Status>
+        )}
       </section>
 
       <Button
-        variant="secondary"
+        variant={open.length > 0 ? "secondary" : "primary"}
         block
         onClick={() => setNoting(true)}
         icon={<Plus className="size-5" aria-hidden />}
@@ -113,8 +101,8 @@ function CustomerAccount({ id }: { id: string }) {
       </Button>
 
       {inCharge.length > 0 && (
-        <section className="mt-6 animate-rise" aria-labelledby="en-cobro">
-          <h3 id="en-cobro" className="mb-2 text-sm font-bold tracking-wide text-muted uppercase">
+        <section className="animate-rise pt-6" aria-labelledby="en-cobro">
+          <h3 id="en-cobro" className="pb-2 text-etiqueta text-tinta-suave">
             En cobro
           </h3>
           <ul className="grid gap-2">
@@ -122,18 +110,14 @@ function CustomerAccount({ id }: { id: string }) {
               <li key={debt.id}>
                 <Link
                   href={`/cobro/?id=${encodeURIComponent(debt.chargeId ?? "")}`}
-                  className="flex items-center gap-3 rounded-3xl border border-amber/50 bg-amber-soft p-4 text-amber-ink transition-transform active:scale-[0.985]"
+                  className="flex min-h-toque items-center gap-4 rounded-radio border border-renglon bg-superficie p-4"
                 >
-                  <span className="relative grid size-3 shrink-0 place-items-center" aria-hidden>
-                    <span className="absolute size-3 animate-ring rounded-full bg-amber" />
-                    <span className="size-2.5 rounded-full bg-amber" />
-                  </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-semibold">{debt.concept}</span>
-                    <span className="block text-sm opacity-80">Esperando el pago. Ver cobro</span>
+                    <span className="block truncate font-bold">{debt.concept}</span>
+                    <Status tone="pendiente">Cobro enviado</Status>
                   </span>
-                  <Money cents={debt.amountCents} className="font-semibold" />
-                  <ChevronRight className="size-5 shrink-0" aria-hidden />
+                  <Money cents={debt.amountCents} />
+                  <ChevronRight className="size-5 shrink-0 text-tinta" aria-hidden />
                 </Link>
               </li>
             ))}
@@ -141,15 +125,12 @@ function CustomerAccount({ id }: { id: string }) {
         </section>
       )}
 
-      <section className="mt-6" aria-labelledby="por-cobrar">
-        <h3 id="por-cobrar" className="mb-2 text-sm font-bold tracking-wide text-muted uppercase">
+      <section className="pt-6" aria-labelledby="por-cobrar">
+        <h3 id="por-cobrar" className="pb-2 text-etiqueta text-tinta-suave">
           Por cobrar
         </h3>
         {open.length === 0 ? (
-          <EmptyState
-            icon={<BadgeCheck className="size-7" aria-hidden />}
-            title={inCharge.length > 0 ? "Todo está en cobro" : "No debe nada"}
-          >
+          <EmptyState title={inCharge.length > 0 ? "Todo está en cobro" : "No debe nada"}>
             {inCharge.length > 0
               ? "Cuando el cliente pague, aquí se verá al corriente."
               : "Anota un fiado cuando se lleve algo."}
@@ -161,15 +142,10 @@ function CustomerAccount({ id }: { id: string }) {
               return (
                 <li
                   key={debt.id}
-                  className="flex animate-rise items-stretch gap-2"
+                  className="grid animate-rise gap-2 rounded-radio border border-renglon bg-superficie p-4"
                   style={{ animationDelay: `${Math.min(index, 8) * 35}ms` }}
                 >
-                  <label
-                    className={cx(
-                      "flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-3xl border bg-surface p-4 shadow-card transition-colors duration-150",
-                      checked ? "border-brand" : "border-line",
-                    )}
-                  >
+                  <label className="flex min-h-toque cursor-pointer items-center gap-4">
                     <input
                       type="checkbox"
                       checked={checked}
@@ -179,26 +155,28 @@ function CustomerAccount({ id }: { id: string }) {
                     <span
                       aria-hidden
                       className={cx(
-                        "grid size-7 shrink-0 place-items-center rounded-full border-2 transition-all duration-150 peer-focus-visible:ring-4 peer-focus-visible:ring-brand/30",
-                        checked ? "border-brand bg-brand text-on-brand" : "border-line text-transparent",
+                        "grid size-6 shrink-0 place-items-center rounded-total border-2 peer-focus-visible:outline-3 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-paprika",
+                        checked ? "border-paprika text-paprika" : "border-renglon-fuerte text-transparent",
                       )}
                     >
                       <Check className="size-4" strokeWidth={3} />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-semibold">{debt.concept}</span>
-                      <span className="block text-sm text-muted">{relativeDay(debt.createdAt)}</span>
+                      <span className="block truncate font-bold">{debt.concept}</span>
+                      <span className="block text-nota text-tinta-suave">
+                        {relativeDay(debt.createdAt)}
+                      </span>
                     </span>
-                    <Money cents={debt.amountCents} className="text-lg font-semibold" />
+                    <Money cents={debt.amountCents} />
                   </label>
                   {isOwner && (
                     <button
                       type="button"
                       onClick={() => setCancelling(debt)}
-                      aria-label={`Cancelar la deuda ${debt.concept}`}
-                      className="grid w-12 shrink-0 place-items-center rounded-3xl border border-line bg-surface text-muted transition-colors hover:text-danger"
+                      aria-label={`Cancelar la nota ${debt.concept}`}
+                      className="min-h-toque justify-self-start text-etiqueta text-paprika"
                     >
-                      <Trash2 className="size-5" aria-hidden />
+                      Cancelar nota
                     </button>
                   )}
                 </li>
@@ -209,28 +187,30 @@ function CustomerAccount({ id }: { id: string }) {
       </section>
 
       {closed.length > 0 && (
-        <section className="mt-6" aria-labelledby="historial">
-          <h3 id="historial" className="mb-2 text-sm font-bold tracking-wide text-muted uppercase">
+        <section className="pt-6" aria-labelledby="historial">
+          <h3 id="historial" className="pb-2 text-etiqueta text-tinta-suave">
             {isOwner ? "Historial" : "Pagado hace poco"}
           </h3>
-          <ul className="divide-y divide-line rounded-3xl border border-line bg-surface">
+          <ul className="divide-y divide-renglon rounded-radio border border-renglon bg-superficie">
             {closed.map((debt) => (
-              <li key={debt.id} className="flex items-center gap-3 px-4 py-3">
+              <li key={debt.id} className="flex items-center gap-4 p-4">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{debt.concept}</span>
-                  <span className="block text-sm text-muted">
+                  <span className="block truncate">{debt.concept}</span>
+                  <span className="block text-nota text-tinta-suave">
                     {relativeDay(debt.closedAt ?? debt.createdAt)}
                   </span>
                 </span>
-                <Money
-                  cents={debt.amountCents}
-                  className={cx("font-semibold", debt.status === "CANCELLED" && "line-through opacity-60")}
-                />
-                {debt.status === "PAID" ? (
-                  <Pill tone="ok">Pagada</Pill>
-                ) : (
-                  <Pill tone="neutral">Cancelada</Pill>
-                )}
+                <span className="grid justify-items-end">
+                  <Money
+                    cents={debt.amountCents}
+                    className={cx(debt.status === "CANCELLED" && "text-tinta-suave line-through")}
+                  />
+                  {debt.status === "PAID" ? (
+                    <Status tone="pagado">Pagado</Status>
+                  ) : (
+                    <Status tone="neutral">Cancelado</Status>
+                  )}
+                </span>
               </li>
             ))}
           </ul>
@@ -239,16 +219,13 @@ function CustomerAccount({ id }: { id: string }) {
 
       {open.length > 0 && (
         <>
-          <div className="h-28" aria-hidden />
-          <div className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/90 px-4 pt-3 backdrop-blur-md">
+          <div className="h-24" aria-hidden />
+          <div className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t border-renglon bg-papel px-4 pt-4">
             <div className="mx-auto max-w-xl">
               <Button
-                variant="amber"
-                size="lg"
                 block
                 disabled={selected.length === 0}
                 onClick={() => setCharging(true)}
-                icon={<HandCoins className="size-5" aria-hidden />}
               >
                 {selected.length === 0
                   ? "Elige qué cobrar"
@@ -285,7 +262,7 @@ function CustomerAccount({ id }: { id: string }) {
         onClose={() => setCancelling(null)}
         onCancelled={() => {
           setCancelling(null);
-          toast("Deuda cancelada");
+          toast("Nota cancelada");
           void account.reload();
         }}
       />
@@ -327,25 +304,22 @@ function CancelDebtSheet({
         setError(null);
         onClose();
       }}
-      title="¿Cancelar esta deuda?"
+      title="¿Cancelar esta nota?"
       description="Deja de contar en lo que debe el cliente. No se puede deshacer."
     >
       {debt && (
         <div className="grid gap-4">
-          <p className="flex items-center gap-3 rounded-3xl bg-surface-2 p-4">
-            <NotebookPen className="size-5 shrink-0 text-muted" aria-hidden />
-            <span className="min-w-0 flex-1 truncate font-semibold">{debt.concept}</span>
-            <Money cents={debt.amountCents} className="text-lg font-semibold" />
+          <p className="flex items-center gap-4 rounded-radio border border-renglon bg-superficie p-4">
+            <span className="min-w-0 flex-1 truncate font-bold">{debt.concept}</span>
+            <Money cents={debt.amountCents} />
           </p>
           <ErrorNote error={error} />
-          <div className="grid grid-cols-2 gap-3">
-            <Button variant="secondary" onClick={onClose}>
-              Conservar
-            </Button>
-            <Button variant="danger" busy={busy} onClick={() => void cancel()}>
-              Sí, cancelar
-            </Button>
-          </div>
+          <Button busy={busy} block onClick={() => void cancel()}>
+            Sí, cancelar la nota
+          </Button>
+          <Button variant="secondary" block onClick={onClose}>
+            Conservar
+          </Button>
         </div>
       )}
     </Sheet>

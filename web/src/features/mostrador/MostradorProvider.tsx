@@ -1,6 +1,5 @@
 "use client";
 
-import { Check, X } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -12,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { Money } from "@/components/ui/Money";
+import { Status } from "@/components/ui/Status";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { soundEnabled } from "@/lib/preferences";
 import type { CounterEvent } from "@/lib/types";
@@ -90,32 +90,25 @@ export function MostradorProvider({ children }: { children: ReactNode }) {
       <div
         role="status"
         aria-live="assertive"
-        className="pt-safe pointer-events-none fixed inset-x-0 top-0 z-50 grid justify-items-center gap-2 px-3"
+        className="pt-safe pointer-events-none fixed inset-x-0 top-0 z-50 grid justify-items-center gap-2 px-4"
       >
         {notices.map((notice) => (
           <div
             key={notice.cursor}
-            className="pointer-events-auto flex w-full max-w-md animate-drop items-center gap-3 rounded-3xl bg-ok p-3 pr-2 text-white shadow-float"
+            className="pointer-events-auto flex w-full max-w-md animate-drop items-center gap-4 rounded-radio border border-renglon-fuerte bg-superficie pl-4 text-tinta"
           >
-            <span className="grid size-11 shrink-0 animate-pop place-items-center rounded-full bg-white/20">
-              <Check className="size-6" strokeWidth={3} aria-hidden />
-            </span>
-            <p className="min-w-0 flex-1 leading-tight">
-              <span className="block text-xs font-bold tracking-wide uppercase opacity-85">
-                Pagado
-              </span>
-              <span className="block truncate font-semibold">
-                {notice.customerName || "Un cliente"} pagó{" "}
-                <Money cents={notice.amountCents} className="font-bold" />
+            <p className="min-w-0 flex-1 py-2">
+              <Status tone="pagado">Pagado</Status>
+              <span className="block truncate">
+                {notice.customerName || "Un cliente"} pagó <Money cents={notice.amountCents} />
               </span>
             </p>
             <button
               type="button"
               onClick={() => dismiss(notice.cursor)}
-              aria-label="Cerrar aviso"
-              className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-white/15"
+              className="min-h-toque shrink-0 px-4 text-etiqueta text-paprika"
             >
-              <X className="size-5" aria-hidden />
+              Cerrar
             </button>
           </div>
         ))}

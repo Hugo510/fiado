@@ -1,15 +1,15 @@
 "use client";
 
-import { ChevronRight, NotebookPen, Plus, Search, UsersRound } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
+import { INPUT_CLASS } from "@/components/ui/Field";
 import { Money } from "@/components/ui/Money";
-import { Pill } from "@/components/ui/Pill";
+import { Status } from "@/components/ui/Status";
 import { useToast } from "@/components/ui/Toasts";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
@@ -68,46 +68,32 @@ function Customers() {
 
   return (
     <>
-      <header className="pt-safe pb-4">
-        <p className="flex items-center gap-2 pt-3 text-sm font-semibold text-muted">
-          <NotebookPen className="size-4 text-brand" aria-hidden />
-          {me?.store.name}
-        </p>
-        <h1 className="font-display text-[2rem] leading-tight font-semibold tracking-tight">
-          Libreta
-        </h1>
+      <header className="grid gap-2 pb-4">
+        <p className="text-nota text-tinta-suave">{me?.store.name}</p>
+        <h1 className="text-titular">Libreta</h1>
       </header>
 
-      <section
-        aria-label="Resumen"
-        className="relative animate-rise overflow-hidden rounded-[28px] bg-brand p-5 text-on-brand shadow-card"
-      >
-        <span
-          aria-hidden
-          className="absolute -top-10 -right-8 size-40 rounded-full bg-amber/25 blur-2xl"
-        />
+      <section aria-label="Resumen" className="animate-rise pb-4">
         {isOwner ? (
           <>
-            <p className="text-sm font-semibold opacity-85">Por cobrar</p>
+            <p className="text-etiqueta text-tinta-suave">Por cobrar</p>
             {all ? (
               <Money
-                split
+                size="xl"
                 cents={owing.reduce((sum, customer) => sum + (customer.balanceCents ?? 0), 0)}
-                className="block text-[2.6rem] leading-none font-semibold"
+                className="block"
               />
             ) : (
-              <span className="mt-1 block h-10 w-40 animate-pulse rounded-xl bg-white/20" />
+              <p className="font-money text-monto-xl text-tinta-suave">–</p>
             )}
           </>
         ) : (
           <>
-            <p className="text-sm font-semibold opacity-85">Clientes que deben</p>
-            <p className="font-money text-[2.6rem] leading-none font-semibold">
-              {all ? owing.length : "–"}
-            </p>
+            <p className="text-etiqueta text-tinta-suave">Clientes que deben</p>
+            <p className="font-money text-monto-xl">{all ? owing.length : "–"}</p>
           </>
         )}
-        <p className="mt-2 text-sm opacity-85">
+        <p className="text-nota text-tinta-suave">
           {all
             ? isOwner
               ? `${owing.length} de ${all.length} clientes deben`
@@ -116,16 +102,23 @@ function Customers() {
         </p>
       </section>
 
-      <div className="sticky top-0 z-10 -mx-4 mt-4 grid gap-3 bg-paper/90 px-4 py-3 backdrop-blur-md">
-        <label className="flex min-h-12 items-center gap-2 rounded-2xl border border-line bg-surface px-4 focus-within:border-brand focus-within:ring-4 focus-within:ring-brand/15">
-          <Search className="size-5 text-muted" aria-hidden />
-          <span className="sr-only">Buscar cliente</span>
+      <Button
+        block
+        onClick={() => setAdding(true)}
+        icon={<Plus className="size-5" aria-hidden />}
+      >
+        Agregar cliente
+      </Button>
+
+      <div className="grid gap-2 py-4">
+        <label className="grid gap-2">
+          <span className="text-etiqueta">Buscar cliente</span>
           <input
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Buscar por nombre"
-            className="min-w-0 flex-1 bg-transparent py-2.5 outline-none"
+            placeholder="Por nombre"
+            className={INPUT_CLASS}
             enterKeyHint="search"
           />
         </label>
@@ -137,10 +130,10 @@ function Customers() {
               aria-pressed={filter === value}
               onClick={() => setFilter(value)}
               className={cx(
-                "min-h-10 rounded-full px-4 text-sm font-semibold transition-colors duration-150",
+                "min-h-toque flex-1 rounded-radio border px-2 text-etiqueta",
                 filter === value
-                  ? "bg-ink text-paper"
-                  : "border border-line bg-surface text-muted hover:text-ink",
+                  ? "border-tinta border-2 text-tinta"
+                  : "border-renglon-fuerte font-normal text-tinta-suave",
               )}
             >
               {label}
@@ -154,25 +147,15 @@ function Customers() {
         <LoadError error={customers.error} onRetry={() => void customers.reload()} />
       )}
       {all && all.length === 0 && (
-        <EmptyState
-          icon={<UsersRound className="size-7" aria-hidden />}
-          title="La libreta está en blanco"
-          action={
-            <Button onClick={() => setAdding(true)} icon={<Plus className="size-5" aria-hidden />}>
-              Agregar el primer cliente
-            </Button>
-          }
-        >
-          Da de alta a tu primer cliente para anotarle un fiado.
+        <EmptyState title="La libreta está en blanco">
+          Agrega a tu primer cliente para anotarle un fiado.
         </EmptyState>
       )}
       {all && all.length > 0 && visible.length === 0 && (
-        <EmptyState icon={<Search className="size-7" aria-hidden />} title="Sin resultados">
-          Nadie coincide con esa búsqueda o filtro.
-        </EmptyState>
+        <EmptyState title="Sin resultados">Nadie coincide con esa búsqueda o filtro.</EmptyState>
       )}
 
-      <ul className="grid gap-2.5">
+      <ul className="grid gap-2">
         {visible.map((customer, index) => (
           <li
             key={customer.id}
@@ -181,38 +164,27 @@ function Customers() {
           >
             <Link
               href={`/cliente/?id=${encodeURIComponent(customer.id)}`}
-              className="flex items-center gap-3 rounded-3xl border border-line bg-surface p-3.5 shadow-card transition-transform duration-150 active:scale-[0.985]"
+              className="flex min-h-toque items-center gap-4 rounded-radio border border-renglon bg-superficie p-4"
             >
-              <Avatar name={customer.name} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-semibold">{customer.name}</span>
-                <span className="block text-sm text-muted">{customer.phoneMasked}</span>
+                <span className="block truncate font-bold">{customer.name}</span>
+                <span className="block text-nota text-tinta-suave">{customer.phoneMasked}</span>
               </span>
               {customer.owes ? (
-                isOwner && customer.balanceCents !== undefined ? (
-                  <Money cents={customer.balanceCents} className="text-lg font-semibold text-amber-ink" />
-                ) : (
-                  <Pill tone="amber">Debe</Pill>
-                )
+                <span className="grid justify-items-end">
+                  <Status tone="debe">Debe</Status>
+                  {isOwner && customer.balanceCents !== undefined && (
+                    <Money cents={customer.balanceCents} />
+                  )}
+                </span>
               ) : (
-                <Pill tone="ok">Al corriente</Pill>
+                <Status tone="pagado">Al corriente</Status>
               )}
-              <ChevronRight className="size-5 shrink-0 text-muted" aria-hidden />
+              <ChevronRight className="size-5 shrink-0 text-tinta" aria-hidden />
             </Link>
           </li>
         ))}
       </ul>
-
-      {all && all.length > 0 && (
-        <Button
-          size="lg"
-          onClick={() => setAdding(true)}
-          icon={<Plus className="size-5" aria-hidden />}
-          className="fixed right-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-20 rounded-full! shadow-float! sm:right-[calc(50%-17rem)]"
-        >
-          Cliente
-        </Button>
-      )}
 
       <NewCustomerSheet
         open={adding}

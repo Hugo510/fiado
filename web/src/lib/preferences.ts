@@ -32,8 +32,9 @@ function write(key: string, value: string): void {
 }
 
 export function applyTheme(theme: Theme): void {
+  // tokens.css nombra los temas «claro» y «oscuro»; sin atributo manda el sistema.
   if (theme === "system") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = theme;
+  else document.documentElement.dataset.theme = theme === "dark" ? "oscuro" : "claro";
 }
 
 export function useTheme(): [Theme, (theme: Theme) => void] {
@@ -65,4 +66,4 @@ export function useSound(): [boolean, (enabled: boolean) => void] {
 }
 
 /** Se ejecuta antes de pintar, para que el tema elegido no parpadee al abrir. */
-export const THEME_BOOT_SCRIPT = `try{var t=localStorage.getItem("${THEME_KEY}");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
+export const THEME_BOOT_SCRIPT = `try{var t=localStorage.getItem("${THEME_KEY}");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t==="dark"?"oscuro":"claro"}catch(e){}`;

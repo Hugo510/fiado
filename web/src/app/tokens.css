@@ -1,0 +1,65 @@
+/* Fiado: variables de marca. Generado a partir de tokens.json; no edites los valores a mano. */
+
+@font-face { font-family: "Atkinson Hyperlegible Next"; src: url("/fonts/atkinson-hyperlegible-next-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Atkinson Hyperlegible Next"; src: url("/fonts/atkinson-hyperlegible-next-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Atkinson Hyperlegible Mono"; src: url("/fonts/atkinson-hyperlegible-mono-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+
+:root, [data-theme="claro"] {
+  --papel: #fbf5ec;
+  --superficie: #ffffff;
+  --tinta: #2a1a14;
+  --tinta-suave: #6b574d;
+  --renglon: #eadfd0;
+  --renglon-fuerte: #8f7d70;
+  --paprika: #c2410c;
+  --sobre-paprika: #ffffff;
+  --margen: #e0a11a;
+  --pagado: #15803d;
+  --pendiente: #8a5a00;
+  --espacio-2: 8px;
+  --espacio-4: 16px;
+  --espacio-6: 24px;
+  --toque: 48px;
+  --radio: 14px;
+  --radio-total: 999px;
+  --font-sans: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+}
+
+[data-theme="oscuro"] {
+  --papel: #1a1310;
+  --superficie: #261c17;
+  --tinta: #f6ede2;
+  --tinta-suave: #b9a79b;
+  --renglon: #3a2c25;
+  --renglon-fuerte: #8a776b;
+  --paprika: #f08a4b;
+  --sobre-paprika: #2a1206;
+  --margen: #e9b949;
+  --pagado: #86efac;
+  --pendiente: #fcd34d;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --papel: #1a1310;
+    --superficie: #261c17;
+    --tinta: #f6ede2;
+    --tinta-suave: #b9a79b;
+    --renglon: #3a2c25;
+    --renglon-fuerte: #8a776b;
+    --paprika: #f08a4b;
+    --sobre-paprika: #2a1206;
+    --margen: #e9b949;
+    --pagado: #86efac;
+    --pendiente: #fcd34d;
+  }
+}
+
+.titular { font-family: var(--font-sans); font-size: 30px; line-height: 34px; font-weight: 700; letter-spacing: -0.5px; }
+.subtitulo { font-family: var(--font-sans); font-size: 20px; line-height: 26px; font-weight: 700; }
+.cuerpo { font-family: var(--font-sans); font-size: 17px; line-height: 25px; font-weight: 400; }
+.etiqueta { font-family: var(--font-sans); font-size: 15px; line-height: 20px; font-weight: 700; }
+.nota { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; }
+.monto-xl { font-family: var(--font-mono); font-size: 44px; line-height: 48px; font-weight: 700; }
+.monto { font-family: var(--font-mono); font-size: 20px; line-height: 26px; font-weight: 700; }

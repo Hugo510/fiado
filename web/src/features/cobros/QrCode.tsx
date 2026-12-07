@@ -25,9 +25,10 @@ export function QrCode({ value, label }: { value: string; label: string }) {
       aria-label={label}
       viewBox={`${-quiet} ${-quiet} ${size + quiet * 2} ${size + quiet * 2}`}
       shapeRendering="crispEdges"
-      className="aspect-square w-full rounded-2xl bg-white"
+      className="aspect-square w-full rounded-radio"
+      style={{ background: "white" }}
     >
-      <path d={path} fill="#101614" />
+      <path d={path} fill="black" />
     </svg>
   );
 }

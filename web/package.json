@@ -10,8 +10,6 @@
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/fraunces": "^5.3.1",
-    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "amazon-cognito-identity-js": "^6.3.22",
     "lucide-react": "^1.88.0",
     "next": "16.5.0",

@@ -34,24 +34,24 @@ const SECTIONS: ReadonlyArray<readonly [string, string]> = [
 export default function PrivacyPage() {
   return (
     <PublicPage>
-      <article className="animate-rise pb-10">
-        <h1 className="font-display text-3xl leading-tight font-semibold tracking-tight">
+      <article className="animate-rise pb-6">
+        <h1 className=" text-titular font-bold">
           Aviso de privacidad
         </h1>
-        <p className="mt-2 text-muted">
+        <p className="pt-2 text-tinta-suave">
           Este negocio usa Fiado para llevar su libreta. El responsable de tus datos es el negocio
           que te da de alta.
         </p>
-        <dl className="mt-6 grid gap-3">
+        <dl className="grid gap-4 pt-6">
           {SECTIONS.map(([title, text]) => (
-            <div key={title} className="rounded-3xl border border-line bg-surface p-4 shadow-card">
-              <dt className="font-semibold">{title}</dt>
-              <dd className="mt-1 text-[0.95rem] text-muted">{text}</dd>
+            <div key={title} className="grid gap-2 border-t border-renglon pt-4">
+              <dt className="text-subtitulo">{title}</dt>
+              <dd>{text}</dd>
             </div>
           ))}
         </dl>
-        <p className="mt-6 text-center">
-          <Link href="/" className="font-semibold text-brand underline">
+        <p className="pt-6">
+          <Link href="/" className="inline-flex min-h-toque items-center text-etiqueta text-paprika">
             Volver a la libreta
           </Link>
         </p>

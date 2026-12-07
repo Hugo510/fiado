@@ -2,34 +2,30 @@ import { LoaderCircle } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { cx } from "@/lib/cx";
 
-type Variant = "primary" | "secondary" | "ghost" | "danger" | "amber";
-type Size = "md" | "lg";
+/** `primary` es la acción de la pantalla: solo debe haber uno a la vista. */
+type Variant = "primary" | "secondary" | "ghost";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   readonly variant?: Variant;
-  readonly size?: Size;
   readonly busy?: boolean;
   readonly icon?: ReactNode;
   readonly block?: boolean;
 }
 
-const VARIANTS: Record<Variant, string> = {
-  primary: "bg-brand text-on-brand shadow-card hover:bg-brand-strong",
-  secondary: "bg-surface text-ink border border-line hover:bg-surface-2",
-  ghost: "text-brand hover:bg-brand-soft",
-  danger: "bg-danger-soft text-danger hover:brightness-95",
-  amber: "bg-amber text-[#3b2503] shadow-card hover:brightness-105",
-};
+export const BUTTON_BASE =
+  "inline-flex min-h-toque items-center justify-center gap-2 rounded-radio px-4 text-etiqueta " +
+  "transition-[transform,opacity] duration-150 ease-out active:scale-[0.97] " +
+  "disabled:pointer-events-none disabled:opacity-50";
 
-const SIZES: Record<Size, string> = {
-  md: "min-h-12 px-4 text-[0.95rem]",
-  lg: "min-h-14 px-6 text-[1.05rem]",
+export const BUTTON_VARIANTS: Record<Variant, string> = {
+  primary: "bg-paprika text-sobre-paprika",
+  secondary: "border border-renglon-fuerte bg-superficie text-tinta",
+  ghost: "text-paprika",
 };
 
 /** Botón con objetivo táctil de al menos 48 px y estado de espera. */
 export function Button({
   variant = "primary",
-  size = "md",
   busy = false,
   icon,
   block = false,
@@ -44,15 +40,7 @@ export function Button({
       type={type}
       disabled={disabled || busy}
       aria-busy={busy || undefined}
-      className={cx(
-        "inline-flex items-center justify-center gap-2 rounded-2xl font-semibold",
-        "transition-[transform,background-color,filter,opacity] duration-150 ease-out",
-        "active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50",
-        VARIANTS[variant],
-        SIZES[size],
-        block && "w-full",
-        className,
-      )}
+      className={cx(BUTTON_BASE, BUTTON_VARIANTS[variant], block && "w-full", className)}
       {...rest}
     >
       {busy ? <LoaderCircle className="size-5 animate-spin" aria-hidden /> : icon}

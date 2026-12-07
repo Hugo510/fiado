@@ -1,117 +1,63 @@
 @import "tailwindcss";
+/* Copia literal de tokens.css del paquete de marca: es la fuente de los
+   valores (colores, espacios, radio y fuentes). No se edita a mano. */
+@import "./tokens.css";
 
-/* Libreta cálida: papel claro, verde azulado profundo y acento ámbar.
-   Los colores son semánticos: cada uno tiene su par claro y oscuro aquí, y los
-   componentes nunca escriben un color directo. */
-
-:root {
-  --paper: #fbf7ef;
-  --surface: #ffffff;
-  --surface-2: #f4eee2;
-  --ink: #1d2826;
-  --muted: #5f6c68;
-  --line: #e7dfcf;
-  --brand: #0f5f58;
-  --brand-strong: #0a4742;
-  --brand-soft: #dcefe9;
-  --on-brand: #ffffff;
-  --amber: #e39a2d;
-  --amber-soft: #fcefd6;
-  --amber-ink: #7a4a06;
-  --ok: #1b8454;
-  --ok-soft: #dff3e8;
-  --danger: #b93a27;
-  --danger-soft: #fbe6e1;
-  --shadow: 28 40 36;
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --paper: #0f1715;
-    --surface: #17211e;
-    --surface-2: #1f2b28;
-    --ink: #ecf1ee;
-    --muted: #9aa8a3;
-    --line: #2a3833;
-    --brand: #3fbfae;
-    --brand-strong: #63d6c6;
-    --brand-soft: #16332e;
-    --on-brand: #06231f;
-    --amber: #f0b356;
-    --amber-soft: #3a2c12;
-    --amber-ink: #f7d69a;
-    --ok: #4cc38a;
-    --ok-soft: #143325;
-    --danger: #f0806d;
-    --danger-soft: #3b1c16;
-    --shadow: 0 0 0;
-    color-scheme: dark;
-  }
-}
-
-:root[data-theme="dark"] {
-  --paper: #0f1715;
-  --surface: #17211e;
-  --surface-2: #1f2b28;
-  --ink: #ecf1ee;
-  --muted: #9aa8a3;
-  --line: #2a3833;
-  --brand: #3fbfae;
-  --brand-strong: #63d6c6;
-  --brand-soft: #16332e;
-  --on-brand: #06231f;
-  --amber: #f0b356;
-  --amber-soft: #3a2c12;
-  --amber-ink: #f7d69a;
-  --ok: #4cc38a;
-  --ok-soft: #143325;
-  --danger: #f0806d;
-  --danger-soft: #3b1c16;
-  --shadow: 0 0 0;
-  color-scheme: dark;
-}
-
+/* Los componentes solo usan los nombres de la marca. Se quitan las paletas,
+   radios, sombras y tamaños de texto de Tailwind para que no haya otros. */
 @theme inline {
-  --color-paper: var(--paper);
-  --color-surface: var(--surface);
-  --color-surface-2: var(--surface-2);
-  --color-ink: var(--ink);
-  --color-muted: var(--muted);
-  --color-line: var(--line);
-  --color-brand: var(--brand);
-  --color-brand-strong: var(--brand-strong);
-  --color-brand-soft: var(--brand-soft);
-  --color-on-brand: var(--on-brand);
-  --color-amber: var(--amber);
-  --color-amber-soft: var(--amber-soft);
-  --color-amber-ink: var(--amber-ink);
-  --color-ok: var(--ok);
-  --color-ok-soft: var(--ok-soft);
-  --color-danger: var(--danger);
-  --color-danger-soft: var(--danger-soft);
+  --color-*: initial;
+  --color-papel: var(--papel);
+  --color-superficie: var(--superficie);
+  --color-tinta: var(--tinta);
+  --color-tinta-suave: var(--tinta-suave);
+  --color-renglon: var(--renglon);
+  --color-renglon-fuerte: var(--renglon-fuerte);
+  --color-paprika: var(--paprika);
+  --color-sobre-paprika: var(--sobre-paprika);
+  --color-pagado: var(--pagado);
+  --color-pendiente: var(--pendiente);
 
-  --font-sans: "Plus Jakarta Sans Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-display: "Fraunces Variable", Georgia, "Times New Roman", serif;
+  --radius-*: initial;
+  --radius-radio: var(--radio);
+  --radius-total: var(--radio-total);
 
-  --shadow-card: 0 1px 2px rgb(var(--shadow) / 0.05), 0 8px 24px -12px rgb(var(--shadow) / 0.18);
-  --shadow-float: 0 12px 32px -8px rgb(var(--shadow) / 0.35);
+  --shadow-*: initial;
+
+  --spacing-toque: var(--toque);
+
+  --text-*: initial;
+  --text-nota: 13px;
+  --text-nota--line-height: 18px;
+  --text-etiqueta: 15px;
+  --text-etiqueta--line-height: 20px;
+  --text-etiqueta--font-weight: 700;
+  --text-cuerpo: 17px;
+  --text-cuerpo--line-height: 25px;
+  --text-subtitulo: 20px;
+  --text-subtitulo--line-height: 26px;
+  --text-subtitulo--font-weight: 700;
+  --text-titular: 30px;
+  --text-titular--line-height: 34px;
+  --text-titular--font-weight: 700;
+  --text-titular--letter-spacing: -0.5px;
+  --text-monto: 20px;
+  --text-monto--line-height: 26px;
+  --text-monto--font-weight: 700;
+  --text-monto-xl: 44px;
+  --text-monto-xl--line-height: 48px;
+  --text-monto-xl--font-weight: 700;
 
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
-
-  --animate-rise: rise 0.45s var(--ease-out-soft) both;
+  --animate-rise: rise 0.35s var(--ease-out-soft) both;
   --animate-fade: fade 0.25s ease-out both;
-  --animate-sheet: sheet 0.38s var(--ease-out-soft) both;
-  --animate-pop: pop 0.5s var(--ease-out-soft) both;
-  --animate-drop: drop 0.5s var(--ease-out-soft) both;
-  --animate-shimmer: shimmer 1.4s linear infinite;
-  --animate-draw: draw 0.6s 0.15s var(--ease-out-soft) both;
-  --animate-ring: ring 1.8s ease-out infinite;
+  --animate-sheet: sheet 0.3s var(--ease-out-soft) both;
+  --animate-drop: drop 0.4s var(--ease-out-soft) both;
 
   @keyframes rise {
     from {
       opacity: 0;
-      transform: translateY(10px);
+      transform: translateY(8px);
     }
     to {
       opacity: 1;
@@ -134,54 +80,28 @@
       transform: none;
     }
   }
-  @keyframes pop {
-    0% {
-      opacity: 0;
-      transform: scale(0.6);
-    }
-    60% {
-      opacity: 1;
-      transform: scale(1.06);
-    }
-    100% {
-      transform: scale(1);
-    }
-  }
   @keyframes drop {
     from {
       opacity: 0;
-      transform: translateY(-120%);
+      transform: translateY(-100%);
     }
     to {
       opacity: 1;
       transform: none;
     }
   }
-  @keyframes shimmer {
-    from {
-      background-position: 200% 0;
-    }
-    to {
-      background-position: -200% 0;
-    }
-  }
-  @keyframes draw {
-    from {
-      stroke-dashoffset: 48;
-    }
-    to {
-      stroke-dashoffset: 0;
-    }
-  }
-  @keyframes ring {
-    0% {
-      transform: scale(0.9);
-      opacity: 0.55;
-    }
-    100% {
-      transform: scale(1.7);
-      opacity: 0;
-    }
+}
+
+:root,
+[data-theme="claro"] {
+  color-scheme: light;
+}
+[data-theme="oscuro"] {
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
   }
 }
 
@@ -190,22 +110,16 @@
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
     font-family: var(--font-sans);
-    background: var(--paper);
-    color: var(--ink);
+    background: var(--papel);
+    color: var(--tinta);
   }
 
   body {
     min-height: 100dvh;
     overscroll-behavior-y: none;
-    font-size: 1rem;
-    line-height: 1.45;
-    /* Rayado tenue de libreta: se nota apenas y no compite con el contenido. */
-    background-image: repeating-linear-gradient(
-      to bottom,
-      transparent 0 31px,
-      color-mix(in srgb, var(--line) 45%, transparent) 31px 32px
-    );
-    background-attachment: local;
+    font-size: 17px;
+    line-height: 25px;
+    font-weight: 400;
   }
 
   button,
@@ -214,42 +128,50 @@
     touch-action: manipulation;
   }
 
+  /* Foco: anillo sólido de 3 px en paprika, separado 2 px del control. */
   :focus-visible {
-    outline: 2px solid var(--brand);
+    outline: 3px solid var(--paprika);
     outline-offset: 2px;
-    border-radius: 6px;
   }
 
   input::placeholder {
-    color: color-mix(in srgb, var(--muted) 70%, transparent);
+    color: var(--tinta-suave);
+    opacity: 1;
   }
 }
 
+/* Montos: Atkinson Hyperlegible Mono, para que se alineen en columnas. */
 @utility font-money {
-  font-family: var(--font-display);
-  font-variant-numeric: tabular-nums lining-nums;
-  font-optical-sizing: auto;
-  letter-spacing: -0.01em;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 @utility pt-safe {
-  padding-top: max(env(safe-area-inset-top), 0.75rem);
+  padding-top: max(env(safe-area-inset-top), var(--espacio-2));
 }
 
 @utility pb-safe {
-  padding-bottom: max(env(safe-area-inset-bottom), 0.75rem);
+  padding-bottom: max(env(safe-area-inset-bottom), var(--espacio-4));
 }
 
-@utility skeleton {
-  border-radius: 0.75rem;
-  background: linear-gradient(
-    90deg,
-    var(--surface-2) 25%,
-    color-mix(in srgb, var(--surface-2) 55%, var(--surface)) 50%,
-    var(--surface-2) 75%
-  );
-  background-size: 200% 100%;
-  animation: var(--animate-shimmer);
+/* Logo según el tema: el de tinta sobre papel claro y el claro sobre papel oscuro. */
+.logo-oscuro {
+  display: none;
+}
+[data-theme="oscuro"] .logo-claro {
+  display: none;
+}
+[data-theme="oscuro"] .logo-oscuro {
+  display: block;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .logo-claro {
+    display: none;
+  }
+  :root:not([data-theme]) .logo-oscuro {
+    display: block;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

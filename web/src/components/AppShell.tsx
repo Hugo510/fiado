@@ -1,9 +1,10 @@
 "use client";
 
-import { ArrowLeft, NotebookPen, ReceiptText, UserRound, UsersRound } from "lucide-react";
+import { ArrowLeft, ReceiptText, UserRound, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
+import { Logo } from "@/components/Logo";
 import { LoadError } from "@/components/ui/Feedback";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { cx } from "@/lib/cx";
@@ -49,34 +50,31 @@ export function AppShell({ title, back, action, ownerOnly = false, children }: A
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-xl flex-col">
-      {(title || back) && (
-        <header className="pt-safe sticky top-0 z-20 flex items-center gap-1 bg-paper/85 px-3 pb-2 backdrop-blur-md">
-          {back ? (
-            <Link
-              href={back}
-              aria-label="Volver"
-              className="grid size-11 place-items-center rounded-full text-ink transition-colors hover:bg-surface-2 active:scale-95"
-            >
-              <ArrowLeft className="size-5" aria-hidden />
-            </Link>
-          ) : (
-            <span className="w-2" />
-          )}
-          <h1 className="min-w-0 flex-1 truncate font-display text-xl font-semibold tracking-tight">
-            {title}
-          </h1>
-          {action}
-        </header>
-      )}
+      <header className="pt-safe sticky top-0 z-20 flex min-h-toque items-center justify-between gap-4 bg-papel px-4 pb-2">
+        <Logo className="h-7" />
+        {action}
+      </header>
 
-      <main className={cx("flex-1 px-4", back ? "pb-8" : "pb-28")}>{children}</main>
+      <main className={cx("flex-1 px-4", back ? "pb-6" : "pb-24")}>
+        {back && (
+          <Link
+            href={back}
+            className="-ml-2 inline-flex min-h-toque items-center gap-2 px-2 text-etiqueta text-paprika"
+          >
+            <ArrowLeft className="size-5" aria-hidden />
+            Atrás
+          </Link>
+        )}
+        {title && <h1 className="pb-4 text-titular">{title}</h1>}
+        {children}
+      </main>
 
       {!back && (
         <nav
           aria-label="Secciones"
-          className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/90 backdrop-blur-md"
+          className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-renglon bg-superficie"
         >
-          <ul className="mx-auto flex max-w-xl justify-around px-2 pt-1.5">
+          <ul className="mx-auto flex max-w-xl justify-around px-2">
             {TABS.filter((tab) => !tab.ownerOnly || isOwner).map((tab) => {
               const active = pathname === tab.href || pathname === tab.href.replace(/\/$/, "");
               const Icon = tab.icon;
@@ -86,18 +84,13 @@ export function AppShell({ title, back, action, ownerOnly = false, children }: A
                     href={tab.href}
                     aria-current={active ? "page" : undefined}
                     className={cx(
-                      "mx-auto flex min-h-13 w-full max-w-28 flex-col items-center justify-center gap-0.5 rounded-2xl text-xs font-semibold transition-colors",
-                      active ? "text-brand-strong" : "text-muted hover:text-ink",
+                      "flex min-h-14 w-full flex-col items-center justify-center border-t-3 text-nota",
+                      active
+                        ? "border-tinta font-bold text-tinta"
+                        : "border-transparent text-tinta-suave",
                     )}
                   >
-                    <span
-                      className={cx(
-                        "grid h-8 w-14 place-items-center rounded-full transition-colors duration-200",
-                        active && "bg-brand-soft",
-                      )}
-                    >
-                      <Icon className="size-5" aria-hidden />
-                    </span>
+                    <Icon className="size-5" aria-hidden />
                     {tab.label}
                   </Link>
                 </li>
@@ -113,10 +106,8 @@ export function AppShell({ title, back, action, ownerOnly = false, children }: A
 /** Pantalla de espera mientras se sabe quién es el usuario. */
 export function Splash() {
   return (
-    <div className="grid min-h-dvh place-items-center" role="status" aria-label="Cargando">
-      <span className="grid size-20 animate-pulse place-items-center rounded-[28px] bg-brand text-on-brand shadow-float">
-        <NotebookPen className="size-9" aria-hidden />
-      </span>
+    <div className="grid min-h-dvh animate-pulse place-items-center" role="status" aria-label="Cargando">
+      <Logo className="h-10" />
     </div>
   );
 }

@@ -1,28 +1,17 @@
 "use client";
 
-import {
-  ChevronLeft,
-  ChevronRight,
-  CircleAlert,
-  Link2,
-  NotebookPen,
-  QrCode,
-  ReceiptText,
-  Smartphone,
-  Wallet,
-} from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
-import { Pill } from "@/components/ui/Pill";
+import { Status } from "@/components/ui/Status";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { clockTime, isoDay, longDay, shiftIsoDay } from "@/lib/time";
 import type { Channel, DaySummary } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
-const CHANNEL_ICON: Record<Channel, typeof QrCode> = { QR: QrCode, PUSH: Smartphone, LINK: Link2 };
 const CHANNEL_LABEL: Record<Channel, string> = {
   QR: "QR en mostrador",
   PUSH: "Solicitud al celular",
@@ -52,37 +41,33 @@ function Summary() {
 
   return (
     <>
-      <header className="pt-safe pb-3">
-        <h1 className="pt-3 font-display text-[2rem] leading-tight font-semibold tracking-tight">
-          Corte
-        </h1>
-      </header>
+      <h1 className="pb-4 text-titular">Corte</h1>
 
-      <div className="flex items-center justify-between gap-2 rounded-full border border-line bg-surface p-1">
+      <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setDay(shiftIsoDay(shown, -1))}
-          aria-label="Día anterior"
-          className="grid size-11 place-items-center rounded-full text-ink hover:bg-surface-2 active:scale-95"
+          className="inline-flex min-h-toque items-center gap-2 text-etiqueta text-paprika"
         >
           <ChevronLeft className="size-5" aria-hidden />
+          Antes
         </button>
-        <p className="text-center font-semibold first-letter:uppercase" aria-live="polite">
+        <p className="text-center font-bold first-letter:uppercase" aria-live="polite">
           {data?.isToday ? "Hoy" : longDay(shown)}
         </p>
         <button
           type="button"
           onClick={() => setDay(shiftIsoDay(shown, 1))}
           disabled={!data || data.isToday}
-          aria-label="Día siguiente"
-          className="grid size-11 place-items-center rounded-full text-ink hover:bg-surface-2 active:scale-95 disabled:opacity-30"
+          className="inline-flex min-h-toque items-center gap-2 text-etiqueta text-paprika disabled:text-tinta-suave disabled:opacity-50"
         >
+          Después
           <ChevronRight className="size-5" aria-hidden />
         </button>
       </div>
 
       {summary.loading && (
-        <div className="mt-4">
+        <div className="pt-4">
           <ListSkeleton rows={4} />
         </div>
       )}
@@ -91,34 +76,24 @@ function Summary() {
       )}
 
       {data && (
-        <div key={data.date} className="mt-4 grid animate-rise gap-3">
-          <section className="relative overflow-hidden rounded-[28px] bg-brand p-5 text-on-brand shadow-card">
-            <span
-              aria-hidden
-              className="absolute -top-10 -right-8 size-40 rounded-full bg-amber/25 blur-2xl"
-            />
-            <p className="text-sm font-semibold opacity-85">
+        <div key={data.date} className="grid animate-rise gap-4 pt-4">
+          <section className="grid">
+            <p className="text-etiqueta text-tinta-suave">
               {data.isToday ? "Cobrado hoy" : "Cobrado ese día"}
             </p>
-            <Money
-              split
-              cents={data.collectedCents}
-              className="block text-[2.8rem] leading-none font-semibold"
-            />
-            <p className="mt-2 text-sm opacity-85">
+            <Money size="xl" cents={data.collectedCents} />
+            <p className="text-nota text-tinta-suave">
               {data.collectedCount === 1 ? "1 pago" : `${data.collectedCount} pagos`}
             </p>
           </section>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-2">
             <Tile
-              icon={<NotebookPen className="size-5" aria-hidden />}
               label="Fiado anotado"
               cents={data.notedCents}
               note={data.notedCount === 1 ? "1 nota" : `${data.notedCount} notas`}
             />
             <Tile
-              icon={<Wallet className="size-5" aria-hidden />}
               label="Por cobrar hoy"
               cents={data.outstandingCents}
               note={
@@ -128,12 +103,12 @@ function Summary() {
           </div>
 
           {data.exceptionCount > 0 && (
-            <p className="flex items-start gap-3 rounded-3xl border border-amber/50 bg-amber-soft p-4 text-amber-ink">
-              <CircleAlert className="mt-0.5 size-5 shrink-0" aria-hidden />
-              <span className="text-sm">
-                <span className="block font-semibold">
-                  <Money cents={data.exceptionCents} /> por revisar
-                </span>
+            <p className="grid gap-2 rounded-radio border border-renglon-fuerte bg-superficie p-4">
+              <span className="flex items-baseline gap-2">
+                <Status tone="pendiente">Por revisar</Status>
+                <Money cents={data.exceptionCents} />
+              </span>
+              <span className="text-nota">
                 {data.exceptionCount === 1
                   ? "Llegó 1 pago que no saldó ninguna nota."
                   : `Llegaron ${data.exceptionCount} pagos que no saldaron ninguna nota.`}{" "}
@@ -142,41 +117,32 @@ function Summary() {
             </p>
           )}
 
-          <section aria-labelledby="pagos" className="mt-2">
-            <h2 id="pagos" className="mb-2 text-sm font-bold tracking-wide text-muted uppercase">
+          <section aria-labelledby="pagos" className="pt-2">
+            <h2 id="pagos" className="pb-2 text-etiqueta text-tinta-suave">
               Pagos recibidos
             </h2>
             {data.payments.length === 0 ? (
-              <EmptyState
-                icon={<ReceiptText className="size-7" aria-hidden />}
-                title="Sin pagos este día"
-              >
+              <EmptyState title="Sin pagos este día">
                 Cuando un cliente pague, aparecerá aquí con su hora.
               </EmptyState>
             ) : (
-              <ul className="divide-y divide-line rounded-3xl border border-line bg-surface">
-                {data.payments.map((payment) => {
-                  const Icon = CHANNEL_ICON[payment.channel] ?? QrCode;
-                  return (
-                    <li key={payment.transactionId} className="flex items-center gap-3 px-4 py-3">
-                      <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-surface-2 text-muted">
-                        <Icon className="size-5" aria-hidden />
+              <ul className="divide-y divide-renglon rounded-radio border border-renglon bg-superficie">
+                {data.payments.map((payment) => (
+                  <li key={payment.transactionId} className="flex items-center gap-4 p-4">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-bold">
+                        {payment.customerName ?? "Pago sin nota"}
                       </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-semibold">
-                          {payment.customerName ?? "Pago sin nota"}
-                        </span>
-                        <span className="block text-sm text-muted">
-                          {clockTime(payment.paidAt)} · {CHANNEL_LABEL[payment.channel]}
-                        </span>
+                      <span className="block text-nota text-tinta-suave">
+                        {clockTime(payment.paidAt)} · {CHANNEL_LABEL[payment.channel]}
                       </span>
-                      <span className="grid justify-items-end gap-1">
-                        <Money cents={payment.amountCents} className="font-semibold" />
-                        {!payment.settled && <Pill tone="amber">Por revisar</Pill>}
-                      </span>
-                    </li>
-                  );
-                })}
+                    </span>
+                    <span className="grid justify-items-end">
+                      <Money cents={payment.amountCents} />
+                      {!payment.settled && <Status tone="pendiente">Por revisar</Status>}
+                    </span>
+                  </li>
+                ))}
               </ul>
             )}
           </section>
@@ -186,25 +152,12 @@ function Summary() {
   );
 }
 
-function Tile({
-  icon,
-  label,
-  cents,
-  note,
-}: {
-  icon: ReactNode;
-  label: string;
-  cents: number;
-  note: string;
-}) {
+function Tile({ label, cents, note }: { label: string; cents: number; note: string }) {
   return (
-    <section className="rounded-3xl border border-line bg-surface p-4 shadow-card">
-      <p className="flex items-center gap-2 text-sm font-semibold text-muted">
-        <span className="text-brand">{icon}</span>
-        {label}
-      </p>
-      <Money cents={cents} className="mt-1 block text-2xl font-semibold" />
-      <p className="text-sm text-muted">{note}</p>
+    <section className="grid rounded-radio border border-renglon bg-superficie p-4">
+      <p className="text-etiqueta text-tinta-suave">{label}</p>
+      <Money cents={cents} />
+      <p className="text-nota text-tinta-suave">{note}</p>
     </section>
   );
 }

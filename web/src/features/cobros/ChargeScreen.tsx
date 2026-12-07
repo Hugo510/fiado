@@ -1,22 +1,14 @@
 "use client";
 
-import {
-  Check,
-  Clock3,
-  Copy,
-  Hourglass,
-  RefreshCw,
-  Share2,
-  Smartphone,
-  TimerOff,
-} from "lucide-react";
+import { Check } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { Button } from "@/components/ui/Button";
+import { BUTTON_BASE, BUTTON_VARIANTS, Button } from "@/components/ui/Button";
 import { ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
+import { Status } from "@/components/ui/Status";
 import { useToast } from "@/components/ui/Toasts";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
@@ -129,54 +121,34 @@ function ChargeView({
   if (!pending) return <Closed charge={data} back={back} />;
 
   return (
-    <div className="grid animate-rise gap-5 pt-1">
-      <header className="text-center">
-        <p className="text-sm font-semibold text-muted">{name ? `Cobro a ${name}` : "Cobro"}</p>
-        <Money split cents={data.amountCents} className="text-[3.2rem] leading-none font-semibold" />
+    <div className="grid animate-rise gap-4">
+      <header className="grid">
+        <p className="text-etiqueta text-tinta-suave">{name ? `Cobro a ${name}` : "Cobro"}</p>
+        <Money size="xl" cents={data.amountCents} />
       </header>
 
       {data.channel === "QR" && data.qrString && (
-        <section className="mx-auto w-full max-w-xs rounded-[32px] border border-line bg-surface p-4 shadow-card">
+        <section className="mx-auto w-full max-w-xs rounded-radio border border-renglon bg-superficie p-4">
           <QrCode value={data.qrString} label="Código QR para pagar con CoDi" />
-          <p className="mt-3 text-center text-sm font-medium text-muted">
+          <p className="pt-2 text-center text-nota text-tinta-suave">
             Pide al cliente escanearlo con la app de su banco
           </p>
         </section>
       )}
 
       {data.channel === "PUSH" && (
-        <section className="grid justify-items-center gap-4 rounded-[32px] border border-line bg-surface px-6 py-8 text-center shadow-card">
-          <span className="relative grid size-24 place-items-center">
-            <span className="absolute inset-0 animate-ring rounded-full bg-brand/30" />
-            <span
-              className="absolute inset-0 animate-ring rounded-full bg-brand/30"
-              style={{ animationDelay: "0.6s" }}
-            />
-            <span className="relative grid size-20 place-items-center rounded-full bg-brand text-on-brand">
-              <Smartphone className="size-9" aria-hidden />
-            </span>
-          </span>
-          <div>
-            <p className="text-lg font-semibold">Solicitud enviada</p>
-            <p className="text-sm text-muted">
-              Le llegó al celular {customer.data?.phoneMasked ?? "del cliente"}. Debe autorizarla
-              en la app de su banco.
-            </p>
-          </div>
+        <section className="grid gap-2 rounded-radio border border-renglon bg-superficie p-4">
+          <Status tone="pendiente">Cobro enviado</Status>
+          <p>
+            Le llegó al celular {customer.data?.phoneMasked ?? "del cliente"}. Debe autorizarlo en
+            la app de su banco.
+          </p>
         </section>
       )}
 
       {data.channel === "LINK" && data.linkUrl && <LinkCard url={data.linkUrl} name={name} />}
 
-      <p
-        className={cx(
-          "mx-auto flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold",
-          remaining <= 60 ? "bg-danger-soft text-danger" : "bg-surface-2 text-muted",
-        )}
-        role="timer"
-        aria-live="off"
-      >
-        <Clock3 className="size-4" aria-hidden />
+      <p className="text-etiqueta text-tinta" role="timer" aria-live="off">
         {remaining > 0
           ? data.channel === "LINK" && remaining > 3600
             ? `Vigente ${Math.floor(remaining / 3600)} h más`
@@ -184,24 +156,20 @@ function ChargeView({
           : "Venciendo…"}
       </p>
 
-      <p className="flex items-center justify-center gap-2 text-sm text-muted" role="status">
-        <Hourglass className="size-4 animate-pulse" aria-hidden />
+      <p className="text-nota text-tinta-suave" role="status">
         Esperando el pago. Esta pantalla se actualiza sola.
       </p>
 
       <div className="grid gap-2">
         {checkedWithoutPayment && (
-          <p className="animate-fade rounded-2xl bg-surface-2 px-4 py-3 text-center text-sm text-muted">
-            El banco todavía no reporta el pago.
-          </p>
+          <p className="animate-fade text-etiqueta text-tinta">El banco todavía no reporta el pago.</p>
         )}
         <ErrorNote error={verifyError} />
         <Button
-          variant="secondary"
+          variant={data.channel === "LINK" ? "secondary" : "primary"}
           block
           busy={verifying}
           onClick={() => void verify()}
-          icon={<RefreshCw className="size-5" aria-hidden />}
         >
           Verificar pago
         </Button>
@@ -235,23 +203,17 @@ function LinkCard({ url, name }: { url: string; name?: string }) {
   };
 
   return (
-    <section className="grid gap-3 rounded-[32px] border border-line bg-surface p-5 shadow-card">
-      <p className="font-semibold">Link de pago</p>
-      <p className="rounded-2xl bg-surface-2 px-4 py-3 text-sm break-all text-muted select-all">
-        {url}
-      </p>
-      <div className={cx("grid gap-2", canShare && "grid-cols-2")}>
+    <section className="grid gap-4 rounded-radio border border-renglon bg-superficie p-4">
+      <p className="text-etiqueta">Link de pago</p>
+      <p className="text-nota break-all text-tinta-suave select-all">{url}</p>
+      <div className="grid gap-2">
         {canShare && (
-          <Button onClick={() => void share()} icon={<Share2 className="size-5" aria-hidden />}>
-            Compartir
+          <Button block onClick={() => void share()}>
+            Compartir link
           </Button>
         )}
-        <Button
-          variant="secondary"
-          onClick={() => void copy()}
-          icon={<Copy className="size-5" aria-hidden />}
-        >
-          Copiar
+        <Button variant={canShare ? "secondary" : "primary"} block onClick={() => void copy()}>
+          Copiar link
         </Button>
       </div>
     </section>
@@ -260,41 +222,19 @@ function LinkCard({ url, name }: { url: string; name?: string }) {
 
 function Paid({ charge, name, back }: { charge: Charge; name?: string; back: string }) {
   return (
-    <div className="grid justify-items-center gap-6 pt-10 text-center" role="status">
-      <span className="relative grid size-32 place-items-center">
-        <span className="absolute inset-0 animate-ring rounded-full bg-ok/30" />
-        <span className="relative grid size-28 animate-pop place-items-center rounded-full bg-ok text-white shadow-float">
-          <svg viewBox="0 0 48 48" className="size-16" fill="none" aria-hidden>
-            <path
-              d="M12 25l8.5 8.5L36 16"
-              stroke="currentColor"
-              strokeWidth="5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeDasharray="48"
-              className="animate-draw"
-            />
-          </svg>
-        </span>
-      </span>
-      <div className="animate-rise" style={{ animationDelay: "250ms" }}>
-        <h2 className="font-display text-4xl font-semibold tracking-tight">¡Pagado!</h2>
-        <p className="mt-1 text-muted">
-          {name ? `${name} pagó` : "Se recibieron"}{" "}
-          <Money cents={charge.amountCents} className="font-semibold text-ink" />
-        </p>
-        <p className="mt-1 text-sm text-muted">
-          {charge.debtIds.length === 1
-            ? "Su nota quedó saldada."
-            : `Sus ${charge.debtIds.length} notas quedaron saldadas.`}
-        </p>
-      </div>
-      <Link
-        href={back}
-        className="mt-2 inline-flex min-h-14 w-full max-w-xs animate-rise items-center justify-center gap-2 rounded-2xl bg-brand px-6 text-[1.05rem] font-semibold text-on-brand shadow-card active:scale-[0.97]"
-        style={{ animationDelay: "400ms" }}
-      >
-        <Check className="size-5" aria-hidden />
+    <div className="grid animate-rise gap-4" role="status">
+      <h2 className="flex items-center gap-2 text-titular text-pagado">
+        <Check className="size-8 shrink-0" strokeWidth={3} aria-hidden />
+        Pagado
+      </h2>
+      <Money size="xl" cents={charge.amountCents} />
+      <p>
+        {name ? `${name} ya pagó.` : "Ya se recibió el pago."}{" "}
+        {charge.debtIds.length === 1
+          ? "Su nota quedó saldada."
+          : `Sus ${charge.debtIds.length} notas quedaron saldadas.`}
+      </p>
+      <Link href={back} className={cx(BUTTON_BASE, BUTTON_VARIANTS.primary, "w-full")}>
         Listo
       </Link>
     </div>
@@ -304,23 +244,11 @@ function Paid({ charge, name, back }: { charge: Charge; name?: string; back: str
 function Closed({ charge, back }: { charge: Charge; back: string }) {
   const expired = charge.status === "EXPIRED";
   return (
-    <div className="grid animate-rise justify-items-center gap-4 pt-10 text-center">
-      <span className="grid size-24 place-items-center rounded-full bg-surface-2 text-muted">
-        <TimerOff className="size-10" aria-hidden />
-      </span>
-      <div>
-        <h2 className="font-display text-3xl font-semibold tracking-tight">
-          {expired ? "El cobro venció" : "El cobro se canceló"}
-        </h2>
-        <p className="mx-auto mt-1 max-w-xs text-muted">
-          No se recibió el pago de <Money cents={charge.amountCents} className="font-semibold" />.
-          Las notas siguen abiertas y puedes cobrarlas otra vez.
-        </p>
-      </div>
-      <Link
-        href={back}
-        className="inline-flex min-h-14 w-full max-w-xs items-center justify-center rounded-2xl bg-brand px-6 text-[1.05rem] font-semibold text-on-brand shadow-card active:scale-[0.97]"
-      >
+    <div className="grid animate-rise gap-4">
+      <h2 className="text-titular">{expired ? "El cobro venció" : "El cobro se canceló"}</h2>
+      <Money size="xl" cents={charge.amountCents} />
+      <p>No se recibió el pago. Las notas siguen abiertas y puedes cobrarlas otra vez.</p>
+      <Link href={back} className={cx(BUTTON_BASE, BUTTON_VARIANTS.primary, "w-full")}>
         Volver a la cuenta
       </Link>
     </div>

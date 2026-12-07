@@ -1,19 +1,18 @@
 "use client";
 
-import { Bell, BellOff, ChevronRight, LogOut, Monitor, Moon, ShieldCheck, Store, Sun } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/Button";
-import { Pill } from "@/components/ui/Pill";
 import { playPaidChime } from "@/features/mostrador/chime";
 import { cx } from "@/lib/cx";
 import { useSound, useTheme, type Theme } from "@/lib/preferences";
 import { useSession } from "./SessionProvider";
 
-const THEMES: ReadonlyArray<readonly [Theme, string, typeof Sun]> = [
-  ["system", "Automático", Monitor],
-  ["light", "Claro", Sun],
-  ["dark", "Oscuro", Moon],
+const THEMES: ReadonlyArray<readonly [Theme, string]> = [
+  ["system", "Automático"],
+  ["light", "Claro"],
+  ["dark", "Oscuro"],
 ];
 
 /** Cuenta: quién usa la aplicación, preferencias del dispositivo y salida. */
@@ -32,33 +31,24 @@ function Account() {
 
   return (
     <>
-      <header className="pt-safe pb-4">
-        <h1 className="pt-3 font-display text-[2rem] leading-tight font-semibold tracking-tight">
-          Cuenta
-        </h1>
-      </header>
+      <h1 className="pb-4 text-titular">Cuenta</h1>
 
       <div className="grid animate-rise gap-4">
-        <section className="flex items-center gap-4 rounded-3xl border border-line bg-surface p-4 shadow-card">
-          <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-brand text-on-brand">
-            <Store className="size-7" aria-hidden />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-lg font-semibold">{me?.store.name}</p>
-            <p className="truncate text-sm text-muted">{me?.user.email ?? "Sesión iniciada"}</p>
-          </div>
-          <Pill tone="brand">{isOwner ? "Dueño" : "Empleado"}</Pill>
+        <section className="grid rounded-radio border border-renglon bg-superficie p-4">
+          <p className="truncate text-subtitulo">{me?.store.name}</p>
+          <p className="truncate text-nota text-tinta-suave">{me?.user.email ?? "Sesión iniciada"}</p>
+          <p className="text-etiqueta">{isOwner ? "Dueño" : "Empleado"}</p>
         </section>
 
         <section
           aria-labelledby="apariencia"
-          className="rounded-3xl border border-line bg-surface p-4 shadow-card"
+          className="grid gap-2 rounded-radio border border-renglon bg-superficie p-4"
         >
-          <h2 id="apariencia" className="mb-3 font-semibold">
+          <h2 id="apariencia" className="text-etiqueta">
             Apariencia
           </h2>
           <div role="radiogroup" aria-labelledby="apariencia" className="grid grid-cols-3 gap-2">
-            {THEMES.map(([value, label, Icon]) => (
+            {THEMES.map(([value, label]) => (
               <button
                 key={value}
                 type="button"
@@ -66,27 +56,23 @@ function Account() {
                 aria-checked={theme === value}
                 onClick={() => setTheme(value)}
                 className={cx(
-                  "grid min-h-18 place-items-center gap-1 rounded-2xl border p-2 text-sm font-semibold transition-colors duration-150",
+                  "min-h-toque rounded-radio border px-2 text-etiqueta",
                   theme === value
-                    ? "border-brand bg-brand-soft text-brand-strong"
-                    : "border-line text-muted hover:text-ink",
+                    ? "border-2 border-tinta text-tinta"
+                    : "border-renglon-fuerte font-normal text-tinta-suave",
                 )}
               >
-                <Icon className="size-5" aria-hidden />
                 {label}
               </button>
             ))}
           </div>
         </section>
 
-        <section className="rounded-3xl border border-line bg-surface p-4 shadow-card">
-          <label className="flex cursor-pointer items-center gap-3">
-            <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-surface-2 text-muted">
-              {sound ? <Bell className="size-5" aria-hidden /> : <BellOff className="size-5" aria-hidden />}
-            </span>
+        <section className="rounded-radio border border-renglon bg-superficie p-4">
+          <label className="flex min-h-toque cursor-pointer items-center gap-4">
             <span className="min-w-0 flex-1">
-              <span className="block font-semibold">Sonido al recibir un pago</span>
-              <span className="block text-sm text-muted">
+              <span className="block font-bold">Sonido al recibir un pago</span>
+              <span className="block text-nota text-tinta-suave">
                 Una campanita cuando el cliente paga, además del aviso en pantalla.
               </span>
             </span>
@@ -98,36 +84,24 @@ function Account() {
                 setSound(event.target.checked);
                 if (event.target.checked) playPaidChime();
               }}
-              className="peer sr-only"
-            />
-            <span
-              aria-hidden
-              className="relative h-8 w-14 shrink-0 rounded-full bg-line transition-colors duration-200 peer-checked:bg-brand peer-focus-visible:ring-4 peer-focus-visible:ring-brand/30 after:absolute after:top-1 after:left-1 after:size-6 after:rounded-full after:bg-white after:shadow after:transition-transform after:duration-200 peer-checked:after:translate-x-6"
+              className="size-6 shrink-0 accent-paprika"
             />
           </label>
         </section>
 
         <Link
           href="/privacidad/"
-          className="flex min-h-16 items-center gap-3 rounded-3xl border border-line bg-surface p-4 shadow-card active:scale-[0.985]"
+          className="flex min-h-toque items-center gap-4 rounded-radio border border-renglon bg-superficie p-4"
         >
-          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-surface-2 text-muted">
-            <ShieldCheck className="size-5" aria-hidden />
-          </span>
-          <span className="flex-1 font-semibold">Aviso de privacidad</span>
-          <ChevronRight className="size-5 text-muted" aria-hidden />
+          <span className="flex-1 font-bold">Aviso de privacidad</span>
+          <ChevronRight className="size-5 text-tinta" aria-hidden />
         </Link>
 
-        <Button
-          variant="danger"
-          block
-          onClick={() => void signOut()}
-          icon={<LogOut className="size-5" aria-hidden />}
-        >
+        <Button variant="secondary" block onClick={() => void signOut()}>
           Cerrar sesión
         </Button>
 
-        <p className="text-center text-xs text-muted">
+        <p className="text-center text-nota text-tinta-suave">
           Fiado · versión {process.env.NEXT_PUBLIC_BUILD_ID ?? "local"}
         </p>
       </div>

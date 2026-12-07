@@ -1,13 +1,15 @@
 "use client";
 
-import { ArrowRight, KeyRound, Mail, NotebookPen, Store, UserRound } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Splash } from "@/components/AppShell";
+import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/Button";
 import { ErrorNote } from "@/components/ui/Feedback";
 import { Field } from "@/components/ui/Field";
+import { cx } from "@/lib/cx";
 import { DEV_USERS, type SignInResult } from "./auth";
 import { useSession } from "./SessionProvider";
 
@@ -23,22 +25,17 @@ export function SignInScreen() {
   if (status === "loading" || status === "signedIn") return <Splash />;
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-5">
-      <div className="pt-safe flex flex-1 flex-col justify-center gap-8 py-10">
-        <header className="animate-rise">
-          <span className="grid size-16 place-items-center rounded-[22px] bg-brand text-on-brand shadow-float">
-            <NotebookPen className="size-8" aria-hidden />
-          </span>
-          <h1 className="mt-5 font-display text-[2.6rem] leading-none font-semibold tracking-tight">
-            Fiado
+    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-4">
+      <div className="pt-safe flex flex-1 flex-col justify-center gap-6 py-6">
+        <header className="grid animate-rise gap-4">
+          <h1>
+            <Logo className="h-12" />
           </h1>
-          <p className="mt-2 text-lg text-muted">
-            La libreta de tu tienda, con cobro al celular del cliente.
-          </p>
+          <p className="text-subtitulo">La libreta de tu tienda, con cobro al celular del cliente.</p>
         </header>
 
         {status === "unavailable" ? (
-          <div className="grid gap-3">
+          <div className="grid gap-2">
             <ErrorNote error={new Error("No pudimos conectar con el servicio. Revisa tu internet.")} />
             <Button variant="secondary" onClick={() => void refresh()}>
               Reintentar
@@ -50,8 +47,11 @@ export function SignInScreen() {
           <PasswordSignIn />
         )}
       </div>
-      <p className="pb-safe text-center text-sm text-muted">
-        <Link href="/privacidad/" className="font-semibold underline">
+      <p className="pb-safe text-center text-nota text-tinta-suave">
+        <Link
+          href="/privacidad/"
+          className="inline-flex min-h-toque items-center text-etiqueta text-paprika"
+        >
           Aviso de privacidad
         </Link>
       </p>
@@ -76,9 +76,9 @@ function DevSignIn() {
   };
 
   return (
-    <section className="grid animate-rise gap-3" style={{ animationDelay: "80ms" }}>
-      <p className="text-sm font-semibold text-muted">
-        Entorno local. Elige con quién entrar; son usuarios ficticios.
+    <section className="grid animate-rise gap-2" style={{ animationDelay: "80ms" }}>
+      <p className="text-nota text-tinta-suave">
+        Entorno local. Elige con quién entrar; las dos cuentas son ficticias.
       </p>
       {DEV_USERS.map((user) => (
         <button
@@ -86,20 +86,18 @@ function DevSignIn() {
           type="button"
           disabled={busy !== null}
           onClick={() => void enter(user.token)}
-          className="flex items-center gap-4 rounded-3xl border border-line bg-surface p-4 text-left shadow-card transition-transform duration-150 active:scale-[0.98] disabled:opacity-60"
+          className={cx(
+            "flex min-h-toque items-center gap-4 rounded-radio p-4 text-left disabled:opacity-50",
+            user.token === "dev-owner"
+              ? "bg-paprika text-sobre-paprika"
+              : "border border-renglon-fuerte bg-superficie text-tinta",
+          )}
         >
-          <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-brand-soft text-brand-strong">
-            {user.token === "dev-owner" ? (
-              <Store className="size-6" aria-hidden />
-            ) : (
-              <UserRound className="size-6" aria-hidden />
-            )}
-          </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-lg font-semibold">{user.label}</span>
-            <span className="block text-sm text-muted">{user.hint}</span>
+            <span className="block text-etiqueta">Entrar como {user.label.toLowerCase()}</span>
+            <span className="block text-nota">{user.hint}</span>
           </span>
-          <ArrowRight className="size-5 text-muted" aria-hidden />
+          <ArrowRight className="size-5 shrink-0" aria-hidden />
         </button>
       ))}
       <ErrorNote error={error} />
@@ -148,7 +146,7 @@ function PasswordSignIn() {
     >
       {challenge ? (
         <>
-          <p className="rounded-2xl bg-brand-soft px-4 py-3 text-sm font-medium text-brand-strong">
+          <p className="text-etiqueta text-tinta">
             Es tu primera vez. Elige una contraseña que solo tú conozcas.
           </p>
           <Field
@@ -158,7 +156,6 @@ function PasswordSignIn() {
             onChange={(event) => setNewPassword(event.target.value)}
             autoComplete="new-password"
             hint="Al menos 10 caracteres, con letras minúsculas y números."
-            prefix={<KeyRound className="size-5" aria-hidden />}
           />
         </>
       ) : (
@@ -172,7 +169,6 @@ function PasswordSignIn() {
             inputMode="email"
             autoCapitalize="none"
             spellCheck={false}
-            prefix={<Mail className="size-5" aria-hidden />}
           />
           <Field
             label="Contraseña"
@@ -180,14 +176,12 @@ function PasswordSignIn() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             autoComplete="current-password"
-            prefix={<KeyRound className="size-5" aria-hidden />}
           />
         </>
       )}
       <ErrorNote error={error} />
       <Button
         type="submit"
-        size="lg"
         block
         busy={busy}
         disabled={challenge ? newPassword.length < 10 : !email.includes("@") || password === ""}
@@ -195,7 +189,7 @@ function PasswordSignIn() {
         {challenge ? "Guardar y entrar" : "Entrar"}
       </Button>
       {!challenge && (
-        <p className="text-center text-sm text-muted">
+        <p className="text-center text-nota text-tinta-suave">
           ¿No tienes cuenta? El dueño del negocio te invita con tu correo.
         </p>
       )}

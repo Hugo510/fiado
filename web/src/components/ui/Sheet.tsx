@@ -1,7 +1,8 @@
 "use client";
 
-import { X } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { Logo } from "@/components/Logo";
+import { BUTTON_BASE, BUTTON_VARIANTS } from "./Button";
 
 interface SheetProps {
   readonly open: boolean;
@@ -12,8 +13,9 @@ interface SheetProps {
 }
 
 /**
- * Hoja inferior para capturar algo sin salir de la pantalla. Usa <dialog>, que
- * ya resuelve el foco, la tecla Escape y el fondo inerte.
+ * Hoja para capturar algo sin perder la pantalla de atrás. Ocupa toda la
+ * pantalla, sobre papel: así cada paso muestra una sola acción. Usa <dialog>,
+ * que ya resuelve el foco, la tecla Escape y el fondo inerte.
  */
 export function Sheet({ open, title, description, onClose, children }: SheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -31,31 +33,23 @@ export function Sheet({ open, title, description, onClose, children }: SheetProp
       ref={dialog}
       aria-labelledby={titleId}
       onClose={onClose}
-      onClick={(event) => {
-        if (event.target === dialog.current) onClose(); // toque en el fondo
-      }}
-      className="m-0 mt-auto max-h-[92dvh] w-full max-w-xl bg-transparent p-0 text-ink backdrop:bg-black/45 backdrop:backdrop-blur-[2px] open:animate-sheet sm:mx-auto"
+      className="m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto overscroll-contain bg-papel p-0 text-tinta open:animate-sheet"
     >
       {open && (
-        <div className="pb-safe rounded-t-[28px] border border-b-0 border-line bg-surface px-5 pt-3 shadow-float">
-          <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-line" aria-hidden />
-          <div className="mb-4 flex items-start justify-between gap-3">
-            <div>
-              <h2 id={titleId} className="font-display text-2xl font-semibold tracking-tight">
-                {title}
-              </h2>
-              {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Cerrar"
-              className="-mr-2 grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface-2"
-            >
-              <X className="size-5" aria-hidden />
+        <div className="pt-safe pb-safe mx-auto w-full max-w-xl px-4">
+          <div className="flex min-h-toque items-center justify-between gap-4">
+            <Logo className="h-7" />
+            <button type="button" onClick={onClose} className={`${BUTTON_BASE} ${BUTTON_VARIANTS.ghost} -mr-4`}>
+              Cerrar
             </button>
           </div>
-          <div className="max-h-[70dvh] overflow-y-auto overscroll-contain pb-2">{children}</div>
+          <div className="grid gap-2 py-4">
+            <h2 id={titleId} className="text-titular">
+              {title}
+            </h2>
+            {description && <p className="text-tinta-suave">{description}</p>}
+          </div>
+          {children}
         </div>
       )}
     </dialog>

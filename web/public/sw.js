@@ -6,6 +6,7 @@
 //   2. Nada de otro origen se toca. La API vive en otro dominio.
 //   3. Del mismo origen, nunca se guardan /api/, /webhooks/ ni /config.json.
 //   4. Los archivos de /_next/static/ llevan hash en el nombre: primero caché.
+//      Igual los íconos (/icons/) y las fuentes de la marca (/fonts/).
 //   5. Las páginas van primero a la red; sin conexión se sirve la copia guardada.
 //
 // La versión llega en la URL de registro (/sw.js?v=<compilación>), de modo que
@@ -28,7 +29,11 @@ function strategyFor(request, origin) {
   if (NEVER_CACHE.some((path) => url.pathname === path || url.pathname.startsWith(path))) {
     return "ignore";
   }
-  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/")) {
+  if (
+    url.pathname.startsWith("/_next/static/") ||
+    url.pathname.startsWith("/icons/") ||
+    url.pathname.startsWith("/fonts/")
+  ) {
     return "static";
   }
   if (request.mode === "navigate") return "page";

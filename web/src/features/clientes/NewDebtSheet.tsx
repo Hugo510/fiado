@@ -1,6 +1,5 @@
 "use client";
 
-import { NotebookPen } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { ErrorNote } from "@/components/ui/Feedback";
@@ -53,11 +52,11 @@ export function NewDebtSheet({ open, customer, onClose, onRecorded }: Props) {
 
   return (
     <Sheet open={open} onClose={onClose} title="Anotar fiado" description={`A ${customer.name}`}>
-      <form onSubmit={submit} className="grid gap-5">
-        <label className="grid justify-items-center gap-1 rounded-3xl bg-surface-2 px-4 py-6">
-          <span className="text-sm font-semibold text-muted">¿Cuánto se lleva?</span>
-          <span className="flex items-baseline justify-center gap-1">
-            <span className="font-money text-3xl font-semibold text-muted">$</span>
+      <form onSubmit={submit} className="grid gap-4">
+        <label className="grid gap-2">
+          <span className="text-etiqueta">¿Cuánto se lleva?</span>
+          <span className="flex min-h-toque items-center gap-2 rounded-radio border border-renglon-fuerte bg-superficie px-4 py-2 has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-paprika">
+            <span className="font-money text-monto-xl text-tinta-suave">$</span>
             <input
               value={amount}
               onChange={(event) => setAmount(sanitizePesosInput(event.target.value))}
@@ -65,9 +64,9 @@ export function NewDebtSheet({ open, customer, onClose, onRecorded }: Props) {
               autoComplete="off"
               placeholder="0.00"
               aria-label="Monto en pesos"
+              size={1}
               enterKeyHint="next"
-              className="font-money w-[7ch] bg-transparent text-center text-5xl font-semibold outline-none"
-              style={{ width: `${Math.max(amount.length, 4) + 0.5}ch` }}
+              className="font-money min-w-0 flex-1 bg-transparent text-monto-xl outline-none"
             />
           </span>
         </label>
@@ -89,11 +88,11 @@ export function NewDebtSheet({ open, customer, onClose, onRecorded }: Props) {
                 type="button"
                 aria-pressed={concept === quick}
                 onClick={() => setConcept(quick)}
-                className={cx(
-                  "min-h-10 rounded-full px-3.5 text-sm font-semibold transition-colors duration-150",
+className={cx(
+                  "min-h-toque rounded-radio border px-4 text-etiqueta",
                   concept === quick
-                    ? "bg-brand text-on-brand"
-                    : "border border-line bg-surface text-muted hover:text-ink",
+                    ? "border-2 border-tinta text-tinta"
+                    : "border-renglon-fuerte font-normal text-tinta-suave",
                 )}
               >
                 {quick}
@@ -105,11 +104,9 @@ export function NewDebtSheet({ open, customer, onClose, onRecorded }: Props) {
         <ErrorNote error={error} />
         <Button
           type="submit"
-          size="lg"
           block
           busy={busy}
           disabled={!ready}
-          icon={<NotebookPen className="size-5" aria-hidden />}
         >
           {cents ? `Anotar ${formatCents(cents)}` : "Anotar fiado"}
         </Button>

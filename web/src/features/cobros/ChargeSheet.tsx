@@ -1,30 +1,28 @@
 "use client";
 
-import { ChevronRight, Link2, QrCode, Smartphone } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ErrorNote } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
 import { Sheet } from "@/components/ui/Sheet";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { ApiError } from "@/lib/api";
+import { cx } from "@/lib/cx";
 import type { Channel, Charge, Customer } from "@/lib/types";
 
 const CHANNELS = [
   {
     channel: "QR",
-    icon: QrCode,
     title: "QR en mostrador",
     hint: () => "El cliente lo escanea con la app de su banco.",
   },
   {
     channel: "PUSH",
-    icon: Smartphone,
     title: "Solicitud al celular",
     hint: (customer: Customer) => `Le llega a su banco, al ${customer.phoneMasked}.`,
   },
   {
     channel: "LINK",
-    icon: Link2,
     title: "Link de pago",
     hint: () => "Para compartir por mensaje. Vale 24 horas.",
   },
@@ -78,40 +76,36 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
 
   return (
     <Sheet open={open} onClose={onClose} title="¿Cómo cobras?" description={`A ${customer.name}`}>
-      <div className="grid gap-3">
-        <p className="rounded-3xl bg-brand-soft px-5 py-4 text-brand-strong">
-          <span className="block text-sm font-semibold">Total a cobrar</span>
-          <Money split cents={amountCents} className="text-4xl font-semibold" />
-          <span className="mt-0.5 block text-sm">
+      <div className="grid gap-4">
+        <p className="grid">
+          <span className="text-etiqueta text-tinta-suave">Total a cobrar</span>
+          <Money size="xl" cents={amountCents} />
+          <span className="text-nota text-tinta-suave">
             {debtIds.length === 1 ? "1 nota" : `${debtIds.length} notas`}
           </span>
         </p>
         {CHANNELS.filter((option) => !(option.channel === "LINK" && linkUnavailable)).map(
-          (option) => {
-            const Icon = option.icon;
-            return (
-              <button
-                key={option.channel}
-                type="button"
-                disabled={busy !== null}
-                aria-busy={busy === option.channel || undefined}
-                onClick={() => void charge(option.channel)}
-                className="flex min-h-18 items-center gap-4 rounded-3xl border border-line bg-surface p-4 text-left transition-transform duration-150 active:scale-[0.98] disabled:opacity-60"
-              >
-                <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-amber-soft text-amber-ink">
-                  <Icon
-                    className={busy === option.channel ? "size-6 animate-pulse" : "size-6"}
-                    aria-hidden
-                  />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-semibold">{option.title}</span>
-                  <span className="block text-sm text-muted">{option.hint(customer)}</span>
-                </span>
-                <ChevronRight className="size-5 text-muted" aria-hidden />
-              </button>
-            );
-          },
+          (option) => (
+            <button
+              key={option.channel}
+              type="button"
+              disabled={busy !== null}
+              aria-busy={busy === option.channel || undefined}
+              onClick={() => void charge(option.channel)}
+              className={cx(
+                "flex min-h-toque items-center gap-4 rounded-radio p-4 text-left disabled:opacity-50",
+                option.channel === "QR"
+                  ? "bg-paprika text-sobre-paprika"
+                  : "border border-renglon-fuerte bg-superficie text-tinta",
+              )}
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-etiqueta">{option.title}</span>
+                <span className="block text-nota">{option.hint(customer)}</span>
+              </span>
+              <ChevronRight className="size-5 shrink-0" aria-hidden />
+            </button>
+          ),
         )}
         <ErrorNote error={error} />
       </div>

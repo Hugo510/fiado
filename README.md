@@ -1,5 +1,7 @@
 # Fiado
 
+![Fiado: la libreta de fiado de la tienda, con cobro CoDi](docs/marca/fiado-encabezado-1500x500.png)
+
 Libreta de fiado con cobro CoDi para el Hackatón México 2026. La especificación
 completa está en [docs/arquitectura.md](docs/arquitectura.md).
 
@@ -122,8 +124,12 @@ el motivo (sin el cuerpo del aviso). Las excepciones viven en la tabla bajo
 
 ### Pantallas de la app
 
-La web es móvil primero y sigue la dirección visual "Libreta cálida" (papel
-claro, verde azulado, acento ámbar, modo claro y oscuro).
+La web es móvil primero y aplica la identidad de marca de Fiado (paleta
+Paprika). Los valores viven en `web/src/app/tokens.css`, copia literal del
+paquete de marca: papel crema, tinta café, un solo color de acción y tema
+oscuro según el sistema. Las fuentes (Atkinson Hyperlegible Next y Mono) están
+en `web/public/fonts/` y se declaran con `@font-face`. Para que las imágenes al
+compartir lleven dirección completa, define `NEXT_PUBLIC_SITE_URL` al compilar.
 
 | Ruta | Pantalla | Quién |
 | --- | --- | --- |
