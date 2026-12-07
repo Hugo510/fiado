@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PublicPage } from "@/components/PublicPage";
+import { CLASE_ENLACE } from "@/components/ui/botones";
 
 export const metadata: Metadata = { title: "Aviso de privacidad · Fiado" };
 
@@ -34,24 +35,22 @@ const SECTIONS: ReadonlyArray<readonly [string, string]> = [
 export default function PrivacyPage() {
   return (
     <PublicPage>
-      <article className="animate-rise pb-6">
-        <h1 className=" text-titular font-bold">
-          Aviso de privacidad
-        </h1>
+      <article className="animate-rise pb-5">
+        <h1 className="pt-3 text-titular">Aviso de privacidad</h1>
         <p className="pt-2 text-tinta-suave">
           Este negocio usa Fiado para llevar su libreta. El responsable de tus datos es el negocio
           que te da de alta.
         </p>
-        <dl className="grid gap-4 pt-6">
+        <dl className="grid gap-3 pt-5">
           {SECTIONS.map(([title, text]) => (
-            <div key={title} className="grid gap-2 border-t border-renglon pt-4">
+            <div key={title} className="grid gap-2 border-t-(length:--borde-ancho) border-borde pt-3">
               <dt className="text-subtitulo">{title}</dt>
               <dd>{text}</dd>
             </div>
           ))}
         </dl>
-        <p className="pt-6">
-          <Link href="/" className="inline-flex min-h-toque items-center text-etiqueta text-paprika">
+        <p className="pt-5">
+          <Link href="/" className={CLASE_ENLACE}>
             Volver a la libreta
           </Link>
         </p>

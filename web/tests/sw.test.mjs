@@ -77,7 +77,7 @@ test("guarda solo la interfaz: archivos estáticos, íconos, fuentes, manifiesto
   assert.equal(context.strategyFor(get("/_next/static/chunks/app.js"), ORIGIN), "static");
   assert.equal(context.strategyFor(get("/icons/icon-192.png"), ORIGIN), "static");
   assert.equal(
-    context.strategyFor(get("/fonts/atkinson-hyperlegible-next-latin-400-normal.woff2"), ORIGIN),
+    context.strategyFor(get("/fonts/nunito-latin-800-normal.woff2"), ORIGIN),
     "static",
   );
   assert.equal(context.strategyFor(get("/manifest.webmanifest"), ORIGIN), "static");

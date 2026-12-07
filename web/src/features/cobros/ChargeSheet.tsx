@@ -1,32 +1,16 @@
 "use client";
 
-import { ChevronRight } from "lucide-react";
+import { Link2, QrCode as QrIcon, Smartphone } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { BotonPrincipal, BotonSecundario, TRAZO } from "@/components/ui/botones";
 import { ErrorNote } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
 import { Sheet } from "@/components/ui/Sheet";
+import { TarjetaCodigo } from "@/components/ui/TarjetaCodigo";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { ApiError } from "@/lib/api";
-import { cx } from "@/lib/cx";
+import { formatCents } from "@/lib/money";
 import type { Channel, Charge, Customer } from "@/lib/types";
-
-const CHANNELS = [
-  {
-    channel: "QR",
-    title: "QR en mostrador",
-    hint: () => "El cliente lo escanea con la app de su banco.",
-  },
-  {
-    channel: "PUSH",
-    title: "Solicitud al celular",
-    hint: (customer: Customer) => `Le llega a su banco, al ${customer.phoneMasked}.`,
-  },
-  {
-    channel: "LINK",
-    title: "Link de pago",
-    hint: () => "Para compartir por mensaje. Vale 24 horas.",
-  },
-] as const;
 
 function newIdempotencyKey(): string {
   return crypto.randomUUID().replaceAll("-", "");
@@ -74,40 +58,61 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
     }
   };
 
+  const first = customer.name.split(" ")[0];
   return (
-    <Sheet open={open} onClose={onClose} title="¿Cómo cobras?" description={`A ${customer.name}`}>
-      <div className="grid gap-4">
-        <p className="grid">
-          <span className="text-etiqueta text-tinta-suave">Total a cobrar</span>
-          <Money size="xl" cents={amountCents} />
-          <span className="text-nota text-tinta-suave">
-            {debtIds.length === 1 ? "1 nota" : `${debtIds.length} notas`}
-          </span>
-        </p>
-        {CHANNELS.filter((option) => !(option.channel === "LINK" && linkUnavailable)).map(
-          (option) => (
-            <button
-              key={option.channel}
-              type="button"
-              disabled={busy !== null}
-              aria-busy={busy === option.channel || undefined}
-              onClick={() => void charge(option.channel)}
-              className={cx(
-                "flex min-h-toque items-center gap-4 rounded-radio p-4 text-left disabled:opacity-50",
-                option.channel === "QR"
-                  ? "bg-paprika text-sobre-paprika"
-                  : "border border-renglon-fuerte bg-superficie text-tinta",
-              )}
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block text-etiqueta">{option.title}</span>
-                <span className="block text-nota">{option.hint(customer)}</span>
-              </span>
-              <ChevronRight className="size-5 shrink-0" aria-hidden />
-            </button>
-          ),
-        )}
+    <Sheet open={open} onClose={onClose} title={`Cobrar a ${first}`} fill>
+      <div className="flex flex-1 flex-col gap-3">
+        <TarjetaCodigo etiqueta="Total a cobrar">
+          <Money size="grande" acento cents={amountCents} />
+          <p className="pt-1 text-nota text-tinta-suave">
+            {debtIds.length === 1 ? "1 nota" : `${debtIds.length} notas`} de {customer.name}
+          </p>
+        </TarjetaCodigo>
+
+        <span className="flex-1" aria-hidden />
+
         <ErrorNote error={error} />
+        <div className="grid gap-1">
+          <BotonPrincipal
+            busy={busy === "QR"}
+            disabled={busy !== null}
+            onClick={() => void charge("QR")}
+            icon={<QrIcon className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
+          >
+            Cobrar {formatCents(amountCents)} con código
+          </BotonPrincipal>
+          <p className="pt-2 text-center text-nota text-tinta-suave">
+            Lo escanea aquí, con la app de su banco.
+          </p>
+        </div>
+        <div className="grid gap-1">
+          <BotonSecundario
+            busy={busy === "PUSH"}
+            disabled={busy !== null}
+            onClick={() => void charge("PUSH")}
+            icon={<Smartphone className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
+          >
+            Mandar el cobro a su celular
+          </BotonSecundario>
+          <p className="pt-2 text-center text-nota text-tinta-suave">
+            Le llega a su banco, al {customer.phoneMasked}.
+          </p>
+        </div>
+        {!linkUnavailable && (
+          <div className="grid gap-1">
+            <BotonSecundario
+              busy={busy === "LINK"}
+              disabled={busy !== null}
+              onClick={() => void charge("LINK")}
+              icon={<Link2 className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
+            >
+              Crear un link de pago
+            </BotonSecundario>
+            <p className="pt-2 text-center text-nota text-tinta-suave">
+              Para mandarlo por mensaje. Vale 24 horas.
+            </p>
+          </div>
+        )}
       </div>
     </Sheet>
   );

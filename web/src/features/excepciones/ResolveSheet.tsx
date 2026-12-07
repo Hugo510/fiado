@@ -1,9 +1,10 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
-import { Button } from "@/components/ui/Button";
+import { BotonPrincipal } from "@/components/ui/botones";
 import { ErrorNote } from "@/components/ui/Feedback";
 import { INPUT_CLASS } from "@/components/ui/Field";
+import { Filtro } from "@/components/ui/Filtro";
 import { Sheet } from "@/components/ui/Sheet";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { cx } from "@/lib/cx";
@@ -65,7 +66,7 @@ export function ResolveSheet({ item, onClose, onResolved }: Props) {
           : undefined
       }
     >
-      <form onSubmit={submit} className="grid gap-4">
+      <form onSubmit={submit} className="grid gap-3">
         {text && <p className="text-nota">{text.explanation}</p>}
 
         <div className="grid gap-2">
@@ -79,24 +80,13 @@ export function ResolveSheet({ item, onClose, onResolved }: Props) {
             maxLength={NOTE_MAX}
             rows={3}
             placeholder="Por ejemplo, devolví el pago en efectivo"
-            className={cx(INPUT_CLASS, "py-2")}
+            className={cx(INPUT_CLASS, "py-3")}
           />
           <div className="flex flex-wrap gap-2" role="group" aria-label="Notas frecuentes">
             {QUICK_NOTES.map((quick) => (
-              <button
-                key={quick}
-                type="button"
-                aria-pressed={note === quick}
-                onClick={() => setNote(quick)}
-                className={cx(
-                  "min-h-toque rounded-radio border px-4 text-left text-etiqueta",
-                  note === quick
-                    ? "border-2 border-tinta text-tinta"
-                    : "border-renglon-fuerte font-normal text-tinta-suave",
-                )}
-              >
+              <Filtro key={quick} selected={note === quick} onClick={() => setNote(quick)}>
                 {quick}
-              </button>
+              </Filtro>
             ))}
           </div>
         </div>
@@ -108,9 +98,9 @@ export function ResolveSheet({ item, onClose, onResolved }: Props) {
         {!ready && (
           <p className="text-nota text-tinta-suave">Escribe la nota para poder cerrar el caso.</p>
         )}
-        <Button type="submit" block busy={busy} disabled={!ready}>
+        <BotonPrincipal type="submit" busy={busy} disabled={!ready}>
           Marcar como resuelto
-        </Button>
+        </BotonPrincipal>
       </form>
     </Sheet>
   );

@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { Button } from "@/components/ui/Button";
+import { Avatar } from "@/components/ui/Avatar";
+import { BotonPrincipal, BotonSecundario, CLASE_ENLACE, TRAZO } from "@/components/ui/botones";
 import { EmptyState, ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
+import { CLASE_FILA } from "@/components/ui/FilaCliente";
 import { Money } from "@/components/ui/Money";
-import { Status } from "@/components/ui/Status";
+import { Debe, PastillaEstado } from "@/components/ui/PastillaEstado";
 import { Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toasts";
 import { ChargeSheet } from "@/features/cobros/ChargeSheet";
@@ -30,7 +32,7 @@ interface CustomerDebts {
 export function CustomerScreen() {
   const id = useSearchParams().get("id");
   return (
-    <AppShell back="/" title="Cuenta">
+    <AppShell back="/" backLabel="Volver a la libreta" title="Cuenta">
       {id ? <CustomerAccount id={id} /> : <LoadError error={new Error("Falta el cliente.")} onRetry={() => history.back()} />}
     </AppShell>
   );
@@ -76,32 +78,42 @@ function CustomerAccount({ id }: { id: string }) {
 
   return (
     <>
-      <section className="grid animate-rise gap-2 pb-4">
-        <h2 className="text-subtitulo">{customer.name}</h2>
-        <p className="text-nota text-tinta-suave">{customer.phone ?? customer.phoneMasked}</p>
+      <section className="flex animate-rise flex-wrap items-center gap-3 pb-3">
+        <Avatar name={customer.name} />
+        <div className="grid min-w-32 flex-1">
+          <h2 className="text-subtitulo break-words">{customer.name}</h2>
+          <p className="text-nota text-tinta-suave">{customer.phone ?? customer.phoneMasked}</p>
+        </div>
         {customer.owes ? (
-          <p className="flex items-baseline gap-2">
-            <Status tone="debe">Debe</Status>
+          <p className="grid justify-items-end">
             {isOwner && customer.balanceCents !== undefined && (
-              <Money cents={customer.balanceCents} />
+              <Money acento cents={customer.balanceCents} className="text-titular" />
             )}
+            <Debe />
           </p>
         ) : (
-          <Status tone="pagado">Al corriente</Status>
+          <PastillaEstado tono="corriente">Al corriente</PastillaEstado>
         )}
       </section>
 
-      <Button
-        variant={open.length > 0 ? "secondary" : "primary"}
-        block
-        onClick={() => setNoting(true)}
-        icon={<Plus className="size-5" aria-hidden />}
-      >
-        Anotar fiado
-      </Button>
+      {open.length > 0 ? (
+        <BotonSecundario
+          onClick={() => setNoting(true)}
+          icon={<Plus className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
+        >
+          Anotar fiado
+        </BotonSecundario>
+      ) : (
+        <BotonPrincipal
+          onClick={() => setNoting(true)}
+          icon={<Plus className="size-5 shrink-0" strokeWidth={3.6} aria-hidden />}
+        >
+          Anotar fiado a {customer.name.split(" ")[0]}
+        </BotonPrincipal>
+      )}
 
       {inCharge.length > 0 && (
-        <section className="animate-rise pt-6" aria-labelledby="en-cobro">
+        <section className="animate-rise pt-5" aria-labelledby="en-cobro">
           <h3 id="en-cobro" className="pb-2 text-etiqueta text-tinta-suave">
             En cobro
           </h3>
@@ -110,14 +122,14 @@ function CustomerAccount({ id }: { id: string }) {
               <li key={debt.id}>
                 <Link
                   href={`/cobro/?id=${encodeURIComponent(debt.chargeId ?? "")}`}
-                  className="flex min-h-toque flex-wrap items-center gap-x-4 gap-y-2 rounded-radio border border-renglon bg-superficie p-4"
+                  className={cx(CLASE_FILA, "flex-wrap pl-3")}
                 >
-                  <span className="min-w-32 flex-1">
-                    <span className="block break-words font-bold">{debt.concept}</span>
-                    <Status tone="pendiente">Cobro enviado</Status>
+                  <span className="grid min-w-32 flex-1 justify-items-start gap-1">
+                    <span className="text-nombre break-words">{debt.concept}</span>
+                    <PastillaEstado tono="espera">Cobro enviado</PastillaEstado>
                   </span>
                   <Money cents={debt.amountCents} />
-                  <ChevronRight className="size-5 shrink-0 text-tinta" aria-hidden />
+                  <ChevronRight className="size-5 shrink-0 text-tinta" strokeWidth={TRAZO} aria-hidden />
                 </Link>
               </li>
             ))}
@@ -125,7 +137,7 @@ function CustomerAccount({ id }: { id: string }) {
         </section>
       )}
 
-      <section className="pt-6" aria-labelledby="por-cobrar">
+      <section className="pt-5" aria-labelledby="por-cobrar">
         <h3 id="por-cobrar" className="pb-2 text-etiqueta text-tinta-suave">
           Por cobrar
         </h3>
@@ -142,10 +154,10 @@ function CustomerAccount({ id }: { id: string }) {
               return (
                 <li
                   key={debt.id}
-                  className="grid animate-rise gap-2 rounded-radio border border-renglon bg-superficie p-4"
+                  className="grid animate-rise"
                   style={{ animationDelay: `${Math.min(index, 8) * 35}ms` }}
                 >
-                  <label className="flex min-h-toque cursor-pointer flex-wrap items-center gap-x-4 gap-y-2">
+                  <label className={cx(CLASE_FILA, "cursor-pointer flex-wrap pl-3 has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-tinta")}>
                     <input
                       type="checkbox"
                       checked={checked}
@@ -155,17 +167,17 @@ function CustomerAccount({ id }: { id: string }) {
                     <span
                       aria-hidden
                       className={cx(
-                        "grid size-6 shrink-0 place-items-center rounded-total border-2 peer-focus-visible:outline-3 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-paprika",
-                        checked ? "border-paprika text-paprika" : "border-renglon-fuerte text-transparent",
+                        "grid size-7 shrink-0 place-items-center rounded-radio-sm",
+                        checked
+                          ? "bg-tinta text-fondo"
+                          : "border-(length:--borde-ancho) border-borde-fuerte text-fondo",
                       )}
                     >
-                      <Check className="size-4" strokeWidth={3} />
+                      <Check className="size-4" strokeWidth={4} />
                     </span>
-                    <span className="min-w-32 flex-1">
-                      <span className="block break-words font-bold">{debt.concept}</span>
-                      <span className="block text-nota text-tinta-suave">
-                        {relativeDay(debt.createdAt)}
-                      </span>
+                    <span className="grid min-w-32 flex-1">
+                      <span className="text-nombre break-words">{debt.concept}</span>
+                      <span className="text-nota text-tinta-suave">{relativeDay(debt.createdAt)}</span>
                     </span>
                     <Money cents={debt.amountCents} />
                   </label>
@@ -174,7 +186,7 @@ function CustomerAccount({ id }: { id: string }) {
                       type="button"
                       onClick={() => setCancelling(debt)}
                       aria-label={`Cancelar la nota ${debt.concept}`}
-                      className="min-h-toque justify-self-start text-etiqueta text-paprika"
+                      className={`${CLASE_ENLACE} justify-self-start pl-3`}
                     >
                       Cancelar nota
                     </button>
@@ -187,28 +199,28 @@ function CustomerAccount({ id }: { id: string }) {
       </section>
 
       {closed.length > 0 && (
-        <section className="pt-6" aria-labelledby="historial">
+        <section className="pt-5" aria-labelledby="historial">
           <h3 id="historial" className="pb-2 text-etiqueta text-tinta-suave">
             {isOwner ? "Historial" : "Pagado hace poco"}
           </h3>
-          <ul className="divide-y divide-renglon rounded-radio border border-renglon bg-superficie">
+          <ul className="divide-y-(length:--borde-ancho) divide-borde rounded-radio border-(length:--borde-ancho) border-borde">
             {closed.map((debt) => (
-              <li key={debt.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4">
-                <span className="min-w-32 flex-1">
-                  <span className="block break-words">{debt.concept}</span>
-                  <span className="block text-nota text-tinta-suave">
+              <li key={debt.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
+                <span className="grid min-w-32 flex-1">
+                  <span className="break-words">{debt.concept}</span>
+                  <span className="text-nota text-tinta-suave">
                     {relativeDay(debt.closedAt ?? debt.createdAt)}
                   </span>
                 </span>
-                <span className="grid justify-items-end">
+                <span className="grid justify-items-end gap-1">
                   <Money
                     cents={debt.amountCents}
                     className={cx(debt.status === "CANCELLED" && "text-tinta-suave line-through")}
                   />
                   {debt.status === "PAID" ? (
-                    <Status tone="pagado">Pagado</Status>
+                    <PastillaEstado tono="corriente">Pagado</PastillaEstado>
                   ) : (
-                    <Status tone="neutral">Cancelado</Status>
+                    <PastillaEstado tono="neutral">Cancelado</PastillaEstado>
                   )}
                 </span>
               </li>
@@ -219,18 +231,16 @@ function CustomerAccount({ id }: { id: string }) {
 
       {open.length > 0 && (
         <>
-          <div className="h-24" aria-hidden />
-          <div className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t border-renglon bg-papel px-4 pt-4">
+          <div className="h-28" aria-hidden />
+          <div className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t-(length:--borde-ancho) border-borde bg-fondo px-5 pt-3">
             <div className="mx-auto max-w-xl">
-              <Button
-                block
-                disabled={selected.length === 0}
-                onClick={() => setCharging(true)}
-              >
+              <BotonPrincipal disabled={selected.length === 0} onClick={() => setCharging(true)}>
                 {selected.length === 0
                   ? "Elige qué cobrar"
-                  : `Cobrar ${formatCents(selectedCents)}`}
-              </Button>
+                  : selected.length === open.length
+                    ? `Cobrar ${formatCents(selectedCents)}`
+                    : `Cobrar solo ${formatCents(selectedCents)}`}
+              </BotonPrincipal>
             </div>
           </div>
         </>
@@ -308,18 +318,16 @@ function CancelDebtSheet({
       description="Deja de contar en lo que debe el cliente. No se puede deshacer."
     >
       {debt && (
-        <div className="grid gap-4">
-          <p className="flex items-center gap-4 rounded-radio border border-renglon bg-superficie p-4">
-            <span className="min-w-0 flex-1 truncate font-bold">{debt.concept}</span>
+        <div className="grid gap-3">
+          <p className="flex flex-wrap items-center gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3">
+            <span className="min-w-32 flex-1 text-nombre break-words">{debt.concept}</span>
             <Money cents={debt.amountCents} />
           </p>
           <ErrorNote error={error} />
-          <Button busy={busy} block onClick={() => void cancel()}>
-            Sí, cancelar la nota
-          </Button>
-          <Button variant="secondary" block onClick={onClose}>
-            Conservar
-          </Button>
+          <BotonPrincipal busy={busy} onClick={() => void cancel()}>
+            Cancelar la nota de {formatCents(debt.amountCents)}
+          </BotonPrincipal>
+          <BotonSecundario onClick={onClose}>Conservar la nota</BotonSecundario>
         </div>
       )}
     </Sheet>

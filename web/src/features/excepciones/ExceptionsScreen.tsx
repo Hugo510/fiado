@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { Button } from "@/components/ui/Button";
+import { BotonSecundario } from "@/components/ui/botones";
 import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
-import { Status } from "@/components/ui/Status";
+import { PastillaEstado } from "@/components/ui/PastillaEstado";
 import { useToast } from "@/components/ui/Toasts";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
@@ -18,7 +18,7 @@ import { reasonText } from "./reasons";
 /** Bandeja de excepciones: lo que llegó de pey y no saldó ninguna nota. Solo del dueño. */
 export function ExceptionsScreen() {
   return (
-    <AppShell back="/corte/" title="Por revisar" ownerOnly>
+    <AppShell back="/corte/" backLabel="Volver al corte" title="Por revisar" ownerOnly>
       <Tray />
     </AppShell>
   );
@@ -34,7 +34,7 @@ function Tray() {
 
   return (
     <>
-      <p className="pb-4 text-nota text-tinta-suave">
+      <p className="pb-3 text-nota text-tinta-suave">
         Aquí queda lo que llegó de pey y no saldó ninguna nota. El dinero ya está en tu cuenta:
         decide qué hacer y deja una nota para cerrarlo.
       </p>
@@ -43,7 +43,7 @@ function Tray() {
       {!data && tray.error && <LoadError error={tray.error} onRetry={() => void tray.reload()} />}
 
       {data && (
-        <div className="grid animate-rise gap-6">
+        <div className="grid animate-rise gap-5">
           {data.open.length === 0 ? (
             <EmptyState title="Nada por revisar">
               Cuando llegue un pago que no cuadre con ningún cobro, aparecerá aquí.
@@ -53,16 +53,15 @@ function Tray() {
               {data.open.map((item) => (
                 <li
                   key={item.id}
-                  className="grid gap-2 rounded-radio border border-renglon-fuerte bg-superficie p-4"
+                  className="grid gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3"
                 >
                   <CaseSummary item={item} />
-                  <Button
-                    variant="secondary"
+                  <BotonSecundario
                     onClick={() => setResolving(item)}
                     aria-label={`Resolver: ${reasonText(item.reason).title}, ${relativeDay(item.createdAt)}`}
                   >
-                    Resolver
-                  </Button>
+                    Resolver este caso
+                  </BotonSecundario>
                 </li>
               ))}
             </ul>
@@ -73,9 +72,9 @@ function Tray() {
               <h2 id="resueltos" className="pb-2 text-etiqueta text-tinta-suave">
                 Resueltos
               </h2>
-              <ul className="divide-y divide-renglon rounded-radio border border-renglon bg-superficie">
+              <ul className="divide-y-(length:--borde-ancho) divide-borde rounded-radio border-(length:--borde-ancho) border-borde">
                 {data.resolved.map((item) => (
-                  <li key={item.id} className="grid gap-2 p-4">
+                  <li key={item.id} className="grid gap-2 p-3">
                     <CaseSummary item={item} />
                     <p className="break-words text-nota">
                       <span className="text-tinta-suave">
@@ -108,20 +107,20 @@ export function CaseSummary({ item }: { item: ExceptionCase }) {
   const text = reasonText(item.reason);
   return (
     <div className="grid gap-2">
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="min-w-32 flex-1">
-          <span className="block break-words font-bold">{text.title}</span>
+          <span className="block text-nombre break-words">{text.title}</span>
           <span className="block text-nota text-tinta-suave">
             <span className="first-letter:uppercase">{relativeDay(item.createdAt)}</span>
             {item.customerName ? ` · Cobro de ${item.customerName}` : ""}
           </span>
         </span>
-        <span className="grid justify-items-end">
+        <span className="grid justify-items-end gap-1">
           {item.amountCents !== null && <Money cents={item.amountCents} />}
           {item.status === "OPEN" ? (
-            <Status tone="pendiente">Por revisar</Status>
+            <PastillaEstado tono="espera">Por revisar</PastillaEstado>
           ) : (
-            <Status tone="pagado">Resuelto</Status>
+            <PastillaEstado tono="corriente">Resuelto</PastillaEstado>
           )}
         </span>
       </div>

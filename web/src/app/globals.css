@@ -1,54 +1,106 @@
 @import "tailwindcss";
-/* Copia literal de tokens.css del paquete de marca: es la fuente de los
-   valores (colores, espacios, radio y fuentes). No se edita a mano. */
+/* Copia literal de tokens.css del paquete de marca: es la única fuente de
+   colores, espacios, radios, relieve y fuentes. No se edita a mano. */
 @import "./tokens.css";
+
+/* Medidas de componentes del libro de marca (sección «Componentes»). Viven
+   aquí una sola vez; los componentes las usan por nombre. Son altos mínimos:
+   si la persona agranda la letra, la pieza crece con ella. */
+:root {
+  --alto-boton: 58px;
+  --alto-secundario: 52px;
+  --alto-flotante: 54px;
+  --alto-cuadrado: 44px;
+  --alto-buscador: 50px;
+  --alto-filtro: 40px;
+  --alto-fila: 60px;
+  --alto-tecla: 58px;
+  --alto-barra: 72px;
+  --lado-avatar: 40px;
+  /* «Canto de botones principales y teclas (4 a 5 px)»: teclas y secundarios usan 4. */
+  --canto-tecla: calc(var(--canto) - 1px);
+}
 
 /* Los componentes solo usan los nombres de la marca. Se quitan las paletas,
    radios, sombras y tamaños de texto de Tailwind para que no haya otros. */
 @theme inline {
   --color-*: initial;
-  --color-papel: var(--papel);
-  --color-superficie: var(--superficie);
+  --color-fondo: var(--fondo);
+  --color-fondo-hundido: var(--fondo-hundido);
   --color-tinta: var(--tinta);
   --color-tinta-suave: var(--tinta-suave);
-  --color-renglon: var(--renglon);
-  --color-renglon-fuerte: var(--renglon-fuerte);
+  --color-borde: var(--borde);
+  --color-borde-fuerte: var(--borde-fuerte);
   --color-paprika: var(--paprika);
+  --color-paprika-canto: var(--paprika-canto);
+  --color-paprika-claro: var(--paprika-claro);
   --color-sobre-paprika: var(--sobre-paprika);
-  --color-pagado: var(--pagado);
-  --color-pendiente: var(--pendiente);
+  --color-paprika-tenue: var(--paprika-tenue);
+  --color-amarillo: var(--amarillo);
+  --color-amarillo-tenue: var(--amarillo-tenue);
+  --color-verde: var(--verde);
+  --color-verde-tenue: var(--verde-tenue);
+  --color-avatar-durazno: var(--avatar-durazno);
+  --color-avatar-maiz: var(--avatar-maiz);
+  --color-avatar-menta: var(--avatar-menta);
+  --color-avatar-cielo: var(--avatar-cielo);
+  --color-avatar-lila: var(--avatar-lila);
 
   --radius-*: initial;
+  --radius-radio-sm: var(--radio-sm);
   --radius-radio: var(--radio);
+  --radius-radio-lg: var(--radio-lg);
   --radius-total: var(--radio-total);
 
   --shadow-*: initial;
 
   --spacing-toque: var(--toque);
+  --spacing-boton: var(--alto-boton);
+  --spacing-secundario: var(--alto-secundario);
+  --spacing-flotante: var(--alto-flotante);
+  --spacing-cuadrado: var(--alto-cuadrado);
+  --spacing-buscador: var(--alto-buscador);
+  --spacing-filtro: var(--alto-filtro);
+  --spacing-fila: var(--alto-fila);
+  --spacing-tecla: var(--alto-tecla);
+  --spacing-barra: var(--alto-barra);
+  --spacing-avatar: var(--lado-avatar);
 
-  /* Escala del libro de marca, en rem: mismos tamaños a 16 px y crecen si la
-     persona agranda la letra en su teléfono o navegador. */
+
+  /* Escala tipográfica de tokens.css, en rem: los mismos tamaños a 16 px, y
+     crecen si la persona agranda la letra en su teléfono o navegador. */
   --text-*: initial;
   --text-nota: 0.8125rem;
-  --text-nota--line-height: 1.125rem;
+  --text-nota--line-height: 1.0625rem;
+  --text-nota--font-weight: 700;
   --text-etiqueta: 0.9375rem;
   --text-etiqueta--line-height: 1.25rem;
-  --text-etiqueta--font-weight: 700;
-  --text-cuerpo: 1.0625rem;
-  --text-cuerpo--line-height: 1.5625rem;
-  --text-subtitulo: 1.25rem;
-  --text-subtitulo--line-height: 1.625rem;
-  --text-subtitulo--font-weight: 700;
-  --text-titular: 1.875rem;
-  --text-titular--line-height: 2.125rem;
-  --text-titular--font-weight: 700;
+  --text-etiqueta--font-weight: 800;
+  --text-cuerpo: 1rem;
+  --text-cuerpo--line-height: 1.375rem;
+  --text-cuerpo--font-weight: 700;
+  --text-nombre: 1.0625rem;
+  --text-nombre--line-height: 1.3125rem;
+  --text-nombre--font-weight: 800;
+  --text-subtitulo: 1.125rem;
+  --text-subtitulo--line-height: 1.5rem;
+  --text-subtitulo--font-weight: 900;
+  --text-titular: 1.5rem;
+  --text-titular--line-height: 1.875rem;
+  --text-titular--font-weight: 900;
   --text-titular--letter-spacing: -0.5px;
-  --text-monto: 1.25rem;
-  --text-monto--line-height: 1.625rem;
-  --text-monto--font-weight: 700;
-  --text-monto-xl: min(2.75rem, 12vw);
-  --text-monto-xl--line-height: 3rem;
-  --text-monto-xl--font-weight: 700;
+  --text-cifra: 1.25rem;
+  --text-cifra--line-height: 1.4375rem;
+  --text-cifra--font-weight: 900;
+  /* Las cifras grandes nunca desbordan un teléfono angosto. */
+  --text-cifra-grande: min(3.875rem, 16vw);
+  --text-cifra-grande--line-height: 1.065;
+  --text-cifra-grande--font-weight: 900;
+  --text-cifra-grande--letter-spacing: -2px;
+  --text-cifra-xl: min(5.25rem, 21vw);
+  --text-cifra-xl--line-height: 1.048;
+  --text-cifra-xl--font-weight: 900;
+  --text-cifra-xl--letter-spacing: -3px;
 
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
   --animate-rise: rise 0.35s var(--ease-out-soft) both;
@@ -104,19 +156,6 @@
   }
 }
 
-:root,
-[data-theme="claro"] {
-  color-scheme: light;
-}
-[data-theme="oscuro"] {
-  color-scheme: dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    color-scheme: dark;
-  }
-}
-
 @layer base {
   /* Nada crece más que su contenedor: con la letra agrandada, los campos y
      las filas se ajustan al ancho del teléfono en lugar de desbordarlo. */
@@ -126,18 +165,26 @@
 
   html {
     -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
     font-family: var(--font-sans);
-    background: var(--papel);
+    background: var(--fondo);
     color: var(--tinta);
   }
 
   body {
     min-height: 100dvh;
     overscroll-behavior-y: none;
-    font-size: 1.0625rem;
-    line-height: 1.5625rem;
-    font-weight: 400;
+    font-size: 1rem;
+    line-height: 1.375rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Nunito solo existe en 700, 800 y 900: nada se sintetiza más ligero. */
+  strong,
+  b {
+    font-weight: 900;
   }
 
   button,
@@ -145,23 +192,20 @@
   [role="button"] {
     touch-action: manipulation;
   }
-
-  /* Respuesta inmediata al tocar. La marca no admite tintes ni sombras, así
-     que lo tocado se hunde un poco en lugar de cambiar de color. */
   button:not(:disabled),
   a {
     cursor: pointer;
-    transition: transform 0.12s ease-out;
-  }
-  button:not(:disabled):active,
-  a:active {
-    transform: scale(0.98);
   }
 
-  /* Foco: anillo sólido de 3 px en paprika, separado 2 px del control. */
+  /* Foco: anillo sólido de 3 px en tinta, separado 2 px del control. */
   :focus-visible {
-    outline: 3px solid var(--paprika);
+    outline: 3px solid var(--tinta);
     outline-offset: 2px;
+  }
+
+  input,
+  textarea {
+    accent-color: var(--tinta);
   }
 
   /* El botón de borrar del buscador trae un color del sistema ajeno a la marca. */
@@ -169,44 +213,70 @@
     display: none;
   }
 
-  input::placeholder {
+  input::placeholder,
+  textarea::placeholder {
     color: var(--tinta-suave);
     opacity: 1;
   }
 }
 
-/* Montos: Atkinson Hyperlegible Mono, para que se alineen en columnas. */
-@utility font-money {
-  font-family: var(--font-mono);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+/* Relieve: el canto es una sombra sólida hacia abajo, sin desenfoque. Al
+   presionar, la pieza baja lo que mide su canto y el canto desaparece. */
+@utility relieve {
+  box-shadow: 0 var(--relieve-alto, var(--canto)) 0 var(--relieve-color, var(--borde));
+  transition:
+    transform 0.08s ease-out,
+    box-shadow 0.08s ease-out;
+  &:is(button, a, label):not(:disabled):active {
+    transform: translateY(var(--relieve-alto, var(--canto)));
+    box-shadow: 0 0 0 var(--relieve-color, var(--borde));
+  }
+}
+@utility relieve-sm {
+  --relieve-alto: var(--canto-sm);
+}
+@utility relieve-tecla {
+  --relieve-alto: var(--canto-tecla);
+}
+@utility relieve-lg {
+  --relieve-alto: var(--canto-lg);
+}
+@utility relieve-paprika {
+  --relieve-color: var(--paprika-canto);
+}
+@utility relieve-verde {
+  --relieve-color: var(--verde-canto);
+}
+@utility relieve-tinta {
+  --relieve-color: var(--tinta-canto);
+}
+/* Borde de la tarjeta del código: su canto es de tinta, no de tinta-canto. */
+@utility relieve-tinta-plana {
+  --relieve-color: var(--tinta);
+}
+
+/* Una pieza más baja que 48 px (filtro, botón cuadrado) conserva su medida de
+   marca y extiende su zona de toque hasta el mínimo. */
+@utility toque-extendido {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: max(100%, var(--toque));
+    min-width: var(--toque);
+    transform: translateY(-50%);
+  }
 }
 
 @utility pt-safe {
-  padding-top: max(env(safe-area-inset-top), var(--espacio-2));
+  padding-top: max(env(safe-area-inset-top), var(--espacio-3));
 }
 
 @utility pb-safe {
-  padding-bottom: max(env(safe-area-inset-bottom), var(--espacio-4));
-}
-
-/* Logo según el tema: el de tinta sobre papel claro y el claro sobre papel oscuro. */
-.logo-oscuro {
-  display: none;
-}
-[data-theme="oscuro"] .logo-claro {
-  display: none;
-}
-[data-theme="oscuro"] .logo-oscuro {
-  display: block;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .logo-claro {
-    display: none;
-  }
-  :root:not([data-theme]) .logo-oscuro {
-    display: block;
-  }
+  padding-bottom: max(env(safe-area-inset-bottom), var(--espacio-5));
 }
 
 @media (prefers-reduced-motion: reduce) {

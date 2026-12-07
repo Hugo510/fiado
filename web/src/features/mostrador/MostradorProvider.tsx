@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { Money } from "@/components/ui/Money";
-import { Status } from "@/components/ui/Status";
+import { PastillaEstado } from "@/components/ui/PastillaEstado";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { soundEnabled } from "@/lib/preferences";
 import type { CounterEvent } from "@/lib/types";
@@ -90,23 +90,24 @@ export function MostradorProvider({ children }: { children: ReactNode }) {
       <div
         role="status"
         aria-live="assertive"
-        className="pt-safe pointer-events-none fixed inset-x-0 top-0 z-50 grid justify-items-center gap-2 px-4"
+        className="pt-safe pointer-events-none fixed inset-x-0 top-0 z-50 grid justify-items-center gap-2 px-5"
       >
         {notices.map((notice) => (
           <div
             key={notice.cursor}
-            className="pointer-events-auto flex w-full max-w-md animate-drop items-center gap-4 rounded-radio border border-renglon-fuerte bg-superficie pl-4 text-tinta"
+            className="pointer-events-auto flex w-full max-w-md animate-drop items-center gap-3 rounded-radio border-(length:--borde-ancho) border-verde bg-fondo pl-3 text-tinta"
           >
-            <p className="min-w-0 flex-1 py-2">
-              <Status tone="pagado">Pagado</Status>
-              <span className="block truncate">
-                {notice.customerName || "Un cliente"} pagó <Money cents={notice.amountCents} />
+            <p className="grid min-w-0 flex-1 justify-items-start gap-1 py-2">
+              <PastillaEstado tono="corriente">Pagado</PastillaEstado>
+              <span className="break-words">
+                {notice.customerName || "Un cliente"} pagó{" "}
+                <Money cents={notice.amountCents} className="text-cuerpo font-black" />
               </span>
             </p>
             <button
               type="button"
               onClick={() => dismiss(notice.cursor)}
-              className="min-h-toque shrink-0 px-4 text-etiqueta text-paprika"
+              className="min-h-toque shrink-0 px-3 text-etiqueta text-paprika"
             >
               Cerrar
             </button>

@@ -7,8 +7,9 @@ interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   readonly error?: string | null;
 }
 
+/** Campo de texto de la marca. La letra mide 16 px: el teléfono no hace zoom al enfocarlo. */
 export const INPUT_CLASS =
-  "min-h-toque w-full min-w-0 rounded-radio border border-renglon-fuerte bg-superficie px-4 text-cuerpo text-tinta";
+  "min-h-buscador w-full min-w-0 rounded-radio border-(length:--borde-ancho) border-borde-fuerte bg-fondo px-4 text-cuerpo text-tinta";
 
 /** Campo de texto con etiqueta visible, ayuda y error asociados para lectores de pantalla. */
 export function Field({ label, hint, error, className, id, ...rest }: FieldProps) {
@@ -28,7 +29,11 @@ export function Field({ label, hint, error, className, id, ...rest }: FieldProps
         {...rest}
       />
       {error ? (
-        <p id={`${fieldId}-error`} role="alert" className="text-etiqueta text-tinta">
+        <p
+          id={`${fieldId}-error`}
+          role="alert"
+          className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta"
+        >
           {error}
         </p>
       ) : (

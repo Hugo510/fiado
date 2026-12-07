@@ -8,8 +8,8 @@ export const metadata: Metadata = { title: "Pago recibido · Fiado" };
 export default function PaymentDonePage() {
   return (
     <PublicPage>
-      <div className="grid animate-rise gap-4 pt-6">
-        <h1 className="flex items-center gap-2 text-titular text-pagado">
+      <div className="mt-5 grid animate-rise gap-3 rounded-radio-lg bg-verde-tenue p-5">
+        <h1 className="flex items-center gap-2 text-titular text-verde">
           <Palomita className="size-8 shrink-0" />
           Pagado
         </h1>
