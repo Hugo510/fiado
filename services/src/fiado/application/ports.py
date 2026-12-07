@@ -225,6 +225,21 @@ class CounterEvent:
     created_at: int
 
 
+@dataclass(frozen=True, slots=True)
+class PaymentRecord:
+    """Un pago guardado, como lo ve el corte del dueño."""
+
+    transaction_id: str
+    amount_cents: int
+    channel: str
+    paid_at: int
+    settled: bool
+    """Saldó un cobro. Si no, el pago está en la bandeja de excepciones."""
+    customer_name: str | None = None
+    charge_id: str | None = None
+    exception_reason: str | None = None
+
+
 class Ledger(Protocol):
     """La libreta: clientes, deudas y cobros del negocio de la instalación.
 
@@ -269,3 +284,9 @@ class Ledger(Protocol):
         """Busca por el índice 2 y lee el cobro de forma consistente."""
 
     def list_events(self, *, after: str) -> Sequence[CounterEvent]: ...
+
+    def list_debts(self) -> Sequence[Debt]:
+        """Todas las deudas del negocio. A esta escala no hace falta otro índice."""
+
+    def list_payments(self) -> Sequence[PaymentRecord]:
+        """Todos los pagos recibidos, hayan saldado un cobro o no."""

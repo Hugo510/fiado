@@ -260,6 +260,16 @@ class DynamoDbPaymentInbox:
                 item[name] = {"S": value}
         if payment.date_paid is not None:
             item["datePaid"] = {"N": str(payment.date_paid)}
+        # Para el corte del dueño: si saldó un cobro y de quién, o por qué no.
+        item["settled"] = {"BOOL": stored.settlement is not None}
+        if stored.settlement:
+            item["paidAt"] = {"N": str(stored.settlement.paid_at)}
+            item["chargeId"] = {"S": stored.settlement.charge.id}
+            item["customerId"] = {"S": stored.settlement.charge.customer_id}
+            if stored.settlement.customer_name:
+                item["customerName"] = {"S": stored.settlement.customer_name}
+        elif stored.exception:
+            item["exceptionReason"] = {"S": stored.exception.reason.value}
         return {"TableName": self._table, "Item": item, "ConditionExpression": _NOT_EXISTS}
 
 

@@ -12,6 +12,7 @@ from fiado.application.charges import Charges, ChargeSettings
 from fiado.application.customers import Customers
 from fiado.application.ports import PaymentGatewayError, PaymentSource
 from fiado.application.receive_pey_webhook import WebhookStatus
+from fiado.application.summary import Summaries
 from fiado.application.verify_payment import VerifyPeyPayment
 from fiado.domain.charges import ChargeStatus
 from fiado.domain.debts import DebtStatus
@@ -485,3 +486,64 @@ def test_la_lista_pone_primero_a_quien_debe(world: World) -> None:
         "Ana Ficticia",
         "Zoila Ficticia",
     ]
+
+
+# --- Corte del día -----------------------------------------------------------------
+
+
+def _summaries(world: World) -> Summaries:
+    return Summaries(ledger=world.ledger, clock=lambda: world.now)
+
+
+def test_corte_del_dia_separa_lo_cobrado_lo_anotado_y_lo_que_espera_en_excepciones(
+    world: World,
+) -> None:
+    customer, debts = world.customer_with_debts(4_550, 10_500, 700)
+    world.customers.cancel_debt(OWNER, debts[2].id)
+    charge = world.charge(debts[:1])
+    world.deliver(world.pey.pay(charge.pey_reference))
+    world.deliver(world.pey.pay(charge.pey_reference))  # segundo pago: va a excepciones
+
+    day = _summaries(world).day(OWNER)
+
+    assert day.is_today
+    assert (day.collected_cents, day.collected_count) == (4_550, 1)
+    assert (day.exception_cents, day.exception_count) == (4_550, 1)
+    assert (day.noted_cents, day.noted_count) == (15_050, 2), "lo cancelado no cuenta"
+    assert (day.outstanding_cents, day.owing_customers) == (10_500, 1)
+    assert {(p.settled, p.customer_name, p.exception_reason) for p in day.payments} == {
+        (True, "Lupita Ficticia", None),
+        (False, None, "SECOND_PAYMENT"),
+    }
+
+
+def test_el_historial_muestra_otro_dia_y_el_corte_respeta_la_hora_local(world: World) -> None:
+    _, debts = world.customer_with_debts(5_000)
+    charge = world.charge(debts)
+    world.deliver(world.pey.pay(charge.pey_reference))
+    summaries = _summaries(world)
+    paid_on = summaries.day(OWNER).date
+
+    world.now += 24 * 60 * 60
+    today = summaries.day(OWNER)
+    yesterday = summaries.day(OWNER, paid_on)
+
+    assert (today.collected_cents, today.payments) == (0, [])
+    assert (yesterday.collected_cents, yesterday.is_today) == (5_000, False)
+    # 1_800_000_000 es 2027-01-15 08:00 UTC: en el centro de México son las 02:00.
+    assert paid_on == "2027-01-15"
+    assert (
+        Summaries(ledger=world.ledger, clock=lambda: FAKE_NOW - 3 * 3600).day(OWNER).date
+        == "2027-01-14"
+    ), "a las 05:00 UTC todavía es el día anterior en México"
+
+
+def test_el_corte_es_solo_del_dueno_y_valida_la_fecha(world: World) -> None:
+    summaries = _summaries(world)
+
+    with pytest.raises(Forbidden):
+        summaries.day(EMPLOYEE)
+    for bad in ("ayer", "2027-13-01", "2099-01-01"):
+        with pytest.raises(ValidationError) as error:
+            summaries.day(OWNER, bad)
+        assert error.value.code == "INVALID_DATE"

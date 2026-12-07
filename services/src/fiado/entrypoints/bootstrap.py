@@ -25,6 +25,7 @@ from fiado.application.customers import Customers
 from fiado.application.ports import Ledger, PeyGateway
 from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
+from fiado.application.summary import DEFAULT_UTC_OFFSET_MINUTES, Summaries
 from fiado.application.verify_payment import VerifyPeyPayment
 
 PAYMENTS_MODE_VARIABLE = "FIADO_PAYMENTS_MODE"
@@ -153,6 +154,16 @@ def customers() -> Customers:
 
 
 @cache
+def summaries() -> Summaries:
+    offset = os.environ.get("STORE_UTC_OFFSET_MINUTES", "").strip()
+    return Summaries(
+        ledger=ledger(),
+        clock=_clock,
+        utc_offset_minutes=int(offset) if offset else DEFAULT_UTC_OFFSET_MINUTES,
+    )
+
+
+@cache
 def charges() -> Charges:
     return Charges(
         ledger=ledger(),
@@ -200,5 +211,6 @@ def reset() -> None:
         ledger,
         customers,
         charges,
+        summaries,
     ):
         factory.cache_clear()

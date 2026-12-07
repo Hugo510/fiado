@@ -271,6 +271,29 @@ def test_el_dueno_cancela_una_deuda_abierta_y_baja_el_saldo(api: Api) -> None:
     assert api.balance(customer_id) == 2_000
 
 
+def test_corte_del_dia_solo_para_el_dueno(api: Api, emit) -> None:
+    customer_id, debts = api.customer_with_debts(4_550, 10_500)
+    charge = api.charge(debts[:1])
+    emit("second-payment", charge)
+
+    assert api.get("/api/summary", EMPLOYEE)[0] == 403
+    status, day = api.get("/api/summary", OWNER)
+
+    assert status == 200 and day["isToday"]
+    assert (day["collectedCents"], day["collectedCount"]) == (4_550, 1)
+    assert (day["exceptionCents"], day["exceptionCount"]) == (4_550, 1)
+    assert (day["notedCents"], day["outstandingCents"], day["owingCustomers"]) == (
+        15_050,
+        10_500,
+        1,
+    )
+    by_settled = {payment["settled"]: payment for payment in day["payments"]}
+    assert by_settled[True]["customerName"] == "Lupita Ficticia"
+    assert by_settled[False]["exceptionReason"] == "SECOND_PAYMENT"
+    assert api.get("/api/summary?date=2020-01-01", OWNER)[1]["payments"] == []
+    assert api.get("/api/summary?date=ayer", OWNER)[0] == 400
+
+
 # --- Los seis casos de la tabla de excepciones -------------------------------------
 
 

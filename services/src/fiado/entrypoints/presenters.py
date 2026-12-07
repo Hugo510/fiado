@@ -8,6 +8,7 @@ from typing import Any
 
 from fiado.application.customers import CustomerDebts
 from fiado.application.ports import CounterEvent
+from fiado.application.summary import DaySummary
 from fiado.domain.charges import Charge
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt
@@ -74,4 +75,31 @@ def event(item: CounterEvent) -> dict[str, Any]:
         "chargeId": item.charge_id,
         "amountCents": item.amount_cents,
         "createdAt": item.created_at,
+    }
+
+
+def summary(item: DaySummary) -> dict[str, Any]:
+    return {
+        "date": item.date,
+        "isToday": item.is_today,
+        "collectedCents": item.collected_cents,
+        "collectedCount": item.collected_count,
+        "notedCents": item.noted_cents,
+        "notedCount": item.noted_count,
+        "exceptionCents": item.exception_cents,
+        "exceptionCount": item.exception_count,
+        "outstandingCents": item.outstanding_cents,
+        "owingCustomers": item.owing_customers,
+        "payments": [
+            {
+                "transactionId": payment.transaction_id,
+                "amountCents": payment.amount_cents,
+                "channel": payment.channel,
+                "paidAt": payment.paid_at,
+                "settled": payment.settled,
+                "customerName": payment.customer_name,
+                "exceptionReason": payment.exception_reason,
+            }
+            for payment in item.payments
+        ],
     }

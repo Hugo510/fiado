@@ -18,6 +18,7 @@ from fiado.application.ports import (
     IdempotencyKeyUsed,
     InboxResult,
     PaymentLinkStatus,
+    PaymentRecord,
     PaymentSource,
     SettlementConflict,
     StoredPayment,
@@ -64,6 +65,13 @@ class InMemoryLedger:
         self.charges: dict[str, Charge] = {}
         self.idempotency: dict[str, str] = {}
         self.events: list[CounterEvent] = []
+        self.payment_records: list[PaymentRecord] = []
+
+    def list_debts(self) -> Sequence[Debt]:
+        return list(self.debts.values())
+
+    def list_payments(self) -> Sequence[PaymentRecord]:
+        return list(self.payment_records)
 
     def add_customer(self, customer: Customer) -> None:
         self.customers[customer.id] = customer
@@ -207,6 +215,19 @@ class InMemoryPaymentInbox:
         for stored in new:
             self.payments[(stored.store_id, stored.payment.transaction_id)] = stored
             self.sources[stored.payment.transaction_id] = source
+            settlement = stored.settlement
+            self.ledger.payment_records.append(
+                PaymentRecord(
+                    transaction_id=stored.payment.transaction_id,
+                    amount_cents=stored.payment.amount_cents,
+                    channel=stored.payment.channel.value,
+                    paid_at=settlement.paid_at if settlement else received_at,
+                    settled=settlement is not None,
+                    customer_name=settlement.customer_name if settlement else None,
+                    charge_id=settlement.charge.id if settlement else stored.payment.charge_id,
+                    exception_reason=stored.exception.reason.value if stored.exception else None,
+                )
+            )
             if stored.exception:
                 self.exceptions.append(
                     (stored.store_id, stored.payment.transaction_id, stored.exception)

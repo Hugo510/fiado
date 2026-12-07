@@ -190,6 +190,14 @@ def verify_charge(charge_id: str) -> Response:
     return _json({"charge": presenters.charge(bootstrap.charges().verify(charge_id))})
 
 
+@app.get("/api/summary")
+def summary() -> Response:
+    """Corte del día e historial. Solo del dueño."""
+    actor = current_actor()
+    date = (app.current_event.query_string_parameters or {}).get("date")
+    return _json(presenters.summary(bootstrap.summaries().day(actor, date)))
+
+
 @app.get("/api/events")
 def events() -> Response:
     """Novedades para el mostrador. Sin `since` no devuelve historia: solo el

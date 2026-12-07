@@ -11,7 +11,7 @@ from typing import Any
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.exceptions import ClientError
 
-from fiado.application.ports import CounterEvent, IdempotencyKeyUsed
+from fiado.application.ports import CounterEvent, IdempotencyKeyUsed, PaymentRecord
 from fiado.domain.charges import Charge, ChargeStatus
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt, DebtStatus
@@ -284,6 +284,26 @@ class DynamoDbLedger:
             )
             for item in items
             if item["SK"] != f"EVT#{after}"
+        ]
+
+    # --- Corte del dueño ---------------------------------------------------------
+
+    def list_debts(self) -> Sequence[Debt]:
+        return [_debt(item) for item in self._query_prefix("DEBT#")]
+
+    def list_payments(self) -> Sequence[PaymentRecord]:
+        return [
+            PaymentRecord(
+                transaction_id=item["transactionId"],
+                amount_cents=int(item["amountCents"]),
+                channel=item["channel"],
+                paid_at=int(item.get("paidAt") or item["receivedAt"]),
+                settled=bool(item.get("settled", False)),
+                customer_name=item.get("customerName"),
+                charge_id=item.get("chargeId"),
+                exception_reason=item.get("exceptionReason"),
+            )
+            for item in self._query_prefix("PAY#")
         ]
 
     # --- Utilidades --------------------------------------------------------------

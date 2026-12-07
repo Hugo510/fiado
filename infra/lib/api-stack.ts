@@ -46,6 +46,7 @@ export const API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = 
   [apigwv2.HttpMethod.POST, "/api/charges"],
   [apigwv2.HttpMethod.GET, "/api/charges/{id}"],
   [apigwv2.HttpMethod.POST, "/api/charges/{id}/verify"],
+  [apigwv2.HttpMethod.GET, "/api/summary"],
   [apigwv2.HttpMethod.GET, "/api/events"],
 ];
 
