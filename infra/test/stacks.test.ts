@@ -166,6 +166,63 @@ test("API: /public va en una Lambda aparte, sin Cognito, con límite y concurren
   assert.doesNotMatch(policy, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
 });
 
+test("API: el día de pago corre cada 15 minutos en su Lambda, con cola de fallos", () => {
+  t.api.hasResourceProperties("AWS::Scheduler::Schedule", {
+    ScheduleExpression: "rate(15 minutes)",
+    State: "ENABLED",
+    Target: Match.objectLike({
+      DeadLetterConfig: { Arn: Match.anyValue() },
+      RetryPolicy: { MaximumEventAgeInSeconds: 900, MaximumRetryAttempts: 2 },
+    }),
+  });
+  t.api.resourceCountIs("AWS::SQS::Queue", 1);
+  t.api.hasResourceProperties("AWS::SQS::Queue", {
+    MessageRetentionPeriod: 14 * 24 * 60 * 60,
+    SqsManagedSseEnabled: true,
+  });
+  t.api.hasResourceProperties("AWS::Lambda::Function", {
+    Handler: "fiado.entrypoints.payday.handler",
+    Timeout: 300,
+    DeadLetterConfig: { TargetArn: Match.anyValue() },
+    Environment: {
+      Variables: Match.objectLike({
+        PEY_API_KEY_SECRET_ID: Match.anyValue(),
+        PEY_BANK_ACCOUNT_SECRET_ID: Match.anyValue(),
+        STORE_ID: "main",
+      }),
+    },
+  });
+  // Si la función falla, Lambda reintenta una vez y el evento va a la cola.
+  t.api.hasResourceProperties("AWS::Lambda::EventInvokeConfig", {
+    MaximumRetryAttempts: 1,
+    MaximumEventAgeInSeconds: 900,
+  });
+  const [fn] = Object.values(t.api.findResources("AWS::Lambda::Function")).filter(
+    (resource) => resource.Properties.Handler === "fiado.entrypoints.payday.handler",
+  );
+  // El reloj simulado es solo local: nunca llega a la función.
+  assert.equal(fn.Properties.Environment.Variables.FIADO_SIMULATED_CLOCK, undefined);
+  assert.equal(fn.Properties.Environment.Variables.LINK_KEY_SECRET_ID, undefined);
+
+  const template = t.api.toJSON() as {
+    Resources: Record<string, { Type: string; Properties: Record<string, unknown> }>;
+  };
+  const policy = JSON.stringify(
+    Object.entries(template.Resources)
+      .filter(([name, r]) => r.Type === "AWS::IAM::Policy" && name.startsWith("PaydayFunction"))
+      .map(([, r]) => r.Properties.PolicyDocument),
+  );
+  assert.match(policy, /PeyApiKey/);
+  assert.match(policy, /PeyBankAccountId/);
+  assert.doesNotMatch(policy, /PeyWebhookSecret|LinkSigningKey/);
+  assert.match(policy, /dynamodb:Query/);
+  assert.match(policy, /sqs:SendMessage/);
+  assert.doesNotMatch(policy, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
+  for (const route of ["PUT /public/payday"]) {
+    assert.ok(PUBLIC_ROUTES.some(([method, path]) => `${method} ${path}` === route), route);
+  }
+});
+
 test("API: CORS acepta PUT y solo el origen del sitio cuando se conoce", () => {
   t.api.hasResourceProperties("AWS::ApiGatewayV2::Api", {
     CorsConfiguration: Match.objectLike({

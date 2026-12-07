@@ -12,7 +12,10 @@ import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations
 import type * as cognito from "aws-cdk-lib/aws-cognito";
 import type * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as scheduler from "aws-cdk-lib/aws-scheduler";
+import { LambdaInvoke } from "aws-cdk-lib/aws-scheduler-targets";
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
+import * as sqs from "aws-cdk-lib/aws-sqs";
 import type { Construct } from "constructs";
 import { PYTHON_ARCHITECTURE, PYTHON_RUNTIME, pythonDependenciesLayer } from "./python-layer";
 
@@ -71,6 +74,9 @@ export const API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = 
   [apigwv2.HttpMethod.GET, "/api/customers/{id}/link"],
   [apigwv2.HttpMethod.POST, "/api/customers/{id}/link/rotate"],
   [apigwv2.HttpMethod.PUT, "/api/customers/{id}/link"],
+  [apigwv2.HttpMethod.PUT, "/api/customers/{id}/payday"],
+  [apigwv2.HttpMethod.POST, "/api/customers/{id}/payday/push"],
+  [apigwv2.HttpMethod.GET, "/api/paydays/today"],
   [apigwv2.HttpMethod.GET, "/api/settings"],
   [apigwv2.HttpMethod.PUT, "/api/settings"],
   [apigwv2.HttpMethod.GET, "/api/summary"],
@@ -89,6 +95,7 @@ export const PUBLIC_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]>
   [apigwv2.HttpMethod.GET, "/public/charges/{id}"],
   [apigwv2.HttpMethod.POST, "/public/charges/{id}/verify"],
   [apigwv2.HttpMethod.POST, "/public/charges/{id}/cancel"],
+  [apigwv2.HttpMethod.PUT, "/public/payday"],
   [apigwv2.HttpMethod.GET, "/public/receipts/{id}"],
   [apigwv2.HttpMethod.GET, "/public/receipt"],
 ];
@@ -96,6 +103,8 @@ export const PUBLIC_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]>
 /** Límite por ruta de `/public`, común a todos los clientes (riesgo aceptado, 19.18). */
 export const PUBLIC_ROUTE_THROTTLE = { rateLimit: 10, burstLimit: 20 } as const;
 export const DEFAULT_PUBLIC_CONCURRENCY = 10;
+/** Cada cuánto corre el proceso del día de pago. */
+export const PAYDAY_RATE_MINUTES = 15;
 
 /**
  * Stack de API: HTTP API, Lambdas en Python y contenedores de secretos.
@@ -257,6 +266,59 @@ export class ApiStack extends Stack {
       "dynamodb:PutItem",
     );
 
+    // Día de pago: un programador la invoca cada 15 minutos. Avanza fechas y
+    // manda las solicitudes automáticas. Crea cobros en pey, así que lee la
+    // llave y la cuenta; no conoce el secreto del webhook ni la llave de enlaces.
+    // Lo que no se pudo entregar o falló tras los reintentos queda en la cola.
+    const paydayFailures = new sqs.Queue(this, "PaydayFailures", {
+      retentionPeriod: Duration.days(14),
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+    });
+    const paydayFn = new lambda.Function(this, "PaydayFunction", {
+      ...common,
+      handler: "fiado.entrypoints.payday.handler",
+      layers: [dependencies],
+      // Un lote llama a pey una vez por cliente; lo que falte sigue en 15 minutos.
+      timeout: Duration.minutes(5),
+      // La invocación es asíncrona: si la función falla, Lambda reintenta y
+      // después deja el evento en la cola de fallos.
+      retryAttempts: 1,
+      maxEventAge: Duration.minutes(PAYDAY_RATE_MINUTES),
+      deadLetterQueue: paydayFailures,
+      environment: {
+        TABLE_NAME: props.table.tableName,
+        PEY_API_KEY_SECRET_ID: peyApiKey.secretArn,
+        PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId.secretArn,
+        STORE_ID: props.storeId,
+        POWERTOOLS_SERVICE_NAME: "fiado-payday",
+        ...(props.storeName ? { STORE_NAME: props.storeName } : {}),
+        ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
+      },
+    });
+    peyApiKey.grantRead(paydayFn);
+    peyBankAccountId.grantRead(paydayFn);
+    props.table.grant(
+      paydayFn,
+      // El índice del día de pago, la corrida del cliente y sus cobros.
+      "dynamodb:Query",
+      "dynamodb:GetItem",
+      "dynamodb:BatchGetItem",
+      // El intento (escritura condicional), la fecha siguiente y lo que aparta el cobro.
+      "dynamodb:UpdateItem",
+      "dynamodb:PutItem",
+    );
+    new scheduler.Schedule(this, "PaydaySchedule", {
+      description: "Fiado: proceso del día de pago",
+      schedule: scheduler.ScheduleExpression.rate(Duration.minutes(PAYDAY_RATE_MINUTES)),
+      target: new LambdaInvoke(paydayFn, {
+        // Si el programador no logra invocar la función, el evento también queda en la cola.
+        deadLetterQueue: paydayFailures,
+        retryAttempts: 2,
+        maxEventAge: Duration.minutes(PAYDAY_RATE_MINUTES),
+      }),
+    });
+
     // Temporal: crea un QR real y concilia pagos para la primera prueba real
     // con pey. Se retira cuando esa prueba termine; la aplicación usa
     // POST /api/charges y POST /api/charges/{id}/verify.
@@ -385,5 +447,9 @@ export class ApiStack extends Stack {
     new CfnOutput(this, "PeyBankAccountIdSecretArn", { value: peyBankAccountId.secretArn });
     new CfnOutput(this, "LinkSigningKeySecretArn", { value: linkSigningKey.secretArn });
     new CfnOutput(this, "PeyOpsFunctionName", { value: peyOpsFn.functionName });
+    new CfnOutput(this, "PaydayFailuresQueueUrl", {
+      value: paydayFailures.queueUrl,
+      description: "Cola de fallos del proceso del día de pago",
+    });
   }
 }
