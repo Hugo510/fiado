@@ -62,4 +62,20 @@ def dynamodb_table(local_env: dict[str, str]) -> Iterator[tuple[object, str]]:
     client = boto3.client("dynamodb")
     ensure_table(client, local_env["TABLE_NAME"])
     yield client, local_env["TABLE_NAME"]
+    # El invariante de saldos se comprueba al terminar cada prueba que usa la tabla.
+    from fiado_local.invariant import violations
+
+    problems = violations(client, local_env["TABLE_NAME"], local_env["STORE_ID"])
     client.delete_table(TableName=local_env["TABLE_NAME"])
+    assert problems == [], "Los saldos no cuadran:\n- " + "\n- ".join(problems)
+
+
+@pytest.fixture
+def world(tmp_path):
+    """El negocio en memoria de las pruebas de flujo, con su simulador y su reloj."""
+    from tests.test_fiado_flow import World
+
+    world = World(tmp_path)
+    yield world
+    # El invariante de saldos se comprueba al terminar cada caso.
+    assert world.ledger.violations() == []

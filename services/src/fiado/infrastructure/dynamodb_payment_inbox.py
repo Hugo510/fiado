@@ -116,7 +116,7 @@ class DynamoDbPaymentInbox:
     def _settlement_ops(
         self, stored: StoredPayment, settlement: Settlement, received_at: int
     ) -> list[dict[str, Any]]:
-        """Cobro y deudas a PAID, saldo del cliente y aviso de mostrador."""
+        """Saldar: cobro a PAID, cada nota recibe lo apartado, saldo del cliente y aviso."""
         charge = settlement.charge
         key = {"S": f"STORE#{stored.store_id}"}
         paid_at = {"N": str(settlement.paid_at)}
@@ -125,7 +125,9 @@ class DynamoDbPaymentInbox:
                 "Update": {
                     "TableName": self._table,
                     "Key": {"PK": key, "SK": {"S": f"CHARGE#{charge.id}"}},
-                    "UpdateExpression": "SET #s = :paid, paidAt = :at, transactionId = :tx",
+                    "UpdateExpression": (
+                        "SET #s = :paid, paidAt = :at, transactionId = :tx REMOVE GSI1PK, GSI1SK"
+                    ),
                     "ConditionExpression": "#s = :pending",
                     "ExpressionAttributeNames": {"#s": "status"},
                     "ExpressionAttributeValues": {
@@ -137,30 +139,42 @@ class DynamoDbPaymentInbox:
                 }
             }
         ]
-        ops += [
-            {
-                "Update": {
-                    "TableName": self._table,
-                    "Key": {"PK": key, "SK": {"S": f"DEBT#{debt_id}"}},
-                    "UpdateExpression": "SET #s = :paid, closedAt = :at",
-                    "ConditionExpression": "#s = :charging AND chargeId = :charge",
-                    "ExpressionAttributeNames": {"#s": "status"},
-                    "ExpressionAttributeValues": {
-                        ":paid": {"S": "PAID"},
-                        ":charging": {"S": "CHARGING"},
-                        ":charge": {"S": charge.id},
-                        ":at": paid_at,
-                    },
-                }
+        for application in settlement.applications:
+            # La nota recibe lo que el cobro le tenía apartado. La condición
+            # sobre lo pagado detecta otra escritura desde que se leyó.
+            update = "SET paidCents = paidCents + :c, reservedCents = reservedCents - :c"
+            values: dict[str, Any] = {
+                ":c": {"N": str(application.cents)},
+                ":before": {"N": str(application.paid_before)},
+                ":open": {"S": "OPEN"},
             }
-            for debt_id in charge.debt_ids
-        ]
+            if application.completes:
+                update += ", #s = :paid, closedAt = :at, GSI1SK = :closed"
+                values |= {
+                    ":paid": {"S": "PAID"},
+                    ":at": paid_at,
+                    ":closed": {"S": _closed_debt_key(application.debt_id, settlement.paid_at)},
+                }
+            ops.append(
+                {
+                    "Update": {
+                        "TableName": self._table,
+                        "Key": {"PK": key, "SK": {"S": f"DEBT#{application.debt_id}"}},
+                        "UpdateExpression": update,
+                        "ConditionExpression": (
+                            "#s = :open AND paidCents = :before AND reservedCents >= :c"
+                        ),
+                        "ExpressionAttributeNames": {"#s": "status"},
+                        "ExpressionAttributeValues": values,
+                    }
+                }
+            )
         ops.append(
             {
                 "Update": {
                     "TableName": self._table,
                     "Key": {"PK": key, "SK": {"S": f"CUST#{charge.customer_id}"}},
-                    "UpdateExpression": "ADD balanceCents :paid",
+                    "UpdateExpression": "ADD balanceCents :paid, reservedCents :paid",
                     "ConditionExpression": "attribute_exists(PK)",
                     "ExpressionAttributeValues": {":paid": {"N": str(-charge.amount_cents)}},
                 }
@@ -271,6 +285,12 @@ class DynamoDbPaymentInbox:
         elif stored.exception:
             item["exceptionReason"] = {"S": stored.exception.reason.value}
         return {"TableName": self._table, "Item": item, "ConditionExpression": _NOT_EXISTS}
+
+
+def _closed_debt_key(debt_id: str, closed_at: int) -> str:
+    """Llave del índice 1 de una nota cerrada. La misma forma que usa la libreta."""
+    moment = datetime.fromtimestamp(closed_at, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return f"DEBTX#{moment}#{debt_id}"
 
 
 def _cancellation_codes(error: ClientError) -> list[str]:

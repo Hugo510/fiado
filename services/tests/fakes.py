@@ -30,8 +30,9 @@ from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
 from fiado.domain.charges import Charge, ChargeStatus
 from fiado.domain.customers import Customer
-from fiado.domain.debts import Debt, DebtStatus
+from fiado.domain.debts import Debt
 from fiado.domain.errors import Conflict, NotFound
+from fiado.domain.invariants import balance_violations
 from fiado.infrastructure.webhook_verifier import (
     DEFAULT_SECRET_FORMAT,
     SecretFormat,
@@ -70,8 +71,22 @@ class InMemoryLedger:
         self.payment_records: list[PaymentRecord] = []
         self.exception_records: dict[str, ExceptionRecord] = {}
 
-    def list_pending_charges(self) -> Sequence[Charge]:
-        return [c for c in self.charges.values() if c.status is ChargeStatus.PENDING]
+    def list_pending_charges(
+        self, *, valid_until_at_most: int | None = None, limit: int | None = None
+    ) -> Sequence[Charge]:
+        pending = sorted(
+            (c for c in self.charges.values() if c.status is ChargeStatus.PENDING),
+            key=lambda c: (c.valid_until, c.id),
+        )
+        if valid_until_at_most is not None:
+            pending = [c for c in pending if c.valid_until <= valid_until_at_most]
+        return pending[:limit] if limit is not None else pending
+
+    def violations(self) -> list[str]:
+        """El invariante de saldos sobre lo que hay en memoria."""
+        return balance_violations(
+            self.customers.values(), self.debts.values(), self.charges.values()
+        )
 
     def list_exceptions(self) -> Sequence[ExceptionRecord]:
         return sorted(self.exception_records.values(), key=lambda e: (e.created_at, e.id))
@@ -110,7 +125,7 @@ class InMemoryLedger:
         if debt.customer_id not in self.customers:
             raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND")
         self.debts[debt.id] = debt
-        self._add_balance(debt.customer_id, debt.amount_cents)
+        self._add(debt.customer_id, balance=debt.amount_cents)
 
     def get_debt(self, debt_id: str) -> Debt | None:
         return self.debts.get(debt_id)
@@ -119,17 +134,27 @@ class InMemoryLedger:
         own = [debt for debt in self.debts.values() if debt.customer_id == customer_id]
         return sorted(own, key=lambda debt: (debt.created_at, debt.id), reverse=True)
 
+    def list_open_debts(self, customer_id: str) -> Sequence[Debt]:
+        own = [d for d in self.list_customer_debts(customer_id) if d.counts_in_balance]
+        return sorted(own, key=lambda debt: (debt.created_at, debt.id))
+
     def cancel_debt(self, debt: Debt, *, at: int) -> None:
         self.debts[debt.id] = self.debts[debt.id].cancel(at)
-        self._add_balance(debt.customer_id, -debt.amount_cents)
+        self._add(debt.customer_id, balance=-debt.amount_cents)
+
+    def forgive_debt(self, debt: Debt, *, by: str, at: int) -> None:
+        current = self.debts[debt.id]
+        if current.paid_cents != debt.paid_cents:
+            raise Conflict("La nota cambió.", "DEBT_CHANGED")
+        self.debts[debt.id] = current.forgive(by=by, at=at)
+        self._add(debt.customer_id, balance=-current.remaining_cents)
 
     def reserve_charge(self, charge: Charge, *, idempotency_key: str | None) -> None:
         if idempotency_key and idempotency_key in self.idempotency:
             raise IdempotencyKeyUsed(self.idempotency[idempotency_key])
-        if any(self.debts[debt_id].status is not DebtStatus.OPEN for debt_id in charge.debt_ids):
-            raise Conflict("Una de las deudas ya se está cobrando.", "DEBT_NOT_OPEN")
-        for debt_id in charge.debt_ids:
-            self.debts[debt_id] = self.debts[debt_id].start_charging(charge.id)
+        reserved = {a.debt_id: self.debts[a.debt_id].reserve(a.cents) for a in charge.allocations}
+        self.debts.update(reserved)
+        self._add(charge.customer_id, reserved=charge.amount_cents)
         self.charges[charge.id] = charge
         if idempotency_key:
             self.idempotency[idempotency_key] = charge.id
@@ -147,8 +172,11 @@ class InMemoryLedger:
 
     def close_charge(self, charge: Charge, status: ChargeStatus) -> None:
         self.charges[charge.id] = self.charges[charge.id].closed(status)
-        for debt_id in charge.debt_ids:
-            self.debts[debt_id] = self.debts[debt_id].release()
+        for allocation in charge.allocations:
+            self.debts[allocation.debt_id] = self.debts[allocation.debt_id].release(
+                allocation.cents
+            )
+        self._add(charge.customer_id, reserved=-charge.amount_cents)
 
     def get_charge(self, charge_id: str) -> Charge | None:
         return self.charges.get(charge_id)
@@ -164,19 +192,24 @@ class InMemoryLedger:
         settlement = stored.settlement
         assert settlement is not None
         current = self.charges.get(settlement.charge.id)
-        debts = [self.debts.get(debt_id) for debt_id in settlement.charge.debt_ids]
-        if (
-            current is None
-            or current.status is not ChargeStatus.PENDING
-            or any(d is None or d.status is not DebtStatus.CHARGING for d in debts)
-        ):
+        if current is None or current.status is not ChargeStatus.PENDING:
             raise SettlementConflict()
+        paid: dict[str, Debt] = {}
+        for application in settlement.applications:
+            debt = self.debts.get(application.debt_id)
+            if debt is None or debt.paid_cents != application.paid_before:
+                raise SettlementConflict()
+            try:
+                paid[debt.id] = debt.pay(application.cents, settlement.paid_at)
+            except Conflict:
+                raise SettlementConflict() from None
         self.charges[current.id] = current.paid(
             transaction_id=stored.payment.transaction_id, at=settlement.paid_at
         )
-        for debt in debts:
-            self.debts[debt.id] = debt.pay(settlement.paid_at)
-        self._add_balance(current.customer_id, -current.amount_cents)
+        self.debts.update(paid)
+        self._add(
+            current.customer_id, balance=-current.amount_cents, reserved=-current.amount_cents
+        )
         self.events.append(
             CounterEvent(
                 cursor=f"{iso(received_at)}#{stored.payment.transaction_id}",
@@ -188,10 +221,12 @@ class InMemoryLedger:
             )
         )
 
-    def _add_balance(self, customer_id: str, delta: int) -> None:
+    def _add(self, customer_id: str, *, balance: int = 0, reserved: int = 0) -> None:
         customer = self.customers[customer_id]
         self.customers[customer_id] = replace(
-            customer, balance_cents=customer.balance_cents + delta
+            customer,
+            balance_cents=customer.balance_cents + balance,
+            reserved_cents=customer.reserved_cents + reserved,
         )
 
 

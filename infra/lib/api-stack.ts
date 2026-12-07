@@ -43,9 +43,11 @@ export const API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = 
   [apigwv2.HttpMethod.GET, "/api/customers/{id}/debts"],
   [apigwv2.HttpMethod.POST, "/api/debts"],
   [apigwv2.HttpMethod.POST, "/api/debts/{id}/cancel"],
+  [apigwv2.HttpMethod.POST, "/api/debts/{id}/forgive"],
   [apigwv2.HttpMethod.POST, "/api/charges"],
   [apigwv2.HttpMethod.GET, "/api/charges/{id}"],
   [apigwv2.HttpMethod.POST, "/api/charges/{id}/verify"],
+  [apigwv2.HttpMethod.POST, "/api/charges/{id}/cancel"],
   [apigwv2.HttpMethod.GET, "/api/summary"],
   [apigwv2.HttpMethod.GET, "/api/exceptions"],
   [apigwv2.HttpMethod.POST, "/api/exceptions/{id}/resolve"],
@@ -154,6 +156,8 @@ export class ApiStack extends Stack {
       "dynamodb:PutItem",
       "dynamodb:UpdateItem",
       "dynamodb:GetItem",
+      // Lectura consistente, por lotes, de las notas y cobros que señala el índice 1.
+      "dynamodb:BatchGetItem",
       "dynamodb:Query",
     );
 

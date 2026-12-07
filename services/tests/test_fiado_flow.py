@@ -94,6 +94,9 @@ class World:
     def balance(self, customer) -> int:
         return self.ledger.customers[customer.id].balance_cents
 
+    def reserved(self, debts) -> list[int]:
+        return [self.ledger.debts[d.id].reserved_cents for d in debts]
+
     def statuses(self, debts) -> list[DebtStatus]:
         return [self.ledger.debts[d.id].status for d in debts]
 
@@ -101,11 +104,6 @@ class World:
 def replace_clock(use_case, clock):
     use_case._clock = clock
     return use_case
-
-
-@pytest.fixture
-def world(tmp_path) -> World:
-    return World(tmp_path)
 
 
 # --- El camino feliz ---------------------------------------------------------------
@@ -118,7 +116,8 @@ def test_anotar_cobrar_y_saldar_por_los_tres_canales(world: World, channel: str)
 
     charge = world.charge(debts, channel)
     assert (charge.status, charge.amount_cents) == (ChargeStatus.PENDING, 15_050)
-    assert charge.pey_reference and world.statuses(debts) == [DebtStatus.CHARGING] * 2
+    assert charge.pey_reference and world.reserved(debts) == [4_550, 10_500]
+    assert world.statuses(debts) == [DebtStatus.OPEN] * 2
     assert bool(charge.qr_string) is (channel == "QR")
     assert bool(charge.link_url) is (channel == "LINK")
     assert world.balance(customer) == 15_050, "cobrar no cambia el saldo; pagar sí"
@@ -252,7 +251,7 @@ def test_caso_3_monto_distinto_se_guarda_y_el_cobro_sigue_pendiente(
     assert world.inbox.amounts() == {result.recorded[0]: received}
     assert world.inbox.reasons() == ["AMOUNT_MISMATCH"]
     assert world.charges.get(charge.id).status is ChargeStatus.PENDING
-    assert world.statuses(debts) == [DebtStatus.CHARGING]
+    assert world.reserved(debts) == [5_000]
     assert world.balance(customer) == 5_000 and world.ledger.events == []
 
     # El cobro sigue vivo: el pago correcto todavía lo salda.
@@ -349,7 +348,7 @@ def test_caso_5_api_key_ajena_se_registra_como_excepcion_y_no_salda(world: World
     assert result.status is WebhookStatus.RECORDED
     assert world.inbox.reasons() == ["FOREIGN_API_KEY"]
     assert world.charges.get(charge.id).status is ChargeStatus.PENDING
-    assert world.statuses(debts) == [DebtStatus.CHARGING]
+    assert world.reserved(debts) == [5_000]
     assert world.balance(customer) == 5_000 and world.ledger.events == []
 
 
@@ -397,7 +396,7 @@ def test_una_deuda_en_cobro_no_admite_otro_cobro_hasta_que_el_primero_vence(worl
 
     assert world.ledger.charges[first.id].status is ChargeStatus.EXPIRED
     assert second.status is ChargeStatus.PENDING
-    assert world.ledger.debts[debts[0].id].charge_id == second.id
+    assert second.debt_ids == (debts[0].id,) and world.reserved(debts) == [5_000]
 
 
 def test_cobro_con_datos_invalidos(world: World) -> None:
@@ -622,12 +621,13 @@ def test_el_barrido_vence_solo_los_cobros_fuera_de_vigencia_y_suelta_sus_deudas(
     paid = world.charge(debts[1:2])
     world.deliver(world.pey.pay(paid.pey_reference))
     world.now = old.valid_until + 121
-    fresh = world.charge(debts[2:])
 
     assert world.charges.sweep_expired() == 1
+    fresh = world.charge(debts[2:])
 
     assert world.ledger.charges[old.id].status is ChargeStatus.EXPIRED
     assert world.ledger.charges[paid.id].status is ChargeStatus.PAID
     assert world.ledger.charges[fresh.id].status is ChargeStatus.PENDING
-    assert world.statuses(debts) == [DebtStatus.OPEN, DebtStatus.PAID, DebtStatus.CHARGING]
+    assert world.statuses(debts) == [DebtStatus.OPEN, DebtStatus.PAID, DebtStatus.OPEN]
+    assert world.reserved(debts) == [0, 0, 3_000]
     assert world.charges.sweep_expired() == 0, "repetirlo no cambia nada"

@@ -1,19 +1,28 @@
-"""Cobros: una solicitud de pago por una o varias deudas completas de un cliente."""
+"""Cobros: una cantidad apartada sobre notas concretas de un cliente.
+
+Un cobro puede cubrir todo lo disponible o solo una parte (un abono). Lo que
+aparta deja de estar disponible para otros cobros hasta que se paga, vence o
+se cancela.
+"""
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from fiado.domain.customers import Customer
-from fiado.domain.debts import Debt, DebtStatus
+from fiado.domain.debts import Debt
 from fiado.domain.errors import Conflict, ValidationError
 from fiado.domain.payments import Channel
 
-MAX_DEBTS_PER_CHARGE = 20
-"""Cada deuda es una operación de la transacción que salda; DynamoDB admite 100."""
+MAX_ALLOCATIONS = 20
+"""Cada nota es una operación de la transacción que salda; DynamoDB admite 100."""
 PAYMENT_GRACE_SECONDS = 120
 """Margen tras `valid_until` para un pago autorizado justo antes de vencer."""
 MAX_PEY_CONCEPT_LENGTH = 40
+DEFAULT_MIN_PARTIAL_CENTS = 1_000
+"""Abono mínimo ($10.00). Pagar todo lo disponible no tiene mínimo."""
+MAX_PUSH_CENTS = 100_000_000
+"""Tope de pey para una solicitud al celular ($1,000,000.00)."""
 
 
 class ChargeStatus(StrEnum):
@@ -23,17 +32,46 @@ class ChargeStatus(StrEnum):
     CANCELLED = "CANCELLED"
 
 
+class ChargeOrigin(StrEnum):
+    COUNTER = "COUNTER"
+    """Lo creó el personal de la tienda."""
+    CUSTOMER = "CUSTOMER"
+    """Lo creó el cliente desde Mi cuenta."""
+    PAYDAY = "PAYDAY"
+    """Salió por su día de pago."""
+
+
+class ChargeKind(StrEnum):
+    FULL = "FULL"
+    """Cubre todo lo disponible del cliente al crearse."""
+    PARTIAL = "PARTIAL"
+    """Un abono."""
+
+
+@dataclass(frozen=True, slots=True)
+class Allocation:
+    """Centavos que un cobro aparta de una nota."""
+
+    debt_id: str
+    cents: int
+
+
 @dataclass(frozen=True, slots=True)
 class Charge:
     id: str
     customer_id: str
-    debt_ids: tuple[str, ...]
+    allocations: tuple[Allocation, ...]
     amount_cents: int
     channel: Channel
     created_by: str
+    """El usuario, `customer:<id>` o `system:payday`."""
     created_at: int
     valid_until: int
     """Vigencia del cobro. No es el TTL de la tabla."""
+    origin: ChargeOrigin = ChargeOrigin.COUNTER
+    kind: ChargeKind = ChargeKind.FULL
+    truncated: bool = False
+    """Hacían falta más de 20 notas: el cobro cubre solo las 20 más viejas."""
     status: ChargeStatus = ChargeStatus.PENDING
     pey_reference: str | None = None
     """Id del QR, transactionId de la solicitud al celular o id del link."""
@@ -42,6 +80,10 @@ class Charge:
     paid_at: int | None = None
     transaction_id: str | None = None
     """El pago que lo saldó."""
+
+    @property
+    def debt_ids(self) -> tuple[str, ...]:
+        return tuple(allocation.debt_id for allocation in self.allocations)
 
     def is_past_due(self, at: int) -> bool:
         return at > self.valid_until + PAYMENT_GRACE_SECONDS
@@ -63,7 +105,7 @@ class Charge:
         return replace(self, status=ChargeStatus.PAID, paid_at=at, transaction_id=transaction_id)
 
     def closed(self, status: ChargeStatus) -> "Charge":
-        """Vence o se cancela sin pago. Sus deudas vuelven a quedar abiertas."""
+        """Vence o se cancela sin pago. Lo que apartó vuelve a estar disponible."""
         if status not in (ChargeStatus.EXPIRED, ChargeStatus.CANCELLED):
             raise ValueError("Un cobro sin pago solo vence o se cancela")
         if self.status is not ChargeStatus.PENDING:
@@ -71,46 +113,131 @@ class Charge:
         return replace(self, status=status)
 
 
+@dataclass(frozen=True, slots=True)
+class Split:
+    """Cómo se reparte un monto entre notas."""
+
+    allocations: tuple[Allocation, ...]
+    truncated: bool = False
+
+    @property
+    def total_cents(self) -> int:
+        return sum(allocation.cents for allocation in self.allocations)
+
+
+def split_oldest_first(debts: Sequence[Debt], amount_cents: int) -> Split:
+    """Reparte `amount_cents` entre lo disponible de las notas, de la más vieja a la más nueva.
+
+    Si hacen falta más de 20 notas, cubre las 20 más viejas y lo indica: el
+    total repartido es entonces menor al pedido.
+    """
+    allocations: list[Allocation] = []
+    left = amount_cents
+    for debt in sorted(debts, key=lambda debt: (debt.created_at, debt.id)):
+        if left <= 0:
+            break
+        take = min(debt.available_cents, left)
+        if take <= 0:
+            continue
+        if len(allocations) == MAX_ALLOCATIONS:
+            return Split(tuple(allocations), truncated=True)
+        allocations.append(Allocation(debt.id, take))
+        left -= take
+    if left > 0:
+        raise Conflict(
+            "El cliente ya no tiene esa cantidad disponible para cobrar.", "AMOUNT_NOT_AVAILABLE"
+        )
+    return Split(tuple(allocations))
+
+
+def split_whole_debts(customer: Customer, debts: Sequence[Debt]) -> Split:
+    """Aparta todo lo disponible de las notas elegidas."""
+    if not debts:
+        raise ValidationError("Elige al menos una nota para cobrar.", "NO_DEBTS")
+    if len(debts) > MAX_ALLOCATIONS:
+        raise ValidationError(f"Un cobro admite hasta {MAX_ALLOCATIONS} notas.", "TOO_MANY_DEBTS")
+    if len({debt.id for debt in debts}) != len(debts):
+        raise ValidationError("Hay una nota repetida en el cobro.", "DUPLICATE_DEBT")
+    for debt in debts:
+        if debt.customer_id != customer.id:
+            raise ValidationError(
+                "Todas las notas deben ser del mismo cliente.", "DEBT_OF_ANOTHER_CUSTOMER"
+            )
+        if debt.available_cents <= 0:
+            raise Conflict("Una de las notas ya se está cobrando o está cerrada.", "DEBT_NOT_OPEN")
+    return Split(tuple(Allocation(debt.id, debt.available_cents) for debt in debts))
+
+
+def require_chargeable_amount(
+    amount_cents: object,
+    *,
+    customer: Customer,
+    channel: Channel,
+    min_partial_cents: int = DEFAULT_MIN_PARTIAL_CENTS,
+) -> int:
+    """Valida el monto de un cobro por cantidad: entre el mínimo de abono y lo disponible."""
+    if type(amount_cents) is not int or amount_cents <= 0:
+        raise ValidationError("El monto debe ser mayor a cero.", "INVALID_AMOUNT")
+    available = customer.available_cents
+    if available <= 0:
+        raise Conflict("El cliente no tiene nada disponible para cobrar.", "NOTHING_AVAILABLE")
+    if amount_cents > available:
+        raise ValidationError(
+            "El monto es mayor a lo que se le puede cobrar ahora.", "AMOUNT_ABOVE_AVAILABLE"
+        )
+    if amount_cents < available and amount_cents < min_partial_cents:
+        raise ValidationError("El abono es menor al mínimo.", "AMOUNT_BELOW_MINIMUM")
+    require_channel_limit(amount_cents, channel)
+    return amount_cents
+
+
+def require_channel_limit(amount_cents: int, channel: Channel) -> None:
+    if channel is Channel.PUSH and amount_cents > MAX_PUSH_CENTS:
+        raise ValidationError(
+            "La solicitud al celular admite hasta $1,000,000.00.", "AMOUNT_ABOVE_CHANNEL_LIMIT"
+        )
+
+
 def new_charge(
     *,
     charge_id: str,
     customer: Customer,
-    debts: Sequence[Debt],
+    split: Split,
     channel: Channel,
     created_by: str,
     now: int,
     validity_seconds: int,
+    origin: ChargeOrigin = ChargeOrigin.COUNTER,
 ) -> Charge:
-    """Un cobro cubre deudas completas y abiertas de un solo cliente. Sin pagos parciales."""
-    if not debts:
-        raise ValidationError("Elige al menos una deuda para cobrar.", "NO_DEBTS")
-    if len(debts) > MAX_DEBTS_PER_CHARGE:
-        raise ValidationError(
-            f"Un cobro admite hasta {MAX_DEBTS_PER_CHARGE} deudas.", "TOO_MANY_DEBTS"
-        )
-    if len({debt.id for debt in debts}) != len(debts):
-        raise ValidationError("Hay una deuda repetida en el cobro.", "DUPLICATE_DEBT")
-    for debt in debts:
-        if debt.customer_id != customer.id:
-            raise ValidationError(
-                "Todas las deudas deben ser del mismo cliente.", "DEBT_OF_ANOTHER_CUSTOMER"
-            )
-        if debt.status is not DebtStatus.OPEN:
-            raise Conflict("Una de las deudas ya se está cobrando o está cerrada.", "DEBT_NOT_OPEN")
+    """Un cobro de un solo cliente por lo que aparta su reparto."""
+    amount = split.total_cents
+    if amount <= 0:
+        raise Conflict("El cliente no tiene nada disponible para cobrar.", "NOTHING_AVAILABLE")
+    require_channel_limit(amount, channel)
     return Charge(
         id=charge_id,
         customer_id=customer.id,
-        debt_ids=tuple(debt.id for debt in debts),
-        amount_cents=sum(debt.amount_cents for debt in debts),
+        allocations=split.allocations,
+        amount_cents=amount,
         channel=channel,
         created_by=created_by,
         created_at=now,
         valid_until=now + validity_seconds,
+        origin=origin,
+        kind=ChargeKind.FULL if amount >= customer.available_cents else ChargeKind.PARTIAL,
+        truncated=split.truncated,
     )
 
 
-def pey_concept(debts: Sequence[Debt]) -> str:
+def pey_concept(charge: Charge, debts: Sequence[Debt]) -> str:
     """Concepto que ve el cliente en su banco. No lleva su nombre ni su celular."""
+    if charge.kind is ChargeKind.PARTIAL and not _covers_whole_notes(charge, debts):
+        return "Abono a fiado"
     if len(debts) == 1:
         return debts[0].concept[:MAX_PEY_CONCEPT_LENGTH].strip()
     return f"Fiado ({len(debts)} notas)"
+
+
+def _covers_whole_notes(charge: Charge, debts: Sequence[Debt]) -> bool:
+    amounts = {debt.id: debt.amount_cents for debt in debts}
+    return all(amounts.get(a.debt_id) == a.cents for a in charge.allocations)

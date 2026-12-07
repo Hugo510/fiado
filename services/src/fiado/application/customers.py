@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from fiado.application.ports import Ledger
+from fiado.domain.charges import Charge
 from fiado.domain.customers import Customer, new_customer
 from fiado.domain.debts import Debt, DebtStatus, new_debt
 from fiado.domain.errors import NotFound
@@ -17,6 +18,8 @@ RECENT_PAID_SECONDS = 24 * 60 * 60
 class CustomerDebts:
     customer: Customer
     debts: Sequence[Debt]
+    pending_charges: Sequence[Charge] = ()
+    """Sus cobros en curso. Los agrega quien arma la respuesta."""
 
 
 class Customers:
@@ -74,6 +77,17 @@ class Customers:
         cancelled = debt.cancel(now)
         self._ledger.cancel_debt(debt, at=now)
         return cancelled
+
+    def forgive_debt(self, actor: Actor, debt_id: str) -> Debt:
+        """Perdona el resto de una nota con pago parcial. No cuenta como cobrado."""
+        actor.require_owner()
+        debt = self._ledger.get_debt(debt_id)
+        if debt is None:
+            raise NotFound("No encontramos esa deuda.", "DEBT_NOT_FOUND")
+        now = self._clock()
+        forgiven = debt.forgive(by=actor.user_id, at=now)
+        self._ledger.forgive_debt(debt, by=actor.user_id, at=now)
+        return forgiven
 
     def _customer(self, customer_id: object) -> Customer:
         customer = self._ledger.get_customer(customer_id) if isinstance(customer_id, str) else None

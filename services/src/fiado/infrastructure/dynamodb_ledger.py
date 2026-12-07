@@ -20,7 +20,7 @@ from fiado.application.ports import (
     IdempotencyKeyUsed,
     PaymentRecord,
 )
-from fiado.domain.charges import Charge, ChargeStatus
+from fiado.domain.charges import Allocation, Charge, ChargeKind, ChargeOrigin, ChargeStatus
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt, DebtStatus
 from fiado.domain.errors import Conflict, NotFound
@@ -28,6 +28,16 @@ from fiado.domain.payments import Channel
 from fiado.infrastructure.dynamodb_payment_inbox import TTL_ATTRIBUTE, _cancellation_codes
 
 IDEMPOTENCY_RETENTION_SECONDS = 24 * 60 * 60
+CLOSED_DEBTS_PAGE = 50
+"""Notas cerradas que muestra el historial de un cliente, de la más reciente hacia atrás."""
+PENDING_INDEX_KEY = "PENDING"
+"""Partición del índice 1 con los cobros pendientes, ordenados por vigencia."""
+OPEN_DEBT_PREFIX = "DEBT#"
+CLOSED_DEBT_PREFIX = "DEBTX#"
+_BATCH_GET_SIZE = 100
+# Motivos por los que una transacción no se escribió y vale volver a leer: una
+# condición que ya no se cumple u otra transacción tocando los mismos registros.
+_RETRYABLE_CODES = frozenset({"ConditionalCheckFailed", "TransactionConflict", "None"})
 _NOT_EXISTS = "attribute_not_exists(PK)"
 _EXISTS = "attribute_exists(PK)"
 _STATUS = {"#s": "status"}
@@ -71,6 +81,7 @@ class DynamoDbLedger:
                 "consentAt": _n(customer.consent_at),
                 "createdAt": _n(customer.created_at),
                 "balanceCents": _n(customer.balance_cents),
+                "reservedCents": _n(customer.reserved_cents),
             },
             ConditionExpression=_NOT_EXISTS,
         )
@@ -89,12 +100,16 @@ class DynamoDbLedger:
             "PK": self._pk,
             "SK": _s(f"DEBT#{debt.id}"),
             "GSI1PK": _s(f"CUST#{debt.customer_id}"),
-            "GSI1SK": _s(f"DEBT#{_iso(debt.created_at)}#{debt.id}"),
+            "GSI1SK": _s(f"{OPEN_DEBT_PREFIX}{_iso(debt.created_at)}#{debt.id}"),
             "entity": _s("Debt"),
             "debtId": _s(debt.id),
             "customerId": _s(debt.customer_id),
             "concept": _s(debt.concept),
             "amountCents": _n(debt.amount_cents),
+            "paidCents": _n(0),
+            "reservedCents": _n(0),
+            # Lo que aún puede apartar un cobro. Es la condición de "apartar".
+            "availableCents": _n(debt.amount_cents),
             "status": _s(debt.status.value),
             "createdBy": _s(debt.created_by),
             "createdAt": _n(debt.created_at),
@@ -108,39 +123,73 @@ class DynamoDbLedger:
                         "ConditionExpression": _NOT_EXISTS,
                     }
                 },
-                self._balance_update(debt.customer_id, debt.amount_cents),
+                self._customer_update(debt.customer_id, balance=debt.amount_cents),
             )
         except Conflict:
+            if self.get_customer(debt.customer_id) is not None:
+                raise  # otra escritura tocó al cliente en ese instante: se puede reintentar
             raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND") from None
 
     def get_debt(self, debt_id: str) -> Debt | None:
         item = self._get(f"DEBT#{debt_id}")
         return _debt(item) if item else None
 
+    def list_open_debts(self, customer_id: str) -> Sequence[Debt]:
+        # El índice dice cuáles son; cada nota se lee después de forma
+        # consistente, porque de su disponible depende lo que se aparta.
+        keys = self._customer_index(customer_id, OPEN_DEBT_PREFIX, forward=True)
+        debts = [_debt(item) for item in self._batch_get([item["SK"] for item in keys])]
+        open_debts = [debt for debt in debts if debt.counts_in_balance]
+        return sorted(open_debts, key=lambda debt: (debt.created_at, debt.id))
+
     def list_customer_debts(self, customer_id: str) -> Sequence[Debt]:
-        items = self._query_all(
-            IndexName="GSI1",
-            KeyConditionExpression="GSI1PK = :pk AND begins_with(GSI1SK, :prefix)",
-            FilterExpression="PK = :store",
-            ExpressionAttributeValues={
-                ":pk": _s(f"CUST#{customer_id}"),
-                ":prefix": _s("DEBT#"),
-                ":store": self._pk,
-            },
-            ScanIndexForward=False,
+        closed = self._customer_index(
+            customer_id, CLOSED_DEBT_PREFIX, forward=False, limit=CLOSED_DEBTS_PAGE
         )
-        return [_debt(item) for item in items]
+        debts = [*self.list_open_debts(customer_id), *(_debt(item) for item in closed)]
+        return sorted(debts, key=lambda debt: (debt.created_at, debt.id), reverse=True)
 
     def cancel_debt(self, debt: Debt, *, at: int) -> None:
         self._transact(
             self._debt_update(
                 debt.id,
-                "SET #s = :to, closedAt = :at",
-                "#s = :from",
-                {":to": _s("CANCELLED"), ":from": _s("OPEN"), ":at": _n(at)},
+                "SET #s = :to, closedAt = :at, availableCents = :zero, GSI1SK = :closed",
+                "#s = :from AND paidCents = :zero AND reservedCents = :zero",
+                {
+                    ":to": _s("CANCELLED"),
+                    ":from": _s("OPEN"),
+                    ":at": _n(at),
+                    ":zero": _n(0),
+                    ":closed": _s(closed_debt_index_key(debt.id, at)),
+                },
             ),
-            self._balance_update(debt.customer_id, -debt.amount_cents),
-            conflict=Conflict("La deuda ya no está abierta.", "DEBT_NOT_OPEN"),
+            self._customer_update(debt.customer_id, balance=-debt.amount_cents),
+            conflict=Conflict("La nota ya tiene un pago o un cobro en curso.", "DEBT_NOT_OPEN"),
+        )
+
+    def forgive_debt(self, debt: Debt, *, by: str, at: int) -> None:
+        forgiven = debt.remaining_cents
+        self._transact(
+            self._debt_update(
+                debt.id,
+                "SET #s = :to, closedAt = :at, forgivenCents = :forgiven, forgivenBy = :by, "
+                "availableCents = :zero, GSI1SK = :closed",
+                "#s = :from AND paidCents = :paid AND reservedCents = :zero",
+                {
+                    ":to": _s("FORGIVEN"),
+                    ":from": _s("OPEN"),
+                    ":at": _n(at),
+                    ":forgiven": _n(forgiven),
+                    ":by": _s(by),
+                    ":paid": _n(debt.paid_cents),
+                    ":zero": _n(0),
+                    ":closed": _s(closed_debt_index_key(debt.id, at)),
+                },
+            ),
+            self._customer_update(debt.customer_id, balance=-forgiven),
+            conflict=Conflict(
+                "La nota cambió o tiene un cobro en curso. Vuelve a intentarlo.", "DEBT_CHANGED"
+            ),
         )
 
     # --- Cobros ------------------------------------------------------------------
@@ -152,8 +201,19 @@ class DynamoDbLedger:
             "entity": _s("Charge"),
             "chargeId": _s(charge.id),
             "customerId": _s(charge.customer_id),
-            "debtIds": {"L": [_s(debt_id) for debt_id in charge.debt_ids]},
+            "allocations": {
+                "L": [
+                    {"M": {"debtId": _s(a.debt_id), "cents": _n(a.cents)}}
+                    for a in charge.allocations
+                ]
+            },
             "amountCents": _n(charge.amount_cents),
+            "origin": _s(charge.origin.value),
+            "kind": _s(charge.kind.value),
+            "truncated": {"BOOL": charge.truncated},
+            # Índice de pendientes: solo mientras el cobro está PENDING.
+            "GSI1PK": _s(PENDING_INDEX_KEY),
+            "GSI1SK": _s(f"{charge.valid_until:010d}#{charge.id}"),
             "channel": _s(charge.channel.value),
             "status": _s(charge.status.value),
             "createdBy": _s(charge.created_by),
@@ -182,25 +242,26 @@ class DynamoDbLedger:
         )
         ops += [
             self._debt_update(
-                debt_id,
-                "SET #s = :to, chargeId = :charge",
-                "#s = :from",
-                {":to": _s("CHARGING"), ":from": _s("OPEN"), ":charge": _s(charge.id)},
+                allocation.debt_id,
+                "SET reservedCents = reservedCents + :c, availableCents = availableCents - :c",
+                "#s = :open AND availableCents >= :c",
+                {":open": _s("OPEN"), ":c": _n(allocation.cents)},
             )
-            for debt_id in charge.debt_ids
+            for allocation in charge.allocations
         ]
+        ops.append(self._customer_update(charge.customer_id, reserved=charge.amount_cents))
         try:
             self._client.transact_write_items(TransactItems=ops)
         except ClientError as error:
             codes = _cancellation_codes(error)
-            if not codes or any(code not in ("ConditionalCheckFailed", "None") for code in codes):
+            if not codes or any(code not in _RETRYABLE_CODES for code in codes):
                 raise
             if idempotency_key and codes[0] == "ConditionalCheckFailed":
                 used = self.find_charge_by_idempotency_key(idempotency_key)
                 if used:
                     raise IdempotencyKeyUsed(used) from None
             raise Conflict(
-                "Una de las deudas ya se está cobrando o está cerrada.", "DEBT_NOT_OPEN"
+                "Una de las notas ya no tiene esa cantidad disponible.", "DEBT_NOT_AVAILABLE"
             ) from None
 
     def find_charge_by_idempotency_key(self, key: str) -> str | None:
@@ -234,7 +295,7 @@ class DynamoDbLedger:
                 "Update": {
                     "TableName": self._table,
                     "Key": {"PK": self._pk, "SK": _s(f"CHARGE#{charge.id}")},
-                    "UpdateExpression": "SET #s = :to",
+                    "UpdateExpression": "SET #s = :to REMOVE GSI1PK, GSI1SK",
                     "ConditionExpression": "#s = :from",
                     "ExpressionAttributeNames": _STATUS,
                     "ExpressionAttributeValues": {":to": _s(status.value), ":from": _s("PENDING")},
@@ -243,13 +304,14 @@ class DynamoDbLedger:
         ]
         ops += [
             self._debt_update(
-                debt_id,
-                "SET #s = :to REMOVE chargeId",
-                "#s = :from AND chargeId = :charge",
-                {":to": _s("OPEN"), ":from": _s("CHARGING"), ":charge": _s(charge.id)},
+                allocation.debt_id,
+                "SET reservedCents = reservedCents - :c, availableCents = availableCents + :c",
+                "#s = :open AND reservedCents >= :c",
+                {":open": _s("OPEN"), ":c": _n(allocation.cents)},
             )
-            for debt_id in charge.debt_ids
+            for allocation in charge.allocations
         ]
+        ops.append(self._customer_update(charge.customer_id, reserved=-charge.amount_cents))
         self._transact(
             *ops, conflict=Conflict("El cobro ya no está pendiente.", "CHARGE_NOT_PENDING")
         )
@@ -316,19 +378,26 @@ class DynamoDbLedger:
 
     # --- Barrido de vigencias ----------------------------------------------------
 
-    def list_pending_charges(self) -> Sequence[Charge]:
-        items = self._query_all(
-            KeyConditionExpression="PK = :pk AND begins_with(SK, :prefix)",
-            FilterExpression="#s = :pending",
-            ExpressionAttributeNames=_STATUS,
-            ExpressionAttributeValues={
-                ":pk": self._pk,
-                ":prefix": _s("CHARGE#"),
-                ":pending": _s("PENDING"),
-            },
-            ConsistentRead=True,
+    def list_pending_charges(
+        self, *, valid_until_at_most: int | None = None, limit: int | None = None
+    ) -> Sequence[Charge]:
+        condition = "GSI1PK = :pending"
+        values = {":pending": _s(PENDING_INDEX_KEY), ":store": self._pk}
+        if valid_until_at_most is not None:
+            condition += " AND GSI1SK <= :until"
+            values[":until"] = _s(f"{valid_until_at_most:010d}#~")
+        found = self._query_all(
+            limit=limit,
+            IndexName="GSI1",
+            KeyConditionExpression=condition,
+            FilterExpression="PK = :store",
+            ExpressionAttributeValues=values,
         )
-        return [_charge(item) for item in items]
+        # El índice es de consistencia eventual: cada cobro se lee después con
+        # su estado al momento, y uno que ya cerró se descarta.
+        charges = [_charge(item) for item in self._batch_get([item["SK"] for item in found])]
+        pending = [charge for charge in charges if charge.status is ChargeStatus.PENDING]
+        return sorted(pending, key=lambda charge: (charge.valid_until, charge.id))
 
     # --- Bandeja de excepciones --------------------------------------------------
 
@@ -382,14 +451,49 @@ class DynamoDbLedger:
             ConsistentRead=True,
         )
 
-    def _query_all(self, **query: Any) -> list[dict[str, Any]]:
+    def _query_all(self, limit: int | None = None, **query: Any) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         while True:
+            if limit is not None:
+                query["Limit"] = limit - len(items)
             page = self._client.query(TableName=self._table, **query)
             items += [_plain(item) for item in page.get("Items", [])]
-            if "LastEvaluatedKey" not in page:
+            if "LastEvaluatedKey" not in page or (limit is not None and len(items) >= limit):
                 return items
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def _customer_index(
+        self, customer_id: str, prefix: str, *, forward: bool, limit: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Registros de un cliente en el índice 1 cuya llave de orden empieza con `prefix`."""
+        return self._query_all(
+            limit=limit,
+            IndexName="GSI1",
+            KeyConditionExpression="GSI1PK = :pk AND begins_with(GSI1SK, :prefix)",
+            FilterExpression="PK = :store",
+            ExpressionAttributeValues={
+                ":pk": _s(f"CUST#{customer_id}"),
+                ":prefix": _s(prefix),
+                ":store": self._pk,
+            },
+            ScanIndexForward=forward,
+        )
+
+    def _batch_get(self, sort_keys: Sequence[str]) -> list[dict[str, Any]]:
+        """Lectura consistente de varios registros del negocio por su llave."""
+        items: list[dict[str, Any]] = []
+        unique = list(dict.fromkeys(sort_keys))
+        for start in range(0, len(unique), _BATCH_GET_SIZE):
+            keys = [
+                {"PK": self._pk, "SK": _s(key)} for key in unique[start : start + _BATCH_GET_SIZE]
+            ]
+            while keys:
+                response = self._client.batch_get_item(
+                    RequestItems={self._table: {"Keys": keys, "ConsistentRead": True}}
+                )
+                items += [_plain(item) for item in response["Responses"].get(self._table, [])]
+                keys = (response.get("UnprocessedKeys") or {}).get(self._table, {}).get("Keys", [])
+        return items
 
     def _debt_update(
         self, debt_id: str, update: str, condition: str, values: dict[str, Any]
@@ -405,14 +509,17 @@ class DynamoDbLedger:
             }
         }
 
-    def _balance_update(self, customer_id: str, delta_cents: int) -> dict[str, Any]:
+    def _customer_update(
+        self, customer_id: str, *, balance: int = 0, reserved: int = 0
+    ) -> dict[str, Any]:
+        """Suma al saldo y a lo apartado del cliente, en la misma transacción que sus notas."""
         return {
             "Update": {
                 "TableName": self._table,
                 "Key": {"PK": self._pk, "SK": _s(f"CUST#{customer_id}")},
-                "UpdateExpression": "ADD balanceCents :delta",
+                "UpdateExpression": "ADD balanceCents :balance, reservedCents :reserved",
                 "ConditionExpression": _EXISTS,
-                "ExpressionAttributeValues": {":delta": _n(delta_cents)},
+                "ExpressionAttributeValues": {":balance": _n(balance), ":reserved": _n(reserved)},
             }
         }
 
@@ -421,9 +528,14 @@ class DynamoDbLedger:
             self._client.transact_write_items(TransactItems=list(ops))
         except ClientError as error:
             codes = _cancellation_codes(error)
-            if "ConditionalCheckFailed" not in codes:
+            if not _RETRYABLE_CODES.intersection(codes) - {"None"}:
                 raise
             raise conflict or Conflict("El estado cambió. Vuelve a intentarlo.") from None
+
+
+def closed_debt_index_key(debt_id: str, closed_at: int) -> str:
+    """Llave del índice 1 de una nota cerrada: sale de las abiertas y entra al historial."""
+    return f"{CLOSED_DEBT_PREFIX}{_iso(closed_at)}#{debt_id}"
 
 
 def _exception_id(sort_key: str) -> str:
@@ -470,6 +582,7 @@ def _customer(item: dict[str, Any]) -> Customer:
         consent_at=int(item["consentAt"]),
         created_at=int(item["createdAt"]),
         balance_cents=int(item.get("balanceCents", 0)),
+        reserved_cents=int(item.get("reservedCents", 0)),
     )
 
 
@@ -483,7 +596,10 @@ def _debt(item: dict[str, Any]) -> Debt:
         created_by=item["createdBy"],
         created_at=int(item["createdAt"]),
         status=DebtStatus(item["status"]),
-        charge_id=item.get("chargeId"),
+        paid_cents=int(item.get("paidCents", 0)),
+        reserved_cents=int(item.get("reservedCents", 0)),
+        forgiven_cents=int(item.get("forgivenCents", 0)),
+        forgiven_by=item.get("forgivenBy"),
         closed_at=int(closed_at) if closed_at is not None else None,
     )
 
@@ -493,8 +609,13 @@ def _charge(item: dict[str, Any]) -> Charge:
     return Charge(
         id=item["chargeId"],
         customer_id=item["customerId"],
-        debt_ids=tuple(item["debtIds"]),
+        allocations=tuple(
+            Allocation(each["debtId"], int(each["cents"])) for each in item["allocations"]
+        ),
         amount_cents=int(item["amountCents"]),
+        origin=ChargeOrigin(item.get("origin", ChargeOrigin.COUNTER.value)),
+        kind=ChargeKind(item.get("kind", ChargeKind.FULL.value)),
+        truncated=bool(item.get("truncated", False)),
         channel=Channel(item["channel"]),
         created_by=item["createdBy"],
         created_at=int(item["createdAt"]),

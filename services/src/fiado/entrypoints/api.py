@@ -7,6 +7,7 @@ código estable y un mensaje legible, sin detalles internos.
 
 import json
 import os
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -137,9 +138,9 @@ def customer_debts(customer_id: str) -> Response:
     expired = bootstrap.charges().sweep_expired()
     if expired:
         logger.info("charges_expired", extra={"count": expired})
-    return _json(
-        presenters.customer_debts(bootstrap.customers().debts_of(actor, customer_id), actor)
-    )
+    account = bootstrap.customers().debts_of(actor, customer_id)
+    account = replace(account, pending_charges=bootstrap.charges().pending_of(customer_id))
+    return _json(presenters.customer_debts(account, actor))
 
 
 @app.post("/api/debts")
@@ -164,6 +165,18 @@ def cancel_debt(debt_id: str) -> Response:
     return _json({"debt": presenters.debt(debt)})
 
 
+@app.post("/api/debts/<debt_id>/forgive")
+def forgive_debt(debt_id: str) -> Response:
+    """Perdona el resto de una nota con pago parcial. Solo del dueño."""
+    actor = current_actor()
+    debt = bootstrap.customers().forgive_debt(actor, debt_id)
+    logger.info(
+        "debt_forgiven",
+        extra={"debt_id": debt.id, "forgiven_cents": debt.forgiven_cents, "by": actor.user_id},
+    )
+    return _json({"debt": presenters.debt(debt)})
+
+
 @app.post("/api/charges")
 def create_charge() -> Response:
     actor = current_actor()
@@ -172,12 +185,20 @@ def create_charge() -> Response:
     charge = bootstrap.charges().create(
         actor,
         debt_ids=body.get("debtIds"),
+        customer_id=body.get("customerId"),
+        amount_cents=body.get("amountCents"),
         channel=body.get("channel"),
         idempotency_key=headers.get(IDEMPOTENCY_HEADER) or None,
     )
     logger.info(
         "charge_created",
-        extra={"charge_id": charge.id, "channel": charge.channel.value, "by": actor.user_id},
+        extra={
+            "charge_id": charge.id,
+            "channel": charge.channel.value,
+            "kind": charge.kind.value,
+            "origin": charge.origin.value,
+            "by": actor.user_id,
+        },
     )
     return _json({"charge": presenters.charge(charge)}, 201)
 
@@ -192,6 +213,14 @@ def get_charge(charge_id: str) -> Response:
 def verify_charge(charge_id: str) -> Response:
     current_actor()
     return _json({"charge": presenters.charge(bootstrap.charges().verify(charge_id))})
+
+
+@app.post("/api/charges/<charge_id>/cancel")
+def cancel_charge(charge_id: str) -> Response:
+    actor = current_actor()
+    charge = bootstrap.charges().cancel(charge_id)
+    logger.info("charge_cancelled", extra={"charge_id": charge.id, "by": actor.user_id})
+    return _json({"charge": presenters.charge(charge)})
 
 
 @app.get("/api/summary")

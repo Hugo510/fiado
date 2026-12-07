@@ -45,11 +45,25 @@ class ExceptionNote:
 
 
 @dataclass(frozen=True, slots=True)
+class NoteApplication:
+    """Lo que un pago aplica a una nota, calculado sobre la nota tal como se leyó."""
+
+    debt_id: str
+    cents: int
+    paid_before: int
+    """Pagado de la nota al leerla. La escritura falla si cambió desde entonces."""
+    completes: bool
+    """Con este pago la nota queda pagada completa."""
+
+
+@dataclass(frozen=True, slots=True)
 class Settlement:
     """Lo que la transacción que salda necesita además del pago."""
 
     charge: Charge
     """El cobro pendiente tal como se leyó. Pasa a PAID solo si sigue pendiente."""
+    applications: tuple[NoteApplication, ...]
+    """Una por asignación del cobro."""
     customer_name: str
     """Para el aviso en mostrador."""
     paid_at: int
@@ -102,9 +116,10 @@ class PaymentInbox(Protocol):
         - Entrega ya vista (`webhook-id`): `duplicate_delivery`, sin ningún efecto.
         - Pago ya visto (`transactionId`): queda en `duplicates`; el original no cambia.
         - `delivery` es `None` en la conciliación, que no llega por webhook.
-        - Un pago con `settlement` pasa el cobro a PAID, sus deudas a PAID, baja
-          el saldo del cliente y escribe el aviso de mostrador, todo o nada. Si
-          el cobro ya no está pendiente lanza `SettlementConflict` sin escribir.
+        - Un pago con `settlement` pasa el cobro a PAID, aplica a cada nota lo
+          que el cobro le tenía apartado, baja el saldo y lo apartado del
+          cliente y escribe el aviso de mostrador, todo o nada. Si el cobro o
+          sus notas cambiaron lanza `SettlementConflict` sin escribir.
         """
 
 
@@ -290,13 +305,24 @@ class Ledger(Protocol):
     def list_customer_debts(self, customer_id: str) -> Sequence[Debt]:
         """De la más reciente a la más antigua."""
 
+    def list_open_debts(self, customer_id: str) -> Sequence[Debt]:
+        """Las notas abiertas del cliente, de la más antigua a la más reciente."""
+
     def cancel_debt(self, debt: Debt, *, at: int) -> None:
-        """OPEN -> CANCELLED y baja el saldo del cliente."""
+        """OPEN -> CANCELLED y baja el saldo. Solo sin pagos y sin nada apartado."""
+
+    def forgive_debt(self, debt: Debt, *, by: str, at: int) -> None:
+        """OPEN -> FORGIVEN: guarda lo perdonado y baja el saldo en una transacción.
+
+        `debt` es la nota tal como se leyó; `Conflict` si cambió o tiene algo apartado.
+        """
 
     def reserve_charge(self, charge: Charge, *, idempotency_key: str | None) -> None:
-        """Guarda el cobro PENDING y pasa sus deudas de OPEN a CHARGING.
+        """Apartar: guarda el cobro PENDING y aparta sus asignaciones, todo o nada.
 
-        Lanza `IdempotencyKeyUsed` si la clave ya se usó.
+        Cada nota sube lo apartado solo si le queda esa cantidad disponible, y
+        el cliente sube lo apartado por el total. `Conflict` si alguna nota ya
+        no tiene disponible. Lanza `IdempotencyKeyUsed` si la clave ya se usó.
         """
 
     def find_charge_by_idempotency_key(self, key: str) -> str | None: ...
@@ -305,7 +331,7 @@ class Ledger(Protocol):
         """Guarda la referencia de pey y la deja localizable por el índice 2."""
 
     def close_charge(self, charge: Charge, status: ChargeStatus) -> None:
-        """PENDING -> EXPIRED o CANCELLED, y sus deudas vuelven a OPEN."""
+        """Soltar: PENDING -> EXPIRED o CANCELLED y lo apartado vuelve a estar disponible."""
 
     def get_charge(self, charge_id: str) -> Charge | None: ...
 
@@ -320,8 +346,14 @@ class Ledger(Protocol):
     def list_payments(self) -> Sequence[PaymentRecord]:
         """Todos los pagos recibidos, hayan saldado un cobro o no."""
 
-    def list_pending_charges(self) -> Sequence[Charge]:
-        """Los cobros que siguen PENDING, para el barrido de vigencias."""
+    def list_pending_charges(
+        self, *, valid_until_at_most: int | None = None, limit: int | None = None
+    ) -> Sequence[Charge]:
+        """Los cobros PENDING, del que vence primero al último, leídos del índice de pendientes.
+
+        Con `valid_until_at_most` solo los que vencen hasta ese momento: es lo
+        que lee el barrido de vigencias. Nunca recorre los cobros cerrados.
+        """
 
     def list_exceptions(self) -> Sequence[ExceptionRecord]:
         """Toda la bandeja, de la más antigua a la más reciente."""

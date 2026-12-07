@@ -17,11 +17,22 @@ class Customer:
     consent_at: int
     created_at: int
     balance_cents: int = 0
-    """Suma de sus deudas abiertas o en cobro. Cambia en la misma transacción que ellas."""
+    """Suma de lo que falta de sus notas. Cambia en la misma transacción que ellas."""
+    reserved_cents: int = 0
+    """Suma de lo apartado por sus cobros pendientes."""
 
     @property
     def owes(self) -> bool:
         return self.balance_cents > 0
+
+    @property
+    def available_cents(self) -> int:
+        """Lo que se le puede cobrar ahora: lo que debe menos lo ya apartado."""
+        return self.balance_cents - self.reserved_cents
+
+    @property
+    def first_name(self) -> str:
+        return self.name.split(" ")[0]
 
     @property
     def masked_phone(self) -> str:

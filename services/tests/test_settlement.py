@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from fiado.domain.charges import PAYMENT_GRACE_SECONDS, Charge, ChargeStatus
+from fiado.domain.charges import PAYMENT_GRACE_SECONDS, Allocation, Charge, ChargeStatus
 from fiado.domain.payments import Channel, PaymentNotification
 from fiado.domain.settlement import ExceptionReason, Reject, Settle, decide
 
@@ -14,7 +14,7 @@ KEY = "01LLAVEFICTICIA00000000001"
 CHARGE = Charge(
     id="cobro-1",
     customer_id="cliente-1",
-    debt_ids=("deuda-1", "deuda-2"),
+    allocations=(Allocation("deuda-1", 4_550), Allocation("deuda-2", 10_500)),
     amount_cents=15_050,
     channel=Channel.QR,
     created_by="dev-employee",

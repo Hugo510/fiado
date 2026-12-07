@@ -1,0 +1,100 @@
+"""Invariante de saldos: lo que deben cuadrar clientes, notas y cobros pendientes.
+
+Es una función pura sobre una foto de la libreta. Las pruebas de integración la
+corren al terminar cada caso; `fiado_local.invariant` la corre sobre la tabla local.
+"""
+
+from collections import defaultdict
+from collections.abc import Iterable
+
+from fiado.domain.charges import Charge, ChargeStatus
+from fiado.domain.customers import Customer
+from fiado.domain.debts import Debt, DebtStatus
+
+
+def balance_violations(
+    customers: Iterable[Customer], debts: Iterable[Debt], charges: Iterable[Charge]
+) -> list[str]:
+    """Devuelve una frase por cada regla rota. Lista vacía: todo cuadra.
+
+    - El saldo del cliente es la suma de lo que falta de sus notas.
+    - Lo apartado del cliente es la suma de lo apartado de sus notas y también
+      la suma de sus cobros pendientes.
+    - Lo apartado de cada nota es la suma de lo que le asignan los cobros pendientes.
+    - Ninguna nota tiene pagado, apartado o perdonado fuera de sus límites.
+    """
+    problems: list[str] = []
+    remaining: dict[str, int] = defaultdict(int)
+    reserved: dict[str, int] = defaultdict(int)
+    reserved_by_debt: dict[str, int] = {}
+    known_debts: set[str] = set()
+
+    for debt in debts:
+        known_debts.add(debt.id)
+        label = f"nota {debt.id}"
+        if min(debt.paid_cents, debt.reserved_cents, debt.forgiven_cents) < 0:
+            problems.append(f"{label}: tiene un monto negativo")
+        if debt.paid_cents + debt.forgiven_cents + debt.reserved_cents > debt.amount_cents:
+            problems.append(f"{label}: pagado, perdonado y apartado pasan de su monto")
+        if debt.status is DebtStatus.PAID and debt.paid_cents != debt.amount_cents:
+            problems.append(f"{label}: está pagada sin haberse pagado completa")
+        if debt.status is DebtStatus.OPEN and debt.paid_cents + debt.forgiven_cents >= (
+            debt.amount_cents
+        ):
+            problems.append(f"{label}: sigue abierta sin nada por pagar")
+        if debt.status is DebtStatus.CANCELLED and debt.paid_cents:
+            problems.append(f"{label}: está cancelada y tiene pagos")
+        if debt.status is DebtStatus.FORGIVEN and (
+            debt.paid_cents + debt.forgiven_cents != debt.amount_cents
+        ):
+            problems.append(f"{label}: lo perdonado no completa su monto")
+        if debt.status is not DebtStatus.FORGIVEN and debt.forgiven_cents:
+            problems.append(f"{label}: tiene perdonado sin estar perdonada")
+        if debt.status is not DebtStatus.OPEN and debt.reserved_cents:
+            problems.append(f"{label}: está cerrada y tiene algo apartado")
+        remaining[debt.customer_id] += debt.remaining_cents
+        reserved[debt.customer_id] += debt.reserved_cents
+        reserved_by_debt[debt.id] = debt.reserved_cents
+
+    pending_by_customer: dict[str, int] = defaultdict(int)
+    allocated_by_debt: dict[str, int] = defaultdict(int)
+    for charge in charges:
+        allocated = sum(allocation.cents for allocation in charge.allocations)
+        if allocated != charge.amount_cents:
+            problems.append(f"cobro {charge.id}: sus asignaciones no suman su monto")
+        if charge.status is not ChargeStatus.PENDING:
+            continue
+        pending_by_customer[charge.customer_id] += charge.amount_cents
+        for allocation in charge.allocations:
+            if allocation.debt_id not in known_debts:
+                problems.append(f"cobro {charge.id}: aparta de una nota que no existe")
+            allocated_by_debt[allocation.debt_id] += allocation.cents
+
+    for debt_id in known_debts | set(allocated_by_debt):
+        if reserved_by_debt.get(debt_id, 0) != allocated_by_debt.get(debt_id, 0):
+            problems.append(
+                f"nota {debt_id}: tiene apartado {reserved_by_debt.get(debt_id, 0)} y sus "
+                f"cobros pendientes le asignan {allocated_by_debt.get(debt_id, 0)}"
+            )
+
+    seen: set[str] = set()
+    for customer in customers:
+        seen.add(customer.id)
+        label = f"cliente {customer.id}"
+        if customer.balance_cents != remaining[customer.id]:
+            problems.append(
+                f"{label}: saldo {customer.balance_cents}, sus notas suman {remaining[customer.id]}"
+            )
+        if customer.reserved_cents != reserved[customer.id]:
+            problems.append(
+                f"{label}: apartado {customer.reserved_cents}, "
+                f"sus notas suman {reserved[customer.id]}"
+            )
+        if customer.reserved_cents != pending_by_customer[customer.id]:
+            problems.append(
+                f"{label}: apartado {customer.reserved_cents}, "
+                f"sus cobros pendientes suman {pending_by_customer[customer.id]}"
+            )
+    for customer_id in (set(remaining) | set(pending_by_customer)) - seen:
+        problems.append(f"cliente {customer_id}: tiene notas o cobros y no existe")
+    return problems

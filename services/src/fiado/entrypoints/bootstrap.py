@@ -28,6 +28,7 @@ from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
 from fiado.application.summary import DEFAULT_UTC_OFFSET_MINUTES, Summaries
 from fiado.application.verify_payment import VerifyPeyPayment
+from fiado.domain.charges import DEFAULT_MIN_PARTIAL_CENTS
 
 PAYMENTS_MODE_VARIABLE = "FIADO_PAYMENTS_MODE"
 
@@ -169,6 +170,17 @@ def exceptions() -> Exceptions:
     return Exceptions(ledger=ledger(), clock=_clock)
 
 
+def min_partial_cents() -> int:
+    """Abono mínimo en centavos. `MIN_PARTIAL_CENTS`; por defecto $10.00."""
+    configured = os.environ.get("MIN_PARTIAL_CENTS", "").strip()
+    if not configured:
+        return DEFAULT_MIN_PARTIAL_CENTS
+    value = int(configured)
+    if value < 1:
+        raise ValueError("MIN_PARTIAL_CENTS debe ser un entero de centavos mayor a cero")
+    return value
+
+
 @cache
 def charges() -> Charges:
     return Charges(
@@ -179,6 +191,7 @@ def charges() -> Charges:
             store_id=os.environ["STORE_ID"],
             bank_account_id=bank_account_id(),
             web_url=os.environ.get("WEB_URL") or None,
+            min_partial_cents=min_partial_cents(),
         ),
         clock=_clock,
         new_id=_new_id,

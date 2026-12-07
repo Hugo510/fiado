@@ -4,7 +4,7 @@ import pytest
 
 from fiado.application.ports import Delivery, InboxResult, PaymentSource, StoredPayment
 from fiado.application.record_payments import RecordPeyPayments
-from fiado.domain.charges import ChargeStatus, new_charge
+from fiado.domain.charges import ChargeStatus, new_charge, split_whole_debts
 from fiado.domain.customers import new_customer
 from fiado.domain.debts import new_debt
 from fiado.domain.errors import Conflict
@@ -265,7 +265,7 @@ def test_el_barrido_lee_solo_los_cobros_pendientes(dynamodb_table) -> None:
         charge = new_charge(
             charge_id=f"cobro-{n}",
             customer=customer,
-            debts=[debt],
+            split=split_whole_debts(customer, [debt]),
             channel=Channel.QR,
             created_by="dev-owner",
             now=FAKE_NOW,

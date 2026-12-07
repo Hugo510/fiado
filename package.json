@@ -6,6 +6,8 @@
     "dev": "node scripts/dev.mjs",
     "dev:api": "node scripts/dev.mjs --no-web",
     "dev:down": "docker compose down",
+    "db:reset": "node scripts/py.mjs -m fiado_local.table --reset",
+    "check:saldos": "node scripts/py.mjs -m fiado_local.invariant",
     "emit": "node scripts/py.mjs -m fiado_local.emit",
     "invoke": "node scripts/py.mjs -m fiado_local.invoke",
     "test:services": "node scripts/py.mjs -m pytest"

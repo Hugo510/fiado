@@ -112,13 +112,15 @@ test("API: cada Lambda lee solo su secreto y ninguna puede borrar ni recorrer la
   assert.match(webhook, /PeyWebhookSecret/);
   assert.doesNotMatch(webhook, /PeyApiKey|PeyBankAccountId/);
   assert.match(webhook, /dynamodb:PutItem/);
-  assert.doesNotMatch(webhook, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
+  assert.doesNotMatch(webhook, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem|BatchGetItem)/);
 
   // La de API crea cobros con la llave de pey y nunca ve el secreto del webhook.
   const api = policyOf("ApiFunctionServiceRole");
   assert.match(api, /PeyApiKey/);
   assert.match(api, /PeyBankAccountId/);
   assert.doesNotMatch(api, /PeyWebhookSecret/);
+  // Lee por lotes las notas y los cobros pendientes que señala el índice 1.
+  assert.match(api, /dynamodb:BatchGetItem/);
   assert.doesNotMatch(api, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
   // El índice 2 localiza el cobro de un pago: ambas deben poder consultarlo.
   assert.match(webhook, /index\/\*/);

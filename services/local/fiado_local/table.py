@@ -6,6 +6,7 @@ que coincide con la plantilla que sintetiza CDK.
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -90,10 +91,25 @@ def prepare(client: Any, table_name: str, simulator_state: str | None) -> tuple[
     return created, created and reset_simulator_state(simulator_state)
 
 
+def drop_table(client: Any, table_name: str) -> bool:
+    """Borra la tabla local. Devuelve `True` si existía."""
+    require_local()
+    try:
+        client.delete_table(TableName=table_name)
+    except client.exceptions.ResourceNotFoundException:
+        return False
+    client.get_waiter("table_not_exists").wait(TableName=table_name)
+    return True
+
+
 def main() -> None:
     load_env()
     require_local()
     table_name = os.environ["TABLE_NAME"]
+    if "--reset" in sys.argv[1:]:
+        # Empieza de cero: se pierden los datos de prueba y los cobros del simulador.
+        dropped = drop_table(boto3.client("dynamodb"), table_name)
+        print(f"Tabla {table_name}: {'borrada' if dropped else 'no existía'}")
     created, reset = prepare(
         boto3.client("dynamodb"), table_name, os.environ.get("PEY_SIMULATOR_STATE")
     )

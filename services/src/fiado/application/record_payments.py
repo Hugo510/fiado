@@ -14,13 +14,15 @@ from fiado.application.ports import (
     ExceptionReason,
     InboxResult,
     Ledger,
+    NoteApplication,
     PaymentInbox,
     PaymentSource,
     Settlement,
     SettlementConflict,
     StoredPayment,
 )
-from fiado.domain.charges import Charge
+from fiado.domain.charges import Allocation, Charge
+from fiado.domain.errors import Conflict
 from fiado.domain.payments import Channel, PaymentNotification
 from fiado.domain.settlement import Reject, Settle, decide
 
@@ -137,10 +139,35 @@ class RecordPeyPayments:
         if isinstance(decision, Reject):
             note = ExceptionNote(decision.reason, decision.detail, decision.charge_id)
             return StoredPayment(self._store_id, payment, exception=note)
-        customer = self._ledger.get_customer(decision.charge.customer_id)
+        charge = decision.charge
+        paid_at = payment.date_paid_seconds or now
+        customer = self._ledger.get_customer(charge.customer_id)
         settlement = Settlement(
-            charge=decision.charge,
+            charge=charge,
+            applications=tuple(
+                self._application(allocation, paid_at) for allocation in charge.allocations
+            ),
             customer_name=customer.name if customer else "",
-            paid_at=payment.date_paid_seconds or now,
+            paid_at=paid_at,
         )
         return StoredPayment(self._store_id, payment, settlement=settlement)
+
+    def _application(self, allocation: Allocation, paid_at: int) -> NoteApplication:
+        """Lo que el pago aplica a una nota, sobre la nota como está ahora.
+
+        Un cobro pendiente siempre tiene apartado lo que asigna. Si la nota ya
+        no lo tiene, cambió mientras se leía: se vuelve a leer y a decidir.
+        """
+        debt = self._ledger.get_debt(allocation.debt_id)
+        if debt is None:
+            raise SettlementConflict()
+        try:
+            after = debt.pay(allocation.cents, paid_at)
+        except Conflict:
+            raise SettlementConflict() from None
+        return NoteApplication(
+            debt_id=debt.id,
+            cents=allocation.cents,
+            paid_before=debt.paid_cents,
+            completes=not after.counts_in_balance,
+        )

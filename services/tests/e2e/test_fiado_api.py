@@ -159,7 +159,7 @@ def test_las_rutas_del_fiado_piden_usuario_y_dicen_quien_es(api: Api) -> None:
     assert api.get("/api/me", EMPLOYEE)[1]["user"]["role"] == "employee"
 
 
-def test_el_empleado_no_recibe_saldos_ni_celulares_completos(api: Api) -> None:
+def test_el_empleado_ve_el_saldo_de_cada_cliente_pero_no_celulares_ni_el_corte(api: Api) -> None:
     customer_id, _ = api.customer_with_debts(4_550, 10_500)
 
     [as_employee] = api.get("/api/customers", EMPLOYEE)[1]["customers"]
@@ -170,10 +170,15 @@ def test_el_empleado_no_recibe_saldos_ni_celulares_completos(api: Api) -> None:
         "name": "Lupita Ficticia",
         "phoneMasked": "••• ••• 0101",
         "owes": True,
+        "balanceCents": 15_050,
+        "reservedCents": 0,
+        "availableCents": 15_050,
     }
     assert (as_owner["balanceCents"], as_owner["phone"]) == (15_050, "5555550101")
     employee_view = json.dumps(api.get(f"/api/customers/{customer_id}/debts", EMPLOYEE)[1])
-    assert "balanceCents" not in employee_view and "5555550101" not in employee_view
+    assert '"balanceCents": 15050' in employee_view and "5555550101" not in employee_view
+    # Las sumas de varios clientes siguen siendo solo del dueño.
+    assert api.get("/api/summary", EMPLOYEE)[0] == 403
 
 
 def test_errores_con_codigo_estable_y_mensaje_legible(api: Api) -> None:
@@ -211,7 +216,7 @@ def test_anotar_cobrar_y_saldar_con_aviso_en_mostrador(api: Api, emit, channel: 
     charge = api.charge(debts, channel)
     assert (charge["status"], charge["amountCents"]) == ("PENDING", 15_050)
     assert bool(charge["qrString"]) is (channel == "QR")
-    assert api.debt_statuses(customer_id) == ["CHARGING", "CHARGING"]
+    assert api.debt_statuses(customer_id) == ["OPEN", "OPEN"]
     assert api.get(f"/api/events?since={cursor}")[1]["events"] == []
 
     assert emit("normal", charge) == ["RECORDED"]
@@ -337,7 +342,7 @@ def test_caso_3_monto_distinto_deja_el_cobro_pendiente(api: Api, emit, dynamodb_
     assert payment["amountCents"] == {"N": "5100"}
     assert _reasons(dynamodb_table) == ["AMOUNT_MISMATCH"]
     assert api.charge_status(charge["id"]) == "PENDING"
-    assert api.debt_statuses(customer_id) == ["CHARGING"]
+    assert api.debt_statuses(customer_id) == ["OPEN"]
     assert api.balance(customer_id) == 5_000
 
 
@@ -423,3 +428,104 @@ def test_dos_avisos_simultaneos_del_mismo_cobro_saldan_una_sola_vez(
     assert _reasons(dynamodb_table) == ["SECOND_PAYMENT"]
     assert api.balance(customer_id) == 0
     assert len(_items(dynamodb_table, "EVT#")) == 1
+
+
+# --- Abonos ------------------------------------------------------------------------
+
+
+def _account(api: Api, customer_id: str, token: str = OWNER) -> dict:
+    return api.get(f"/api/customers/{customer_id}/debts", token)[1]
+
+
+def test_cobrar_una_parte_por_la_api_baja_primero_la_nota_mas_vieja(api: Api, emit) -> None:
+    customer_id, [old, new] = api.customer_with_debts(8_000, 12_000)
+
+    status, body = api.post(
+        "/api/charges", {"customerId": customer_id, "amountCents": 10_000, "channel": "QR"}
+    )
+
+    assert status == 201, body
+    charge = body["charge"]
+    assert (charge["amountCents"], charge["kind"], charge["origin"]) == (
+        10_000, "PARTIAL", "COUNTER",
+    )  # fmt: skip
+    assert charge["truncated"] is False
+    assert {a["debtId"]: a["cents"] for a in charge["allocations"]} in (
+        {old: 8_000, new: 2_000},
+        {new: 8_000, old: 2_000},  # anotadas en el mismo segundo: desempata el identificador
+    )
+    account = _account(api, customer_id, EMPLOYEE)
+    assert (account["customer"]["balanceCents"], account["customer"]["availableCents"]) == (
+        20_000, 10_000,
+    )  # fmt: skip
+    assert [pending["id"] for pending in account["pendingCharges"]] == [charge["id"]]
+
+    assert emit("normal", charge) == ["RECORDED"]
+
+    account = _account(api, customer_id)
+    by_status = sorted((d["status"], d["paidCents"], d["remainingCents"]) for d in account["debts"])
+    assert by_status == [("OPEN", 2_000, 10_000), ("PAID", 8_000, 0)]
+    assert account["pendingCharges"] == []
+    assert (account["customer"]["balanceCents"], account["customer"]["reservedCents"]) == (
+        10_000, 0,
+    )  # fmt: skip
+
+
+def test_cancelar_un_cobro_por_la_api_suelta_lo_apartado(api: Api) -> None:
+    customer_id, _ = api.customer_with_debts(8_000, 12_000)
+    charge = api.post(
+        "/api/charges", {"customerId": customer_id, "amountCents": 5_000, "channel": "PUSH"}
+    )[1]["charge"]
+
+    status, body = api.post(f"/api/charges/{charge['id']}/cancel")
+    again, _ = api.post(f"/api/charges/{charge['id']}/cancel")
+
+    assert (status, body["charge"]["status"], again) == (200, "CANCELLED", 200)
+    account = _account(api, customer_id)
+    assert account["customer"]["availableCents"] == 20_000 and account["pendingCharges"] == []
+    assert api.post("/api/charges/no-existe/cancel")[0] == 404
+
+
+def test_perdonar_el_resto_por_la_api_es_solo_del_dueno(api: Api, emit) -> None:
+    customer_id, [debt_id] = api.customer_with_debts(8_000)
+    charge = api.post(
+        "/api/charges", {"customerId": customer_id, "amountCents": 3_000, "channel": "QR"}
+    )[1]["charge"]
+    assert emit("normal", charge) == ["RECORDED"]
+
+    denied, _ = api.post(f"/api/debts/{debt_id}/forgive", token=EMPLOYEE)
+    status, body = api.post(f"/api/debts/{debt_id}/forgive", token=OWNER)
+    again, conflict = api.post(f"/api/debts/{debt_id}/forgive", token=OWNER)
+
+    assert (denied, status, again, conflict["code"]) == (403, 200, 409, "DEBT_NOT_OPEN")
+    assert (body["debt"]["status"], body["debt"]["forgivenCents"], body["debt"]["paidCents"]) == (
+        "FORGIVEN", 5_000, 3_000,
+    )  # fmt: skip
+    assert api.balance(customer_id) == 0
+    summary = api.get("/api/summary", OWNER)[1]
+    assert summary["collectedCents"] == 3_000, "lo perdonado no cuenta como cobrado"
+
+
+def test_errores_de_un_abono_con_codigo_estable(api: Api) -> None:
+    customer_id, [debt_id] = api.customer_with_debts(5_000)
+
+    def charge(**body):
+        return api.post("/api/charges", {"channel": "QR", **body})
+
+    cases = [
+        (charge(customerId=customer_id, amountCents=999), 400, "AMOUNT_BELOW_MINIMUM"),
+        (charge(customerId=customer_id, amountCents=5_001), 400, "AMOUNT_ABOVE_AVAILABLE"),
+        (charge(customerId=customer_id, amountCents=10.5), 400, "INVALID_AMOUNT"),
+        (charge(customerId="no-existe", amountCents=1_000), 404, "CUSTOMER_NOT_FOUND"),
+        (charge(), 400, "INVALID_CHARGE_TARGET"),
+        (
+            charge(customerId=customer_id, amountCents=1_000, debtIds=[debt_id]),
+            400,
+            "INVALID_CHARGE_TARGET",
+        ),
+        (api.post(f"/api/debts/{debt_id}/forgive", token=OWNER), 409, "DEBT_NOT_PARTLY_PAID"),
+    ]
+    for (status, body), expected_status, code in cases:
+        assert (status, body["code"]) == (expected_status, code), body
+    assert charge(customerId=customer_id, amountCents=5_000)[0] == 201
+    assert charge(customerId=customer_id, amountCents=1_000)[1]["code"] == "NOTHING_AVAILABLE"

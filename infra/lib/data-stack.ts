@@ -4,7 +4,11 @@ import type { Construct } from "constructs";
 
 /** Atributo con la fecha de caducidad (epoch en segundos) de eventos y entregas de webhook. */
 export const TTL_ATTRIBUTE = "expiresAt";
-/** Deudas de un cliente: GSI1PK = CUST#<customerId>, GSI1SK = DEBT#<fecha>. */
+/**
+ * Índice 1. Notas de un cliente: GSI1PK = CUST#<customerId>, GSI1SK = DEBT#<fecha>
+ * abierta o DEBTX#<fecha de cierre> cerrada. Cobros pendientes: GSI1PK = PENDING,
+ * GSI1SK = <vigencia>#<chargeId>, solo mientras el cobro está PENDING.
+ */
 export const GSI1_NAME = "GSI1";
 /** Cobro a partir de la referencia de pey: GSI2PK = PEYREF#<referencia>. */
 export const GSI2_NAME = "GSI2";

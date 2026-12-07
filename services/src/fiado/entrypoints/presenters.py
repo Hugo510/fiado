@@ -1,7 +1,8 @@
 """Forma de las respuestas de la API. El filtro por rol ocurre aquí, en el servidor.
 
-El empleado ve quién debe y quién pagó, nunca dinero acumulado: no recibe el
-saldo del cliente ni su celular completo.
+El empleado ve el saldo y lo disponible de cada cliente, que necesita para
+cobrar una parte. No recibe el celular completo, y las sumas de varios clientes
+(el corte y el total por cobrar) son solo del dueño.
 """
 
 from typing import Any
@@ -22,13 +23,12 @@ def customer(item: Customer, actor: Actor) -> dict[str, Any]:
         "name": item.name,
         "phoneMasked": item.masked_phone,
         "owes": item.owes,
+        "balanceCents": item.balance_cents,
+        "reservedCents": item.reserved_cents,
+        "availableCents": item.available_cents,
     }
     if actor.is_owner:
-        view |= {
-            "phone": item.phone,
-            "balanceCents": item.balance_cents,
-            "createdAt": item.created_at,
-        }
+        view |= {"phone": item.phone, "createdAt": item.created_at}
     return view
 
 
@@ -38,10 +38,14 @@ def debt(item: Debt) -> dict[str, Any]:
         "customerId": item.customer_id,
         "concept": item.concept,
         "amountCents": item.amount_cents,
+        "paidCents": item.paid_cents,
+        "reservedCents": item.reserved_cents,
+        "forgivenCents": item.forgiven_cents,
+        "remainingCents": item.remaining_cents,
+        "availableCents": item.available_cents,
         "status": item.status.value,
         "createdAt": item.created_at,
         "closedAt": item.closed_at,
-        "chargeId": item.charge_id if item.counts_in_balance else None,
     }
 
 
@@ -49,6 +53,7 @@ def customer_debts(item: CustomerDebts, actor: Actor) -> dict[str, Any]:
     return {
         "customer": customer(item.customer, actor),
         "debts": [debt(each) for each in item.debts],
+        "pendingCharges": [charge(each) for each in item.pending_charges],
     }
 
 
@@ -57,7 +62,14 @@ def charge(item: Charge) -> dict[str, Any]:
         "id": item.id,
         "customerId": item.customer_id,
         "debtIds": list(item.debt_ids),
+        "allocations": [
+            {"debtId": allocation.debt_id, "cents": allocation.cents}
+            for allocation in item.allocations
+        ],
         "amountCents": item.amount_cents,
+        "origin": item.origin.value,
+        "kind": item.kind.value,
+        "truncated": item.truncated,
         "channel": item.channel.value,
         "status": item.status.value,
         "createdAt": item.created_at,
