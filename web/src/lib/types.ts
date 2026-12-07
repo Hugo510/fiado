@@ -165,8 +165,12 @@ export interface PublicAccount {
     readonly amountCents: number;
     readonly channel: Channel;
     readonly kind: "FULL" | "PARTIAL";
+    readonly origin: Origin;
     readonly validUntil: number;
   }[];
+  /** El cobro en curso que el propio cliente creó, para retomar la espera. */
+  readonly ownChargeId: string | null;
+  readonly minPartialCents: number;
   readonly receipts: readonly {
     readonly id: string;
     readonly folio: string;
@@ -176,6 +180,23 @@ export interface PublicAccount {
     readonly origin: Origin;
     readonly late: boolean;
   }[];
+}
+
+/** El cobro del cliente, como lo ve al pagar desde su celular. */
+export interface OwnCharge {
+  readonly id: string;
+  readonly amountCents: number;
+  readonly channel: Channel;
+  readonly kind: "FULL" | "PARTIAL";
+  readonly origin: Origin;
+  readonly truncated: boolean;
+  readonly status: "PENDING" | "PAID" | "EXPIRED" | "CANCELLED";
+  readonly createdAt: number;
+  readonly validUntil: number;
+  readonly paidAt: number | null;
+  readonly receiptId: string | null;
+  readonly qrString: string | null;
+  readonly phoneLast4: string;
 }
 
 /** Lo que muestra la tarjeta de un comprobante. La comprobación pública no trae notas ni saldo. */

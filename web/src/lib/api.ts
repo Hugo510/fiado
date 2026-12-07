@@ -14,6 +14,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** El cuerpo de la respuesta, para errores que traen algo más que el mensaje. */
+    readonly data: Readonly<Record<string, unknown>> = {},
   ) {
     super(message);
     this.name = "ApiError";
@@ -61,6 +63,7 @@ export async function apiFetch<T>(path: string, request: ApiRequest = {}): Promi
       response.status,
       error.code ?? error.status ?? "ERROR",
       error.message ?? "La operación no se pudo completar.",
+      (data ?? {}) as Record<string, unknown>,
     );
   }
   return data as T;

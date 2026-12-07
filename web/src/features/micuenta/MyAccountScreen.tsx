@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Splash } from "@/components/AppShell";
 import { PublicPage } from "@/components/PublicPage";
-import { BotonSecundario, CLASE_ENLACE, TRAZO } from "@/components/ui/botones";
+import { BotonPrincipal, BotonSecundario, CLASE_ENLACE, TRAZO } from "@/components/ui/botones";
 import { CompartirEnlace } from "@/components/ui/CompartirEnlace";
 import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { CLASE_FILA } from "@/components/ui/FilaCliente";
@@ -20,6 +20,7 @@ import { clockTime, dayOfMonth } from "@/lib/time";
 import type { OwnReceipt, PublicAccount } from "@/lib/types";
 import { useFragment } from "@/lib/useFragment";
 import { useResource } from "@/lib/useResource";
+import { PayView } from "./PayView";
 
 /**
  * Mi cuenta: lo que el cliente ve con su enlace, sin sesión. El token llega en
@@ -34,6 +35,8 @@ export function MyAccountScreen() {
 function Account({ token }: { token: string }) {
   const [revision, setRevision] = useState(0);
   const [receiptId, setReceiptId] = useState<string | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [invalid, setInvalid] = useState(false);
   const account = useResource(
     `mi-cuenta:${token}`,
     () => apiFetch<PublicAccount>("/public/account", { token }),
@@ -49,6 +52,7 @@ function Account({ token }: { token: string }) {
     return () => document.removeEventListener("visibilitychange", refresh);
   }, []);
 
+  if (invalid) return <InvalidLink />;
   if (account.loading) {
     return (
       <div className="pt-5" aria-busy="true" aria-label="Cargando tu cuenta">
@@ -65,8 +69,29 @@ function Account({ token }: { token: string }) {
   if (receiptId) {
     return <OwnReceiptView token={token} id={receiptId} onBack={() => setReceiptId(null)} />;
   }
+  if (paying) {
+    return (
+      <PayView
+        token={token}
+        account={account.data}
+        resumeId={account.data.ownChargeId}
+        refresh={account.reload}
+        onBack={() => {
+          setPaying(false);
+          setRevision((current) => current + 1);
+        }}
+        onReceipt={(id) => {
+          setPaying(false);
+          setRevision((current) => current + 1);
+          setReceiptId(id);
+        }}
+        onInvalidLink={() => setInvalid(true)}
+      />
+    );
+  }
 
-  const { store, customer, debts, pendingCharges, receipts } = account.data;
+  const { store, customer, debts, pendingCharges, receipts, ownChargeId } = account.data;
+  const ownCharge = pendingCharges.find((charge) => charge.id === ownChargeId);
   return (
     <div className="grid animate-rise gap-5 pb-5">
       <header className="grid gap-1 pt-3">
@@ -100,6 +125,21 @@ function Account({ token }: { token: string }) {
         )}
         <p className="text-nota text-tinta-suave">Celular terminado en {customer.phoneLast4}</p>
       </section>
+
+      {ownCharge ? (
+        <BotonPrincipal onClick={() => setPaying(true)}>
+          Seguir con tu pago de {formatCents(ownCharge.amountCents)}
+        </BotonPrincipal>
+      ) : customer.availableCents > 0 ? (
+        <BotonPrincipal onClick={() => setPaying(true)}>Pagar desde mi celular</BotonPrincipal>
+      ) : (
+        customer.balanceCents > 0 && (
+          <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
+            La tienda ya tiene un cobro en curso por todo lo que debes. Págalo ahí, o espera a que
+            venza para pagar desde aquí.
+          </p>
+        )
+      )}
 
       {pendingCharges.length > 0 && (
         <section aria-labelledby="cobros-en-curso">
