@@ -45,6 +45,8 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
     peyApiKeyId: contextString(app, "peyApiKeyId"),
     webUrl: httpsUrl(app, "webUrl"),
     publicConcurrency: publicConcurrency(app),
+    storeTimezone: contextString(app, "storeTimezone"),
+    minPartialCents: minPartialCents(app),
   });
   const web = new WebStack(app, "FiadoWeb", {
     env,
@@ -73,6 +75,17 @@ function publicConcurrency(app: App): number | undefined {
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 0) {
     throw new Error(`publicConcurrency debe ser un entero de 0 en adelante, no "${value}"`);
+  }
+  return parsed;
+}
+
+/** Contexto `minPartialCents`: abono mínimo en centavos, de $1.00 a $1,000.00. */
+function minPartialCents(app: App): number | undefined {
+  const value = contextString(app, "minPartialCents");
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 100 || parsed > 100_000) {
+    throw new Error(`minPartialCents debe ser un entero de 100 a 100000, no "${value}"`);
   }
   return parsed;
 }

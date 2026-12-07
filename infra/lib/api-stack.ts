@@ -9,12 +9,15 @@ import {
 import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpUserPoolAuthorizer } from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
+import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import { SnsAction } from "aws-cdk-lib/aws-cloudwatch-actions";
 import type * as cognito from "aws-cdk-lib/aws-cognito";
 import type * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as scheduler from "aws-cdk-lib/aws-scheduler";
 import { LambdaInvoke } from "aws-cdk-lib/aws-scheduler-targets";
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
+import * as sns from "aws-cdk-lib/aws-sns";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import type { Construct } from "constructs";
 import { PYTHON_ARCHITECTURE, PYTHON_RUNTIME, pythonDependenciesLayer } from "./python-layer";
@@ -53,7 +56,14 @@ export interface ApiStackProps extends StackProps {
    * cuota de concurrencia tan baja que no permite reservar.
    */
   readonly publicConcurrency?: number;
+  /** Zona horaria del negocio (nombre IANA). Sin ella, America/Mexico_City. */
+  readonly storeTimezone?: string;
+  /** Abono mínimo de la instalación, en centavos. Sin él, el de la especificación ($10.00). */
+  readonly minPartialCents?: number;
 }
+
+/** Espacio de nombres de las métricas propias (lo fija `EmfTelemetry` en services). */
+export const METRICS_NAMESPACE = "Fiado";
 
 /** Rutas de la Lambda de API. Todas exigen token de Cognito. */
 export const API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = [
@@ -152,6 +162,12 @@ export class ApiStack extends Stack {
       "PythonDependencies",
       props.layerRequirementsPath,
     );
+    // Lo que el negocio configura y leen las funciones que atienden personas o cobran.
+    const storeSettings: Record<string, string> = {
+      ...(props.storeName ? { STORE_NAME: props.storeName } : {}),
+      ...(props.storeTimezone ? { STORE_TIMEZONE: props.storeTimezone } : {}),
+      ...(props.minPartialCents ? { MIN_PARTIAL_CENTS: String(props.minPartialCents) } : {}),
+    };
     const common = {
       runtime: PYTHON_RUNTIME,
       architecture: PYTHON_ARCHITECTURE,
@@ -207,7 +223,7 @@ export class ApiStack extends Stack {
         LINK_KEY_SECRET_ID: linkSigningKey.secretArn,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-api",
-        ...(props.storeName ? { STORE_NAME: props.storeName } : {}),
+        ...storeSettings,
         ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
         ...(props.webUrl ? { WEB_URL: props.webUrl } : {}),
       },
@@ -246,7 +262,7 @@ export class ApiStack extends Stack {
         PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId.secretArn,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-public",
-        ...(props.storeName ? { STORE_NAME: props.storeName } : {}),
+        ...storeSettings,
         ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
       },
     });
@@ -292,7 +308,7 @@ export class ApiStack extends Stack {
         PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId.secretArn,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-payday",
-        ...(props.storeName ? { STORE_NAME: props.storeName } : {}),
+        ...storeSettings,
         ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
       },
     });
@@ -318,6 +334,67 @@ export class ApiStack extends Stack {
         maxEventAge: Duration.minutes(PAYDAY_RATE_MINUTES),
       }),
     });
+
+    // --- Alarmas ----------------------------------------------------------------
+    // Avisan a un tema sin suscriptores: quien opere la instalación se suscribe
+    // después del despliegue. Sin datos no hay alarma: una tienda sin
+    // movimiento no es una falla.
+    const alarmTopic = new sns.Topic(this, "AlarmTopic", {
+      displayName: "Fiado: alarmas",
+      enforceSSL: true,
+    });
+    const ownMetric = (metricName: string, service: string, statistic: string) =>
+      new cloudwatch.Metric({
+        namespace: METRICS_NAMESPACE,
+        metricName,
+        dimensionsMap: { service },
+        statistic,
+        period: Duration.minutes(PAYDAY_RATE_MINUTES),
+      });
+    const alarms: ReadonlyArray<readonly [string, string, cloudwatch.IMetric]> = [
+      [
+        "WebhookErrorsAlarm",
+        "Fiado: la Lambda del webhook falló. pey reintenta; revisa sus registros.",
+        webhookFn.metricErrors({ period: Duration.minutes(5), statistic: "Sum" }),
+      ],
+      [
+        "WebhookServerErrorAlarm",
+        "Fiado: el webhook respondió 5xx (secreto sin cargar o mal configurado).",
+        ownMetric("WebhookServerError", "fiado-webhook", "Sum"),
+      ],
+      [
+        "PaydayErrorsAlarm",
+        "Fiado: el proceso del día de pago falló.",
+        paydayFn.metricErrors({
+          period: Duration.minutes(PAYDAY_RATE_MINUTES),
+          statistic: "Sum",
+        }),
+      ],
+      [
+        "PaydayFailuresAlarm",
+        "Fiado: hay ejecuciones del día de pago en la cola de fallos.",
+        paydayFailures.metricApproximateNumberOfMessagesVisible({
+          period: Duration.minutes(5),
+          statistic: "Maximum",
+        }),
+      ],
+      [
+        "StaleExceptionsAlarm",
+        "Fiado: hay pagos en «Por revisar» sin resolver desde hace más de un día.",
+        ownMetric("ExceptionsOpenOverOneDay", "fiado-payday", "Maximum"),
+      ],
+    ];
+    for (const [id, description, metric] of alarms) {
+      const alarm = new cloudwatch.Alarm(this, id, {
+        alarmDescription: description,
+        metric,
+        threshold: 1,
+        evaluationPeriods: 1,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      });
+      alarm.addAlarmAction(new SnsAction(alarmTopic));
+    }
 
     // Temporal: crea un QR real y concilia pagos para la primera prueba real
     // con pey. Se retira cuando esa prueba termine; la aplicación usa
@@ -447,6 +524,10 @@ export class ApiStack extends Stack {
     new CfnOutput(this, "PeyBankAccountIdSecretArn", { value: peyBankAccountId.secretArn });
     new CfnOutput(this, "LinkSigningKeySecretArn", { value: linkSigningKey.secretArn });
     new CfnOutput(this, "PeyOpsFunctionName", { value: peyOpsFn.functionName });
+    new CfnOutput(this, "AlarmTopicArn", {
+      value: alarmTopic.topicArn,
+      description: "Tema de SNS de las alarmas. Nace sin suscriptores.",
+    });
     new CfnOutput(this, "PaydayFailuresQueueUrl", {
       value: paydayFailures.queueUrl,
       description: "Cola de fallos del proceso del día de pago",

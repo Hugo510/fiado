@@ -223,6 +223,73 @@ test("API: el día de pago corre cada 15 minutos en su Lambda, con cola de fallo
   }
 });
 
+test("API: las alarmas avisan a un tema de SNS sin suscriptores", () => {
+  t.api.resourceCountIs("AWS::SNS::Topic", 1);
+  t.api.resourceCountIs("AWS::SNS::Subscription", 0);
+  const alarms = Object.values(t.api.findResources("AWS::CloudWatch::Alarm"));
+  assert.equal(alarms.length, 5);
+  for (const alarm of alarms) {
+    assert.equal(alarm.Properties.AlarmActions.length, 1);
+    assert.equal(alarm.Properties.TreatMissingData, "notBreaching");
+    assert.equal(alarm.Properties.Threshold, 1);
+  }
+  // Las métricas propias llevan el mismo espacio y servicio que emiten las Lambdas.
+  for (const [MetricName, service] of [
+    ["WebhookServerError", "fiado-webhook"],
+    ["ExceptionsOpenOverOneDay", "fiado-payday"],
+  ]) {
+    t.api.hasResourceProperties("AWS::CloudWatch::Alarm", {
+      Namespace: "Fiado",
+      MetricName,
+      Dimensions: [{ Name: "service", Value: service }],
+    });
+  }
+  t.api.hasResourceProperties("AWS::CloudWatch::Alarm", {
+    Namespace: "AWS/SQS",
+    MetricName: "ApproximateNumberOfMessagesVisible",
+  });
+  assert.equal(
+    alarms.filter(
+      (alarm) =>
+        alarm.Properties.Namespace === "AWS/Lambda" && alarm.Properties.MetricName === "Errors",
+    ).length,
+    2,
+  );
+  for (const [Handler, service] of [
+    ["fiado.entrypoints.webhook.handler", "fiado-webhook"],
+    ["fiado.entrypoints.payday.handler", "fiado-payday"],
+  ]) {
+    t.api.hasResourceProperties("AWS::Lambda::Function", {
+      Handler,
+      Environment: { Variables: Match.objectLike({ POWERTOOLS_SERVICE_NAME: service }) },
+    });
+  }
+});
+
+test("API: la zona horaria y el abono mínimo llegan como configuración", () => {
+  const configured = Template.fromStack(
+    buildTestApp({ storeTimezone: "America/Tijuana", minPartialCents: "2000" }).api,
+  );
+  for (const name of ["api", "public", "payday"]) {
+    configured.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: `fiado.entrypoints.${name}.handler`,
+      Environment: {
+        Variables: Match.objectLike({
+          STORE_TIMEZONE: "America/Tijuana",
+          MIN_PARTIAL_CENTS: "2000",
+        }),
+      },
+    });
+  }
+  const [fn] = Object.values(t.api.findResources("AWS::Lambda::Function")).filter(
+    (resource) => resource.Properties.Handler === "fiado.entrypoints.api.handler",
+  );
+  // Sin configurarlos, valen los de la especificación, que están en el código.
+  assert.equal(fn.Properties.Environment.Variables.STORE_TIMEZONE, undefined);
+  assert.equal(fn.Properties.Environment.Variables.MIN_PARTIAL_CENTS, undefined);
+  assert.throws(() => buildTestApp({ minPartialCents: "5" }), /minPartialCents/);
+});
+
 test("API: CORS acepta PUT y solo el origen del sitio cuando se conoce", () => {
   t.api.hasResourceProperties("AWS::ApiGatewayV2::Api", {
     CorsConfiguration: Match.objectLike({
