@@ -31,21 +31,37 @@ function normalize(text: string): string {
 
 /** Pantalla principal: quién debe y quién está al corriente. */
 export function CustomersScreen() {
+  const [adding, setAdding] = useState(false);
   return (
-    <AppShell>
-      <Customers />
+    <AppShell
+      footer={
+        <Button
+          block
+          onClick={() => setAdding(true)}
+          icon={<Plus className="size-5" aria-hidden />}
+        >
+          Agregar cliente
+        </Button>
+      }
+    >
+      <Customers adding={adding} setAdding={setAdding} />
     </AppShell>
   );
 }
 
-function Customers() {
+function Customers({
+  adding,
+  setAdding,
+}: {
+  adding: boolean;
+  setAdding: (adding: boolean) => void;
+}) {
   const { api, me, isOwner } = useSession();
   const { revision } = useMostrador();
   const router = useRouter();
   const toast = useToast();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const [adding, setAdding] = useState(false);
 
   const customers = useResource(
     "customers",
@@ -101,14 +117,6 @@ function Customers() {
             : "Cargando la libreta…"}
         </p>
       </section>
-
-      <Button
-        block
-        onClick={() => setAdding(true)}
-        icon={<Plus className="size-5" aria-hidden />}
-      >
-        Agregar cliente
-      </Button>
 
       <div className="grid gap-2 py-4">
         <label className="grid gap-2">

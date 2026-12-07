@@ -55,6 +55,8 @@
   --animate-fade: fade 0.25s ease-out both;
   --animate-sheet: sheet 0.3s var(--ease-out-soft) both;
   --animate-drop: drop 0.4s var(--ease-out-soft) both;
+  /* La palomita se traza al confirmarse un pago: el movimiento dice "ya quedó". */
+  --animate-draw: draw 0.45s 0.1s var(--ease-out-soft) both;
 
   @keyframes rise {
     from {
@@ -80,6 +82,14 @@
     }
     to {
       transform: none;
+    }
+  }
+  @keyframes draw {
+    from {
+      stroke-dashoffset: 48;
+    }
+    to {
+      stroke-dashoffset: 0;
     }
   }
   @keyframes drop {

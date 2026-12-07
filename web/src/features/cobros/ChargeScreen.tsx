@@ -1,6 +1,5 @@
 "use client";
 
-import { Check } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -8,6 +7,7 @@ import { AppShell } from "@/components/AppShell";
 import { BUTTON_BASE, BUTTON_VARIANTS, Button } from "@/components/ui/Button";
 import { ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
+import { Palomita } from "@/components/ui/Palomita";
 import { Status } from "@/components/ui/Status";
 import { useToast } from "@/components/ui/Toasts";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
@@ -156,7 +156,7 @@ function ChargeView({
           : "Venciendo…"}
       </p>
 
-      <p className="text-nota text-tinta-suave" role="status">
+      <p className="animate-pulse text-nota text-tinta-suave" role="status">
         Esperando el pago. Esta pantalla se actualiza sola.
       </p>
 
@@ -224,7 +224,7 @@ function Paid({ charge, name, back }: { charge: Charge; name?: string; back: str
   return (
     <div className="grid animate-rise gap-4" role="status">
       <h2 className="flex items-center gap-2 text-titular text-pagado">
-        <Check className="size-8 shrink-0" strokeWidth={3} aria-hidden />
+        <Palomita className="size-8 shrink-0" />
         Pagado
       </h2>
       <Money size="xl" cents={charge.amountCents} />
