@@ -70,6 +70,7 @@ Los handlers no saben dónde corren. Lo que cambia son los adaptadores, que elig
 | Identidad | Cognito, validado por API Gateway | Dos usuarios ficticios: `Bearer dev-owner` y `Bearer dev-employee` |
 | Datos | DynamoDB | DynamoDB Local, vía `AWS_ENDPOINT_URL_DYNAMODB` |
 | Secretos | Secrets Manager | `.env.local` |
+| Llave de enlaces | Secreto que genera Secrets Manager; nadie lo conoce | `LINK_SIGNING_KEY` en `.env.local` (valor ficticio en `.env.example`) |
 | Pagos | pey real | Simulador, o pey real |
 
 La identidad de desarrollo y el servidor local se niegan a arrancar si
@@ -155,9 +156,11 @@ en `web/src/app/globals.css`:
 | `/cliente/?id=` | Cuenta del cliente: anotar fiado, cobrar todo o «Solo una parte», y ver lo que está en cobro | Dueño y empleado; solo el dueño cancela notas y perdona el resto |
 | `/cobro/?id=` | Cobro en curso: QR, solicitud al celular o link, «Cancelar este cobro» y el resultado | Dueño y empleado |
 | `/comprobante/?id=` | Comprobante de un pago, consultado en vivo: folio, fecha, monto, a qué notas se aplicó y cuánto quedó debiendo | Dueño y empleado |
+| `/mi-cuenta/#t=<token>` | Mi cuenta: lo que el cliente ve con su enlace (saldo, notas abiertas, cobros en curso, sus últimos 20 pagos y cada comprobante) | Sin sesión: quien tenga el enlace |
+| `/comprobante/#r=<token>` | Comprobación pública de un comprobante: «Válido» con lo mínimo o «Puede ser falso» | Sin sesión: quien tenga el enlace o el código |
 | `/corte/` | Corte del día: cobrado (con su desglose por origen y cuántos fueron abonos), fiado, por cobrar, y «Buscar comprobante» por folio | Solo dueño |
 | `/excepciones/` | Bandeja "Por revisar": pagos que no saldaron ninguna nota. Se cierran con una nota | Solo dueño |
-| `/cuenta/` | Sesión y sonido del aviso | Dueño y empleado |
+| `/cuenta/` | Sesión y sonido del aviso. El dueño ve además los Ajustes del negocio: Mi cuenta encendida o apagada y el abono mínimo | Dueño y empleado |
 
 En el buscador de la libreta también se puede anotar de prisa: al escribir a
 quién, cuánto y qué («lupita 45 pan») aparece un botón que anota ese fiado con
@@ -190,6 +193,10 @@ Todas las rutas bajo `/api` exigen usuario. En local son `Bearer dev-owner`
 | `GET /api/customers/{id}/receipts?cursor=` | Comprobantes del cliente, del más reciente al más viejo, de 20 en 20 (`nextCursor`) | Ambos |
 | `GET /api/receipts/{id}` | Un comprobante | Ambos |
 | `GET /api/receipts?folio=` | Busca un comprobante por su folio (`F-XXXX-XXXX`; acepta minúsculas y sin guiones). Si no existe responde 404 `RECEIPT_NOT_FOUND` | Ambos |
+| `GET /api/customers/{id}/link` | El enlace de Mi cuenta del cliente, para compartirlo. Pedirlo cuenta como compartirlo y revive uno caducado | Ambos |
+| `POST /api/customers/{id}/link/rotate` | Anula el enlace (el anterior deja de servir al instante) y devuelve uno nuevo | Ambos |
+| `PUT /api/customers/{id}/link` | `{"enabled": true \| false}`: activa o desactiva el enlace sin cambiarlo | Ambos |
+| `GET` y `PUT /api/settings` | Ajustes del negocio: `publicAccountEnabled` y `minPartialCents` | Dueño |
 | `GET /api/summary?date=` | Corte del día: lee solo los comprobantes, notas y excepciones de ese día, por rango de llave | Dueño |
 | `GET /api/events?since=` | Avisos para el mostrador. Sin `since` devuelve solo el cursor de arranque. | Ambos |
 
@@ -225,6 +232,49 @@ Reglas que cumple el servidor:
   en local, contexto `webUrl` en CDK).
 - Los errores responden `{"code": "...", "message": "..."}` con un código
   estable y un mensaje apto para mostrarse.
+
+### Mi cuenta: el enlace del cliente
+
+Desde la cuenta de un cliente, «Compartir su cuenta» muestra un código para
+escanear y el enlace `https://<sitio>/mi-cuenta/#t=<token>`. La app no envía
+mensajes: quien comparte es el tendero, desde su teléfono.
+
+- El token es `<customerId>.<versión>.<firma>`, con HMAC-SHA256 de
+  `cuenta|<storeId>|<customerId>|<versión>` y la llave de enlaces. No se guarda
+  ningún token. Va en el fragmento de la dirección, así que el navegador no lo
+  manda al servidor del sitio; a la API viaja solo en `Authorization: Bearer`.
+- «Anular» sube la versión del cliente; «Desactivar» lo apaga sin cambiarlo; el
+  dueño puede apagar Mi cuenta para todo el negocio en Ajustes. Además caduca a
+  los 180 días sin compartirse ni abrirse.
+- Un enlace que no sirve responde siempre lo mismo, 404 `LINK_INVALID`, sea
+  falso, anulado, desactivado o caducado. La firma se compara en tiempo
+  constante antes de leer la base de datos.
+- Cada cliente tiene 60 lecturas por minuto; al pasarlas, 429 con
+  `retry-after`. Los contadores viven en la tabla y caducan solos.
+- Las respuestas llevan `Cache-Control: no-store`, las páginas `noindex` y
+  `no-referrer`, y el service worker nunca guarda `/public`. En los registros
+  solo hay identificadores internos.
+
+Rutas públicas, en una función Lambda aparte y sin Cognito:
+
+| Ruta | Qué hace |
+| --- | --- |
+| `GET /public/account` | Todo lo que muestra Mi cuenta, en una llamada |
+| `GET /public/receipts/{id}` | Uno de sus comprobantes, completo. El de otro cliente responde igual que uno que no existe |
+| `GET /public/receipt` | Comprueba un comprobante con el token de su enlace (`<comprobanteId>.<firma>`). Devuelve folio, fecha, monto, negocio, nombre de pila, canal y si llegó fuera de tiempo; nunca las notas ni el saldo |
+
+```bash
+TOKEN=$(curl -s $API/api/customers/<id>/link -H "authorization: Bearer dev-employee" \
+  | python -c "import json,sys; print(json.load(sys.stdin)['link']['token'])")
+curl -s $API/public/account -H "authorization: Bearer $TOKEN"
+```
+
+El enlace de un comprobante no lleva versión: una vez compartido no se puede
+anular. Pagar desde Mi cuenta y el día de pago llegan en los pasos siguientes.
+
+Si tu `.env.local` es anterior a Mi cuenta, `npm run dev` le agrega
+`LINK_SIGNING_KEY` con el valor ficticio de `.env.example`. Cambiar esa llave
+anula todos los enlaces ya compartidos.
 
 ### Qué pasa con cada pago
 
@@ -446,6 +496,20 @@ pertenece a un cobro del fiado, lo acompaña una excepción `NO_ACTIVE_CHARGE`.
 Configuración opcional por contexto de CDK (`npm run deploy -- -c clave=valor`):
 `storeName` (nombre del negocio en la aplicación), `peyApiKeyId` (rechaza avisos
 de otra llave) y `webUrl` (dirección HTTPS del sitio, habilita el link de pago).
+
+**El despliegue real exige `webUrl`.** Con él, CORS acepta solo el origen del
+sitio. Sin él, `cdk synth` pasa pero CORS queda abierto a cualquier origen y
+CDK lo dice con una advertencia.
+
+La Lambda pública (Mi cuenta) reserva 10 ejecuciones simultáneas para no
+competir con la API del negocio. AWS exige dejar al menos 100 sin reservar en
+la cuenta, así que una cuenta con cuota baja no puede reservar: en ese caso
+despliega con `-c publicConcurrency=0` (no reserva) o pide más cuota. Las rutas
+`/public` tienen además su propio límite en API Gateway, 10 por segundo con
+ráfaga de 20, común a todos los clientes.
+
+La llave con la que se firman los enlaces (`LinkSigningKey`) la genera Secrets
+Manager al desplegar; no hay que cargarla a mano.
 
 ## Convenciones
 

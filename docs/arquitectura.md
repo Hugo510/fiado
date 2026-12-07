@@ -63,7 +63,9 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Entidad | PK | SK | Atributos principales |
 | --- | --- | --- | --- |
 | Negocio | `STORE#<storeId>` | `META` | nombre, `bankAccountId` de pey, fecha de alta |
-| Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo (`balanceCents`) y apartado por cobros vigentes (`reservedCents`), en centavos |
+| Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo (`balanceCents`) y apartado por cobros vigentes (`reservedCents`), en centavos. De su enlace de Mi cuenta: `linkVersion`, `linkEnabled`, `linkSharedAt` y `linkLastSeenDay` |
+| Configuración | `STORE#<storeId>` | `SETTINGS` | `publicAccountEnabled`, `minPartialCents`, `linkIdleDays`. Lo que no está guardado sale de la configuración de la instalación |
+| Contador de límite | `STORE#<storeId>` | `RATE#<sujeto>#<acción>#<ventana>` | llamadas de esa ventana; caduca solo. El sujeto es el cliente o, al comprobar un comprobante, `RCPT:<id>` |
 | Deuda | `STORE#<storeId>` | `DEBT#<debtId>` | `customerId`, concepto, monto en centavos, pagado (`paidCents`), apartado (`reservedCents`), perdonado (`forgivenCents`), disponible (`availableCents`), estado, quién la anotó, fechas |
 | Cobro | `STORE#<storeId>` | `CHARGE#<chargeId>` | `customerId`, asignaciones (nota y centavos, máximo 20), monto, canal, origen (`COUNTER`, `CUSTOMER`, `PAYDAY`), tipo (`FULL` o `PARTIAL`), referencia de pey, estado, vigencia |
 | Pago | `STORE#<storeId>` | `PAY#<transactionId>` | `chargeId`, monto recibido, `datePaid`, `numRef`, tipo de evento, `receiptId` y folio si saldó |
@@ -94,13 +96,15 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Novedades para el mostrador | Consulta de `EVT#` posteriores a la última fecha vista |
 | Comprobantes de un cliente | Índice 1: `GSI1PK = CUST#<customerId>`, `GSI1SK = RCPT#<fecha>#<id>`, del más reciente al más viejo, paginado de 20 en 20 |
 | Comprobante por folio | Lectura de `FOLIO#<folio>` y luego de `RCPT#<receiptId>` |
+| Abrir Mi cuenta | Lectura por llave del cliente y de `SETTINGS`; notas abiertas y comprobantes por el índice 1; cobros en curso por el índice de pendientes |
+| Contar una llamada pública | `UpdateItem` con `ADD` sobre el contador de la ventana |
 | Corte del día | Tres consultas por rango de llave sobre `PK`: comprobantes `RCPT#` (lo cobrado), notas `DEBT#` (lo fiado) y excepciones `EXC#` del día. Los ids de comprobantes y notas empiezan con su fecha, así que el rango del día (medianoche a medianoche en la zona del negocio) se pide directo; nada lee la tabla completa |
 
 El saldo del cliente se actualiza en la misma transacción que la deuda y el pago, para que nunca queden desfasados. Apartar, saldar y soltar son cada una una sola transacción con condiciones y hasta 3 intentos; el detalle está en `docs/fiado-de-dos-lados.md`, sección 4.4. El verificador `npm run check:saldos` comprueba el invariante: saldo del cliente = suma de lo que falta de sus notas, y apartado del cliente = suma de lo apartado de sus notas = suma de sus cobros pendientes; lo pagado de cada nota = suma de las líneas de sus comprobantes, y cada folio apunta a un solo comprobante.
 
 ## API propia
 
-Todas las rutas bajo `/api` exigen un token de Cognito. La ruta del webhook no lleva token: se protege con la firma.
+Todas las rutas bajo `/api` exigen un token de Cognito. La ruta del webhook no lleva token: se protege con la firma. Las rutas bajo `/public` tampoco llevan token de Cognito: quien llama manda en `Authorization: Bearer` el token firmado de su enlace, y las atiende una función Lambda aparte.
 
 | Método y ruta | Qué hace | Rol |
 | --- | --- | --- |
@@ -118,10 +122,17 @@ Todas las rutas bajo `/api` exigen un token de Cognito. La ruta del webhook no l
 | `GET /api/customers/{id}/receipts?cursor=` | Comprobantes del cliente, paginados | Ambos |
 | `GET /api/receipts/{id}` | Un comprobante | Ambos |
 | `GET /api/receipts?folio=` | Comprobante por folio; 404 si no existe | Ambos |
+| `GET /api/customers/{id}/link` | Enlace de Mi cuenta para compartir | Ambos |
+| `POST /api/customers/{id}/link/rotate` | Anula el enlace y devuelve uno nuevo | Ambos |
+| `PUT /api/customers/{id}/link` | Activa o desactiva el enlace | Ambos |
+| `GET` y `PUT /api/settings` | Ajustes del negocio | Dueño |
 | `GET /api/summary?date=` | Corte del día (por rango de llave, en la zona del negocio) | Dueño |
 | `GET /api/exceptions` | Bandeja de excepciones | Dueño |
 | `POST /api/exceptions/{id}/resolve` | Cierra una excepción con nota | Dueño |
 | `POST /webhooks/pey` | Recibe los avisos de pey | Sin token, firma obligatoria |
+| `GET /public/account` | Mi cuenta del cliente | Sin Cognito: token firmado del enlace |
+| `GET /public/receipts/{id}` | Uno de sus comprobantes | Sin Cognito: token firmado del enlace |
+| `GET /public/receipt` | Comprobación pública de un comprobante | Sin Cognito: token firmado del comprobante |
 
 Reglas del contrato:
 
@@ -185,6 +196,19 @@ Decisiones sobre esos campos:
 
 El dinero de una excepción ya está en la cuenta del negocio. El sistema no lo devuelve: lo muestra al dueño para que lo arregle con su cliente.
 
+### Mi cuenta y la Lambda pública
+
+El cliente abre `https://<sitio>/mi-cuenta/#t=<token>`. El token (`<customerId>.<versión>.<firma>`, HMAC-SHA256 con una llave propia) va en el fragmento y solo viaja a la API en `Authorization`. La Lambda pública:
+
+1. Comprueba la firma en tiempo constante, sin leer la base de datos.
+2. Lee al cliente y la configuración, y revisa versión, estado del enlace, caducidad por desuso (180 días) y el interruptor del negocio. Todo lo que no sirve responde el mismo 404 `LINK_INVALID`.
+3. Cuenta la llamada contra el límite del cliente (60 lecturas por minuto) y, si se pasó, responde 429 con el tiempo de espera.
+4. Anota la apertura del día, como mucho una vez al día, y responde con `Cache-Control: no-store`.
+
+Es una función separada de la API del negocio: no conoce ningún secreto de pey, solo lee la tabla y actualiza contadores y la última apertura, tiene concurrencia reservada y sus rutas llevan un límite propio en API Gateway. Ese límite es común a todos los clientes: un abuso sostenido puede dejar sin Mi cuenta a los demás durante ese rato, pero nunca afecta a la tienda. La llave de enlaces la genera Secrets Manager; la leen la Lambda pública (para comprobar) y la de API (para armar el enlace que la tienda comparte).
+
+El enlace de un comprobante (`/comprobante/#r=<comprobanteId>.<firma>`) usa la misma llave y no lleva versión: no se puede anular. Su comprobación pública devuelve solo folio, fecha, monto, negocio, nombre de pila, canal y si llegó fuera de tiempo.
+
 ## Estructura del repositorio y stacks de CDK
 
 Un solo repositorio con tres carpetas: infraestructura, servicios y aplicación web. Las funciones siguen arquitectura limpia para que el dominio se pruebe sin AWS.
@@ -203,7 +227,7 @@ fiado/
 │   │   ├── domain/             entidades, estados y reglas; sin dependencias
 │   │   ├── application/        casos de uso y puertos
 │   │   ├── infrastructure/     DynamoDB, cliente de pey, secretos
-│   │   └── entrypoints/        handlers de Lambda: api y webhook
+│   │   └── entrypoints/        handlers de Lambda: api, webhook y public
 │   └── tests/                  unitarias de dominio y de casos de uso
 ├── web/                        Next.js con TypeScript, exportación estática
 │   └── src/
@@ -217,7 +241,7 @@ fiado/
 | --- | --- | --- |
 | Datos | Tabla de DynamoDB con dos índices y caducidad automática | Nada |
 | Identidad | Grupo de usuarios de Cognito, grupos de dueño y empleado, cliente web | Nada |
-| API | API Gateway, Lambda de API, Lambda de webhook, permisos mínimos sobre la tabla y los secretos | Datos, Identidad |
+| API | API Gateway, Lambda de API, Lambda de webhook y Lambda pública (Mi cuenta), con permisos mínimos sobre la tabla y los secretos | Datos, Identidad |
 | Web | Bucket privado, distribución de CloudFront y carga del sitio compilado | API, Identidad |
 
 Convenciones:

@@ -386,5 +386,10 @@ Además: el barrido de vigencias pasa al índice de pendientes en el paso 1.
 Notas de implementación que no cambian ninguna regla:
 
 - La nota guarda `availableCents` además de los campos de la sección 4.1, porque una condición de DynamoDB no puede hacer la resta `amount − paid − forgiven − reserved`. Se escribe en la misma transacción que los demás y el verificador del invariante comprueba que coincide.
-- Hasta que exista el renglón `SETTINGS` (paso 3), `minPartialCents` sale de la variable `MIN_PARTIAL_CENTS`.
+- Desde el paso 3 existe el renglón `SETTINGS`. Guarda lo que el dueño cambia en Ajustes (`publicAccountEnabled`, `minPartialCents`, `linkIdleDays`); lo que no está guardado, y además `storeName` y `timezone`, salen de la configuración de la instalación (`MIN_PARTIAL_CENTS`, `STORE_NAME`, `STORE_TIMEZONE`).
+- La última vez que el tendero compartió el enlace se guarda en `linkSharedAt`, junto a `linkLastSeenDay`. Pedir el enlace (`GET /api/customers/{id}/link`) cuenta como compartirlo.
+- La API devuelve el token y la ruta (`/mi-cuenta/#t=…`); la dirección completa la arma el sitio con su propio origen, así el enlace funciona igual en local y desplegado.
+- El límite de lecturas cuenta solo enlaces vigentes, para que quien conserve un enlace anulado no gaste el límite del cliente. La comprobación pública de un comprobante lleva su propio contador por comprobante (60 por minuto).
+- La llave de enlaces la genera Secrets Manager al desplegar, en lugar de cargarse a mano: nadie necesita conocerla. En local sale de `LINK_SIGNING_KEY`.
+- En el paso 3 Mi cuenta solo lee: no suelta cobros vencidos. Un cobro vencido que aún no se soltó deja de mostrarse como «en curso», pero su monto sigue apartado hasta que la tienda abre esa cuenta; se resuelve en el paso 4, cuando el cliente puede pagar.
 
