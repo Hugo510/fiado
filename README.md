@@ -12,7 +12,8 @@ completa está en [docs/arquitectura.md](docs/arquitectura.md).
 | `infra/` | AWS CDK en TypeScript. Cuatro stacks: `FiadoData`, `FiadoAuth`, `FiadoApi` y `FiadoWeb`. |
 | `services/` | Lambdas en Python con arquitectura limpia: `domain`, `application`, `infrastructure` y `entrypoints`. En `services/local/` están las herramientas de desarrollo, que no se empaquetan. |
 | `web/` | Next.js con TypeScript, exportado como sitio estático. |
-| `docs/` | Especificación y decisiones. |
+| `e2e/` | Recorridos de punta a punta con Playwright y dos navegadores, contra el entorno local. |
+| `docs/` | Especificación y decisiones. «Fiado de dos lados» (Mi cuenta, abonos, día de pago, comprobantes) está en `docs/fiado-de-dos-lados.md`. |
 | `scripts/` | Comandos del entorno local. |
 
 ## Requisitos
@@ -146,8 +147,8 @@ en `web/src/app/globals.css`:
 | --- | --- | --- |
 | `/entrar/` | Inicio de sesión. En local se elige entre dos usuarios ficticios; en AWS pide correo y contraseña de Cognito | Público |
 | `/` | Libreta: clientes, búsqueda y filtros | Dueño y empleado |
-| `/cliente/?id=` | Cuenta del cliente: anotar fiado, elegir notas y cobrar | Dueño y empleado; solo el dueño cancela notas |
-| `/cobro/?id=` | Cobro en curso: QR, solicitud al celular o link, y el resultado | Dueño y empleado |
+| `/cliente/?id=` | Cuenta del cliente: anotar fiado, cobrar todo o «Solo una parte», y ver lo que está en cobro | Dueño y empleado; solo el dueño cancela notas y perdona el resto |
+| `/cobro/?id=` | Cobro en curso: QR, solicitud al celular o link, «Cancelar este cobro» y el resultado | Dueño y empleado |
 | `/corte/` | Corte del día: cobrado, fiado y por cobrar | Solo dueño |
 | `/excepciones/` | Bandeja "Por revisar": pagos que no saldaron ninguna nota. Se cierran con una nota | Solo dueño |
 | `/cuenta/` | Sesión y sonido del aviso | Dueño y empleado |
@@ -156,7 +157,8 @@ En el buscador de la libreta también se puede anotar de prisa: al escribir a
 quién, cuánto y qué («lupita 45 pan») aparece un botón que anota ese fiado con
 un toque. No usa IA ni rutas nuevas: llama al mismo `POST /api/debts`.
 
-El empleado no ve saldos ni montos acumulados; la API tampoco se los envía.
+El empleado ve el saldo y lo disponible de cada cliente, pero no sumas de
+varios clientes (corte, total «Por cobrar»); la API tampoco se las envía.
 Con la sesión abierta, cualquier pantalla muestra el aviso de mostrador cuando
 entra un pago. El inicio de sesión con Cognito se probará al desplegar; en
 local se usa la identidad de desarrollo.
@@ -169,12 +171,14 @@ Todas las rutas bajo `/api` exigen usuario. En local son `Bearer dev-owner`
 | Ruta | Qué hace | Rol |
 | --- | --- | --- |
 | `GET /api/me` | Usuario, rol y negocio | Ambos |
-| `GET /api/customers` | Clientes, primero quien debe | Ambos. El empleado no recibe saldo ni celular completo. |
+| `GET /api/customers` | Clientes, primero quien debe | Ambos. El empleado no recibe el celular completo. |
 | `POST /api/customers` | Alta con `name`, `phone` y `consent: true` | Ambos |
 | `GET /api/customers/{id}/debts` | Deudas del cliente | Ambos. El empleado ve lo que se debe y lo pagado en las últimas 24 horas. |
 | `POST /api/debts` | Anota un fiado: `customerId`, `concept`, `amountCents` | Ambos |
-| `POST /api/debts/{id}/cancel` | Cancela una deuda abierta | Dueño |
-| `POST /api/charges` | Cobra una o varias deudas: `debtIds`, `channel` (`QR`, `PUSH` o `LINK`) | Ambos |
+| `POST /api/debts/{id}/cancel` | Cancela una deuda abierta, sin pagos ni apartado | Dueño |
+| `POST /api/debts/{id}/forgive` | Perdona el resto de una nota con pago parcial | Dueño |
+| `POST /api/charges` | Cobra con `debtIds` (todo lo disponible de esas notas) o con `customerId` y `amountCents` (abono), más `channel` (`QR`, `PUSH` o `LINK`) | Ambos |
+| `POST /api/charges/{id}/cancel` | Cancela un cobro pendiente y suelta lo apartado | Ambos |
 | `GET /api/charges/{id}` | Estado del cobro. Lo marca vencido si ya pasó su vigencia. | Ambos |
 | `POST /api/charges/{id}/verify` | "Verificar pago": pregunta a pey y registra igual que el webhook | Ambos |
 | `GET /api/events?since=` | Avisos para el mostrador. Sin `since` devuelve solo el cursor de arranque. | Ambos |
@@ -194,9 +198,15 @@ curl -s -X POST $API/api/charges -H "authorization: Bearer dev-employee" \
 
 Reglas que cumple el servidor:
 
-- Un cobro cubre deudas completas y abiertas de un solo cliente (hasta 20). Al
-  crearlo, las deudas pasan a `CHARGING` antes de llamar a pey; si pey falla,
-  el cobro queda `CANCELLED` y las deudas vuelven a `OPEN`.
+- Un cobro aparta una cantidad sobre notas concretas de un solo cliente (hasta
+  20), primero la más vieja. Lo apartado no entra en otro cobro. Se aparta
+  antes de llamar a pey; si pey falla, el cobro queda `CANCELLED` y lo apartado
+  se suelta. Lo mismo pasa al vencer o al cancelarlo.
+- Un abono va de `MIN_PARTIAL_CENTS` ($10.00 por defecto) a lo disponible del
+  cliente. Cobrar todo lo disponible no tiene mínimo.
+- Cada escritura que mueve saldos es una sola transacción de DynamoDB con
+  condiciones y hasta 3 intentos. `npm run check:saldos` comprueba que los
+  saldos cuadran; las pruebas de integración lo corren al terminar cada caso.
 - `idempotency-key` (8 a 64 caracteres, letras, dígitos, `-` y `_`) hace que un
   doble toque devuelva el mismo cobro sin llamar otra vez a pey. Dura 24 horas.
 - Vigencia: 10 minutos para QR y solicitud al celular, 24 horas para link. Un
@@ -211,8 +221,9 @@ Reglas que cumple el servidor:
 El webhook y "verificar pago" terminan en el mismo caso de uso. El cobro se
 localiza siempre por la referencia de pey (índice 2); la metadata sola no basta.
 Si el pago es nuevo, corresponde a un cobro pendiente y vigente, y el monto es
-exacto, una sola transacción de DynamoDB guarda el pago, pasa el cobro y sus
-deudas a `PAID`, baja el saldo del cliente y escribe el aviso de mostrador.
+exacto, una sola transacción de DynamoDB guarda el pago, pasa el cobro a
+`PAID`, aplica cada asignación a su nota (que queda `PAID` si se completó),
+baja el saldo y lo apartado del cliente y escribe el aviso de mostrador.
 Todo lo demás se guarda sin tocar deudas y abre una excepción:
 
 | Situación | Resultado | Motivo de la excepción |
@@ -308,7 +319,21 @@ cd ../infra
 npm run typecheck
 npm test
 npm run synth
+
+# De punta a punta, con dos navegadores (tendero y oficina) y el simulador de pey.
+# Levanta la API y la web locales si no están ya en marcha.
+cd ../e2e
+npm ci
+npx playwright install chromium   # una sola vez
+npm test
 ```
+
+Los recorridos de punta a punta usan Playwright (`e2e/`). Necesitan DynamoDB
+Local en marcha (`docker compose up -d`) y, al terminar, `npm run check:saldos`
+debe responder «Los saldos cuadran».
+
+Si vienes de una versión anterior, recrea la tabla local con `npm run db:reset`:
+el modelo de notas y cobros cambió y no hay lectura compatible.
 
 `npm run synth` construye además la capa de dependencias de las Lambdas con
 `pip` para Linux ARM64, sin Docker. Las versiones están en

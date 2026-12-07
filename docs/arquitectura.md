@@ -63,9 +63,9 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Entidad | PK | SK | Atributos principales |
 | --- | --- | --- | --- |
 | Negocio | `STORE#<storeId>` | `META` | nombre, `bankAccountId` de pey, fecha de alta |
-| Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo en centavos |
-| Deuda | `STORE#<storeId>` | `DEBT#<debtId>` | `customerId`, concepto, monto en centavos, estado, quién la anotó, fechas |
-| Cobro | `STORE#<storeId>` | `CHARGE#<chargeId>` | `customerId`, lista de `debtId`, monto, canal, referencia de pey, estado, vigencia |
+| Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo (`balanceCents`) y apartado por cobros vigentes (`reservedCents`), en centavos |
+| Deuda | `STORE#<storeId>` | `DEBT#<debtId>` | `customerId`, concepto, monto en centavos, pagado (`paidCents`), apartado (`reservedCents`), perdonado (`forgivenCents`), disponible (`availableCents`), estado, quién la anotó, fechas |
+| Cobro | `STORE#<storeId>` | `CHARGE#<chargeId>` | `customerId`, asignaciones (nota y centavos, máximo 20), monto, canal, origen (`COUNTER`, `CUSTOMER`, `PAYDAY`), tipo (`FULL` o `PARTIAL`), referencia de pey, estado, vigencia |
 | Pago | `STORE#<storeId>` | `PAY#<transactionId>` | `chargeId`, monto recibido, `datePaid`, `numRef`, tipo de evento |
 | Excepción | `STORE#<storeId>` | `EXC#<fecha>#<transactionId>` o `EXC#<fecha>#WH#<webhook-id>` | motivo, monto, `chargeId` si se conoce, estado de conciliación |
 | Evento de mostrador | `STORE#<storeId>` | `EVT#<fecha>#<id>` | tipo, nombre del cliente, `chargeId`; caduca solo |
@@ -75,8 +75,8 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 
 | Entidad | Estados | Transiciones permitidas |
 | --- | --- | --- |
-| Deuda | `OPEN`, `CHARGING`, `PAID`, `CANCELLED` | `OPEN` → `CHARGING` → `PAID`. `CHARGING` → `OPEN` si el cobro vence. `OPEN` → `CANCELLED` solo por el dueño. |
-| Cobro | `PENDING`, `PAID`, `EXPIRED`, `CANCELLED` | `PENDING` → `PAID` una sola vez. `PENDING` → `EXPIRED` al vencer. |
+| Deuda | `OPEN`, `PAID`, `CANCELLED`, `FORGIVEN` | `OPEN` → `PAID` cuando lo pagado llega al monto. `OPEN` → `CANCELLED` solo por el dueño, sin pagos ni apartado. `OPEN` → `FORGIVEN` cuando el dueño perdona el resto de una nota con pago parcial y sin apartado. «En cobro» no es un estado: es `reservedCents > 0`. |
+| Cobro | `PENDING`, `PAID`, `EXPIRED`, `CANCELLED` | `PENDING` → `PAID` una sola vez. `PENDING` → `EXPIRED` al vencer. `PENDING` → `CANCELLED` si el tendero lo cancela o pey rechaza la solicitud. Al vencer o cancelarse se suelta lo apartado. |
 | Excepción | `OPEN`, `RESOLVED` | La cierra el dueño con una nota. |
 
 ### Índices y patrones de acceso
@@ -84,14 +84,15 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Necesidad | Cómo se resuelve |
 | --- | --- |
 | Listar clientes, deudas o cobros del negocio | Consulta por `PK` con prefijo de `SK` |
-| Deudas de un cliente, de la más reciente a la más antigua | Índice 1: `GSI1PK = CUST#<customerId>`, `GSI1SK = DEBT#<fecha>` |
+| Deudas de un cliente | Índice 1: `GSI1PK = CUST#<customerId>`, `GSI1SK = DEBT#<fecha>#<id>` mientras está abierta y `DEBTX#<fecha de cierre>#<id>` al cerrarse; cobrar lee solo las abiertas, de la más vieja a la más nueva |
+| Cobros pendientes, para el barrido de vigencias | Índice 1: `GSI1PK = PENDING`, `GSI1SK = <vigencia>#<chargeId>`, solo mientras el cobro está pendiente; el barrido nunca recorre los cobros del negocio |
 | Encontrar el cobro a partir de un webhook | Índice 2: `GSI2PK = PEYREF#<referencia>`, donde la referencia es el `id` del QR, el `transactionId` de la solicitud al celular o el `id` del link |
 | Saber si un pago ya se procesó | Escritura de `PAY#<transactionId>` con condición de que no exista |
 | Saber si una entrega de webhook ya llegó | Escritura de `WH#<webhook-id>` con condición de que no exista |
 | Novedades para el mostrador | Consulta de `EVT#` posteriores a la última fecha vista |
 | Corte del día | Consulta de `PAY#` y filtro por fecha; a esta escala no hace falta otro índice |
 
-El saldo del cliente se actualiza en la misma transacción que la deuda y el pago, para que nunca queden desfasados.
+El saldo del cliente se actualiza en la misma transacción que la deuda y el pago, para que nunca queden desfasados. Apartar, saldar y soltar son cada una una sola transacción con condiciones y hasta 3 intentos; el detalle está en `docs/fiado-de-dos-lados.md`, sección 4.4. El verificador `npm run check:saldos` comprueba el invariante: saldo del cliente = suma de lo que falta de sus notas, y apartado del cliente = suma de lo apartado de sus notas = suma de sus cobros pendientes.
 
 ## API propia
 
@@ -100,12 +101,14 @@ Todas las rutas bajo `/api` exigen un token de Cognito. La ruta del webhook no l
 | Método y ruta | Qué hace | Rol |
 | --- | --- | --- |
 | `GET /api/me` | Devuelve el usuario, su rol y el negocio | Ambos |
-| `GET /api/customers` | Lista clientes con su estado: debe o al corriente | Ambos. El empleado no recibe saldos acumulados. |
+| `GET /api/customers` | Lista clientes con su estado: debe o al corriente | Ambos. El empleado recibe el saldo y lo disponible de cada cliente; no recibe sumas de varios clientes. |
 | `POST /api/customers` | Alta de cliente con consentimiento | Ambos |
 | `GET /api/customers/{id}/debts` | Deudas del cliente | Ambos |
 | `POST /api/debts` | Anota un fiado | Ambos |
-| `POST /api/debts/{id}/cancel` | Cancela una deuda abierta | Dueño |
-| `POST /api/charges` | Crea un cobro por una o varias deudas. Canal: `PUSH`, `QR` o `LINK` | Ambos |
+| `POST /api/debts/{id}/cancel` | Cancela una deuda abierta, sin pagos ni apartado | Dueño |
+| `POST /api/debts/{id}/forgive` | Perdona el resto de una nota con pago parcial | Dueño |
+| `POST /api/charges` | Crea un cobro con `debtIds` (todo lo disponible de esas notas) o con `customerId` y `amountCents` (abono, primero a la nota más vieja). Canal: `PUSH`, `QR` o `LINK` | Ambos |
+| `POST /api/charges/{id}/cancel` | Cancela un cobro pendiente y suelta lo apartado | Ambos |
 | `GET /api/charges/{id}` | Estado del cobro | Ambos |
 | `GET /api/events?since=` | Novedades para el mostrador | Ambos |
 | `GET /api/summary?date=` | Corte del día e historial | Dueño |
@@ -118,7 +121,7 @@ Reglas del contrato:
 - Los montos viajan en centavos como enteros. La conversión a pesos ocurre solo al llamar a pey y al mostrar en pantalla.
 - `POST /api/charges` acepta una clave de idempotencia del cliente, para que un doble toque no cree dos cobros.
 - Los errores responden con un código estable y un mensaje legible, sin detalles internos.
-- La respuesta para el empleado se filtra en el servidor. Ocultar campos en la pantalla no cuenta como permiso.
+- La respuesta para el empleado se filtra en el servidor. Ocultar campos en la pantalla no cuenta como permiso. El empleado ve saldo y disponible por cliente; el corte, el total «Por cobrar» y cualquier suma de varios clientes son solo del dueño, y en la Libreta el empleado ve cuántos clientes deben.
 
 ## Integración con pey
 
