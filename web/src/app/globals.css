@@ -164,6 +164,11 @@
     outline-offset: 2px;
   }
 
+  /* El botón de borrar del buscador trae un color del sistema ajeno a la marca. */
+  input[type="search"]::-webkit-search-cancel-button {
+    display: none;
+  }
+
   input::placeholder {
     color: var(--tinta-suave);
     opacity: 1;

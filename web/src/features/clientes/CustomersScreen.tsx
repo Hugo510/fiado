@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/Button";
-import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
+import { EmptyState, ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { INPUT_CLASS } from "@/components/ui/Field";
 import { Money } from "@/components/ui/Money";
 import { Status } from "@/components/ui/Status";
@@ -14,7 +14,9 @@ import { useToast } from "@/components/ui/Toasts";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { cx } from "@/lib/cx";
-import type { Customer } from "@/lib/types";
+import { formatCents, parsePesos } from "@/lib/money";
+import { normalizeText, parseQuickDebt } from "@/lib/quick";
+import type { Customer, Debt } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 import { NewCustomerSheet } from "./NewCustomerSheet";
 
@@ -24,10 +26,6 @@ const FILTERS: ReadonlyArray<readonly [Filter, string]> = [
   ["owing", "Deben"],
   ["clear", "Al corriente"],
 ];
-
-function normalize(text: string): string {
-  return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-}
 
 /** Pantalla principal: quién debe y quién está al corriente. */
 export function CustomersScreen() {
@@ -70,17 +68,42 @@ function Customers({
   );
 
   const all = customers.data;
+  const quick = useMemo(() => parseQuickDebt(query), [query]);
+  const quickCents = quick ? parsePesos(quick.amountText) : null;
+  const [quickBusy, setQuickBusy] = useState<string | null>(null);
+  const [quickError, setQuickError] = useState<unknown>(null);
+
+  // Mismo alta de fiado que el formulario; aquí los datos salen de lo escrito.
+  const noteQuick = async (customer: Customer) => {
+    if (!quick || quickCents === null || quickBusy) return;
+    setQuickBusy(customer.id);
+    setQuickError(null);
+    try {
+      const { debt } = await api<{ debt: Debt }>("/api/debts", {
+        method: "POST",
+        body: { customerId: customer.id, concept: quick.concept, amountCents: quickCents },
+      });
+      toast(`Fiado anotado: ${formatCents(debt.amountCents)} a ${customer.name}`);
+      setQuery("");
+      void customers.reload();
+    } catch (failure) {
+      setQuickError(failure);
+    } finally {
+      setQuickBusy(null);
+    }
+  };
   const owing = useMemo(() => (all ?? []).filter((customer) => customer.owes), [all]);
   const visible = useMemo(() => {
-    const needle = normalize(query.trim());
+    // Con acceso rápido ("lupita 45 pan") la lista se filtra solo por el nombre.
+    const needle = normalizeText((quick?.name ?? query).trim());
     return (all ?? []).filter(
       (customer) =>
         (filter === "all" || (filter === "owing") === customer.owes) &&
         (needle === "" ||
-          normalize(customer.name).includes(needle) ||
+          normalizeText(customer.name).includes(needle) ||
           customer.phoneMasked.includes(needle)),
     );
-  }, [all, query, filter]);
+  }, [all, query, filter, quick?.name]);
 
   return (
     <>
@@ -125,11 +148,42 @@ function Customers({
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Por nombre"
+            placeholder="Nombre, o «lupita 45 pan»"
             className={INPUT_CLASS}
             enterKeyHint="search"
           />
         </label>
+        <p className="text-nota text-tinta-suave">
+          Para anotar de prisa escribe a quién, cuánto y qué: «lupita 45 pan».
+        </p>
+        {quick && quickCents !== null && all && (
+          <div className="grid animate-fade gap-2" aria-live="polite">
+            {quick.concept === "" ? (
+              <p className="text-etiqueta text-tinta">
+                Falta decir qué se lleva. Por ejemplo: «{quick.name} {quick.amountText} pan».
+              </p>
+            ) : visible.length === 0 ? (
+              <p className="text-etiqueta text-tinta">
+                Nadie en la libreta se llama «{quick.name}». Revisa el nombre.
+              </p>
+            ) : (
+              visible.slice(0, 3).map((customer) => (
+                <Button
+                  key={customer.id}
+                  variant="secondary"
+                  block
+                  busy={quickBusy === customer.id}
+                  disabled={quickBusy !== null}
+                  onClick={() => void noteQuick(customer)}
+                  className="justify-start py-2 text-left"
+                >
+                  Anotar {formatCents(quickCents)} de {quick.concept} a {customer.name}
+                </Button>
+              ))
+            )}
+            <ErrorNote error={quickError} />
+          </div>
+        )}
         <div role="group" aria-label="Filtrar clientes" className="flex flex-wrap gap-2">
           {FILTERS.map(([value, label]) => (
             <button

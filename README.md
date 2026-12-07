@@ -140,6 +140,10 @@ compartir lleven dirección completa, define `NEXT_PUBLIC_SITE_URL` al compilar.
 | `/corte/` | Corte del día: cobrado, fiado y por cobrar | Solo dueño |
 | `/cuenta/` | Sesión, tema y sonido del aviso | Dueño y empleado |
 
+En el buscador de la libreta también se puede anotar de prisa: al escribir a
+quién, cuánto y qué («lupita 45 pan») aparece un botón que anota ese fiado con
+un toque. No usa IA ni rutas nuevas: llama al mismo `POST /api/debts`.
+
 El empleado no ve saldos ni montos acumulados; la API tampoco se los envía.
 Con la sesión abierta, cualquier pantalla muestra el aviso de mostrador cuando
 entra un pago. El inicio de sesión con Cognito se probará al desplegar; en
