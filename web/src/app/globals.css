@@ -16,6 +16,7 @@
   --alto-fila: 60px;
   --alto-tecla: 58px;
   --alto-barra: 72px;
+  --ancho-lateral: 16rem;
   --lado-avatar: 40px;
   /* «Canto de botones principales y teclas (4 a 5 px)»: teclas y secundarios usan 4. */
   --canto-tecla: calc(var(--canto) - 1px);
@@ -217,6 +218,51 @@
   textarea::placeholder {
     color: var(--tinta-suave);
     opacity: 1;
+  }
+}
+
+/* Tres disposiciones además de la de teléfono. Dependen también del alto: un
+   teléfono acostado es ancho pero bajo, y no debe recibir la de escritorio. */
+@custom-variant amplio (@media (min-width: 768px) and (min-height: 600px));
+@custom-variant escritorio (@media (min-width: 1024px) and (min-height: 600px));
+@custom-variant apaisado (@media (orientation: landscape) and (max-height: 540px));
+/* Dónde el menú va a un lado: escritorio, y teléfono acostado (como riel angosto). */
+@custom-variant lateral {
+  @media (min-width: 1024px) and (min-height: 600px) {
+    @slot;
+  }
+  @media (orientation: landscape) and (max-height: 540px) and (min-width: 640px) {
+    @slot;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 540px) and (min-width: 640px) {
+  :root {
+    --ancho-lateral: calc(5.5rem + env(safe-area-inset-left));
+  }
+}
+
+/* Ancho de lectura del contenido en cada disposición. */
+@utility ancho-contenido {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 36rem;
+  @variant amplio {
+    max-width: 42rem;
+  }
+  @variant escritorio {
+    max-width: 48rem;
+  }
+  @variant apaisado {
+    max-width: 48rem;
+  }
+}
+@utility ancho-doble {
+  @variant escritorio {
+    max-width: 64rem;
+  }
+  @variant apaisado {
+    max-width: 64rem;
   }
 }
 

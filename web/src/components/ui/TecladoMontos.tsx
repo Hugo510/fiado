@@ -30,7 +30,7 @@ export function TecladoMontos({ onKey }: { onKey: (key: AmountKey) => void }) {
           type="button"
           aria-label={label}
           onClick={() => onKey(key)}
-          className="inline-flex min-h-tecla items-center justify-center rounded-radio border-(length:--borde-ancho) border-borde bg-fondo text-titular text-tinta relieve relieve-tecla"
+          className="inline-flex min-h-tecla items-center apaisado:min-h-toque justify-center rounded-radio border-(length:--borde-ancho) border-borde bg-fondo text-titular text-tinta relieve relieve-tecla"
         >
           {key === "del" ? <Delete className="size-6" strokeWidth={TRAZO} aria-hidden /> : key}
         </button>

@@ -132,6 +132,16 @@ de montos, tarjeta del código) en `web/src/components/ui/`. La fuente es Nunito
 700, 800 y 900, en `web/public/fonts/` y declarada con `@font-face`. Para que las imágenes al
 compartir lleven dirección completa, define `NEXT_PUBLIC_SITE_URL` al compilar.
 
+La disposición se adapta al tamaño de la pantalla con tres variantes definidas
+en `web/src/app/globals.css`:
+
+| Variante | Cuándo aplica | Qué cambia |
+| --- | --- | --- |
+| (base) | Teléfono en vertical | Una columna, pestañas abajo, hojas a pantalla completa |
+| `amplio` | 768 px de ancho o más (tableta) | Contenido más ancho; las hojas son una ventana centrada |
+| `escritorio` | 1024 px de ancho o más | Menú lateral con el logo; la libreta va en dos columnas |
+| `apaisado` | Teléfono acostado (alto de 540 px o menos) | Riel de navegación a la izquierda; Anotar fiado y Cobrar en dos columnas |
+
 | Ruta | Pantalla | Quién |
 | --- | --- | --- |
 | `/entrar/` | Inicio de sesión. En local se elige entre dos usuarios ficticios; en AWS pide correo y contraseña de Cognito | Público |

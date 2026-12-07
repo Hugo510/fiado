@@ -232,8 +232,8 @@ function CustomerAccount({ id }: { id: string }) {
       {open.length > 0 && (
         <>
           <div className="h-28" aria-hidden />
-          <div className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t-(length:--borde-ancho) border-borde bg-fondo px-5 pt-3">
-            <div className="mx-auto max-w-xl">
+          <div className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t-(length:--borde-ancho) border-borde bg-fondo pt-3 lateral:left-(--ancho-lateral)">
+            <div className="ancho-contenido px-5">
               <BotonPrincipal disabled={selected.length === 0} onClick={() => setCharging(true)}>
                 {selected.length === 0
                   ? "Elige qué cobrar"

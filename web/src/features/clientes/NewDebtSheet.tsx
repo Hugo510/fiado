@@ -36,7 +36,14 @@ interface Props {
 }
 
 /** Anotar un fiado: el monto manda, se captura con el teclado propio y el concepto con un toque. */
-export function NewDebtSheet({ open, customer, customers, onClose, onRecorded, onAddCustomer }: Props) {
+export function NewDebtSheet({
+  open,
+  customer,
+  customers,
+  onClose,
+  onRecorded,
+  onAddCustomer,
+}: Props) {
   const { api } = useSession();
   const [picked, setPicked] = useState<Customer | null>(null);
   const [query, setQuery] = useState("");
@@ -120,7 +127,9 @@ export function NewDebtSheet({ open, customer, customers, onClose, onRecorded, o
             onChange={(event) => setQuery(event.target.value)}
           />
           {matches.length === 0 && (
-            <EmptyState title={customers?.length ? "Nadie con ese nombre" : "La libreta está en blanco"}>
+            <EmptyState
+              title={customers?.length ? "Nadie con ese nombre" : "La libreta está en blanco"}
+            >
               Agrega al cliente para anotarle su fiado.
             </EmptyState>
           )}
@@ -172,84 +181,97 @@ export function NewDebtSheet({ open, customer, customers, onClose, onRecorded, o
 
   return (
     <Sheet open={open} onClose={close} title="Anotar fiado" fill>
-      <form onSubmit={submit} onKeyDown={onKeyDown} className="flex flex-1 flex-col">
-        {customer ? (
-          <p className={chipClass}>{chip}</p>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setPicked(null)}
-            aria-label={`Cambiar de cliente. Ahora: ${target.name}`}
-            className={cx(chipClass, "relieve relieve-sm")}
-          >
-            {chip}
-          </button>
-        )}
+      <form
+        onSubmit={submit}
+        onKeyDown={onKeyDown}
+        className="flex flex-1 flex-col apaisado:grid apaisado:grid-cols-2 apaisado:content-center apaisado:gap-x-5"
+      >
+        <div className="flex flex-1 flex-col apaisado:col-start-1">
+          {customer ? (
+            <p className={chipClass}>{chip}</p>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPicked(null)}
+              aria-label={`Cambiar de cliente. Ahora: ${target.name}`}
+              className={cx(chipClass, "relieve relieve-sm")}
+            >
+              {chip}
+            </button>
+          )}
 
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 py-3">
-          <p
-            aria-live="polite"
-            aria-label={`Monto: ${shown.whole}.${shown.fraction} pesos`}
-            className="flex items-baseline text-cifra-xl"
-            style={{ fontSize: `min(5.25rem, ${amountSize}vw)` }}
-          >
-            <span className="mr-1 text-[0.55em] tracking-normal text-paprika">$</span>
-            {shown.whole}
-            <span className="text-[0.5em] tracking-normal text-tinta-suave">.{shown.fraction}</span>
-          </p>
-          {balance !== undefined && (
-            <p className="inline-flex min-h-8 items-center gap-1 rounded-total bg-amarillo-tenue px-3 text-etiqueta text-tinta">
-              Quedará debiendo <Money cents={balance + (cents ?? 0)} className="text-etiqueta" />
+          <div className="@container flex flex-1 flex-col items-center justify-center gap-2 py-3 apaisado:py-1">
+            <p
+              aria-live="polite"
+              aria-label={`Monto: ${shown.whole}.${shown.fraction} pesos`}
+              className="flex items-baseline text-cifra-xl apaisado:[--tope-cifra:3.5rem]"
+              style={{
+                fontSize: `min(var(--tope-cifra, 5.25rem), ${amountSize}cqw)`,
+              }}
+            >
+              <span className="mr-1 text-[0.55em] tracking-normal text-paprika">$</span>
+              {shown.whole}
+              <span className="text-[0.5em] tracking-normal text-tinta-suave">
+                .{shown.fraction}
+              </span>
             </p>
+            {balance !== undefined && (
+              <p className="inline-flex min-h-8 items-center gap-1 rounded-total bg-amarillo-tenue px-3 text-etiqueta text-tinta">
+                Quedará debiendo <Money cents={balance + (cents ?? 0)} className="text-etiqueta" />
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="apaisado:col-start-1">
+          <div
+            role="group"
+            aria-label="¿Qué se lleva?"
+            className="-mx-5 flex gap-2 overflow-x-auto px-5 pt-1 pb-2 amplio:mx-0 amplio:flex-wrap amplio:justify-center amplio:px-0 apaisado:mx-0 apaisado:px-0"
+          >
+            {QUICK_CONCEPTS.map((quick) => (
+              <Filtro
+                key={quick}
+                selected={!other && concept === quick}
+                onClick={() => {
+                  setOther(false);
+                  setConcept(quick);
+                }}
+              >
+                {quick}
+              </Filtro>
+            ))}
+            <Filtro
+              selected={other}
+              onClick={() => {
+                setOther(true);
+                setConcept("");
+              }}
+            >
+              Otro
+            </Filtro>
+          </div>
+          {other && (
+            <div className="pt-2">
+              <Field
+                label="¿Qué se lleva?"
+                value={concept}
+                onChange={(event) => setConcept(event.target.value)}
+                maxLength={80}
+                autoComplete="off"
+                placeholder="Por ejemplo, despensa de la semana"
+                enterKeyHint="done"
+              />
+            </div>
           )}
         </div>
 
-        <div
-          role="group"
-          aria-label="¿Qué se lleva?"
-          className="-mx-5 flex gap-2 overflow-x-auto px-5 pt-1 pb-2"
-        >
-          {QUICK_CONCEPTS.map((quick) => (
-            <Filtro
-              key={quick}
-              selected={!other && concept === quick}
-              onClick={() => {
-                setOther(false);
-                setConcept(quick);
-              }}
-            >
-              {quick}
-            </Filtro>
-          ))}
-          <Filtro
-            selected={other}
-            onClick={() => {
-              setOther(true);
-              setConcept("");
-            }}
-          >
-            Otro
-          </Filtro>
-        </div>
-        {other && (
-          <div className="pt-2">
-            <Field
-              label="¿Qué se lleva?"
-              value={concept}
-              onChange={(event) => setConcept(event.target.value)}
-              maxLength={80}
-              autoComplete="off"
-              placeholder="Por ejemplo, despensa de la semana"
-              enterKeyHint="done"
-            />
-          </div>
-        )}
-
-        <div className="pt-3">
+        {/* Con el teléfono acostado el teclado pasa a la derecha y todo cabe sin deslizar. */}
+        <div className="pt-3 apaisado:col-start-2 apaisado:row-span-3 apaisado:row-start-1 apaisado:self-center apaisado:pt-0">
           <TecladoMontos onKey={press} />
         </div>
 
-        <div className="grid gap-2 pt-4">
+        <div className="grid gap-2 pt-4 apaisado:col-start-1 apaisado:pt-2">
           <ErrorNote error={error} />
           {!ready && !saved && (
             <p className="text-center text-nota text-tinta-suave">

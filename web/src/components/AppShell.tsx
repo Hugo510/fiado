@@ -20,6 +20,8 @@ interface AppShellProps {
   readonly backLabel?: string;
   /** Botón flotante de la pantalla: queda sobre la lista, abajo a la derecha. */
   readonly floating?: ReactNode;
+  /** La pantalla reparte su contenido en dos columnas en escritorio. */
+  readonly wide?: boolean;
   readonly ownerOnly?: boolean;
   readonly children: ReactNode;
 }
@@ -30,6 +32,7 @@ export function AppShell({
   back,
   backLabel = "Volver",
   floating,
+  wide = false,
   ownerOnly = false,
   children,
 }: AppShellProps) {
@@ -44,7 +47,7 @@ export function AppShell({
 
   if (status === "unavailable") {
     return (
-      <main className="mx-auto grid min-h-dvh max-w-xl content-center px-5">
+      <main className="ancho-contenido grid min-h-dvh content-center px-5">
         <LoadError
           error={new Error("Revisa tu conexión a internet y vuelve a intentarlo.")}
           onRetry={() => void refresh()}
@@ -54,9 +57,17 @@ export function AppShell({
   }
   if (status !== "signedIn" || forbidden) return <Splash />;
 
+  const ancho = cx("ancho-contenido", wide && "ancho-doble");
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-xl flex-col">
-      <header className="pt-safe sticky top-0 z-20 flex min-h-toque items-center justify-between gap-3 bg-fondo px-5 pb-2">
+    <div className="flex min-h-dvh w-full flex-col lateral:pl-(--ancho-lateral) apaisado:pr-[env(safe-area-inset-right)]">
+      <header
+        className={cx(
+          ancho,
+          "pt-safe sticky top-0 z-20 flex min-h-toque items-center justify-between gap-3 bg-fondo px-5 pb-2",
+          // En escritorio el logo y el negocio viven en el menú lateral.
+          !back && "escritorio:hidden",
+        )}
+      >
         {back ? (
           <>
             <Link href={back} aria-label={backLabel} className={CLASE_CUADRADO}>
@@ -77,22 +88,24 @@ export function AppShell({
         )}
       </header>
 
-      <main className={cx("flex flex-1 flex-col px-5 pt-1", back ? "pb-5" : floating ? "pb-44" : "pb-28")}>
+      <main
+        className={cx(
+          ancho,
+          "flex flex-1 flex-col px-5 pt-1 escritorio:pt-5",
+          back ? "pb-5" : floating ? "pb-44 lateral:pb-28" : "pb-28 lateral:pb-5",
+        )}
+      >
         {children}
       </main>
 
-      {!back && (
-        <>
-          {floating && (
-            <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--alto-barra)+env(safe-area-inset-bottom)+var(--espacio-5))] z-30">
-              <div className="mx-auto flex max-w-xl justify-end px-5">
-                <div className="pointer-events-auto">{floating}</div>
-              </div>
-            </div>
-          )}
-          <BarraInferior isOwner={isOwner} />
-        </>
+      {floating && !back && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--alto-barra)+env(safe-area-inset-bottom)+var(--espacio-5))] z-30 lateral:bottom-5 lateral:left-(--ancho-lateral) apaisado:right-[env(safe-area-inset-right)]">
+          <div className={cx(ancho, "flex justify-end px-5")}>
+            <div className="pointer-events-auto">{floating}</div>
+          </div>
+        </div>
       )}
+      <BarraInferior isOwner={isOwner} storeName={me?.store.name} soloEscritorio={Boolean(back)} />
     </div>
   );
 }
@@ -100,7 +113,11 @@ export function AppShell({
 /** Pantalla de espera mientras se sabe quién es el usuario. */
 export function Splash() {
   return (
-    <div className="grid min-h-dvh animate-pulse place-items-center" role="status" aria-label="Cargando">
+    <div
+      className="grid min-h-dvh animate-pulse place-items-center"
+      role="status"
+      aria-label="Cargando"
+    >
       <Logo className="h-10" />
     </div>
   );

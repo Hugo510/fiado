@@ -34,6 +34,7 @@ export function CustomersScreen() {
   const [noting, setNoting] = useState(false);
   return (
     <AppShell
+      wide
       floating={
         <BotonPrincipal
           flotante
@@ -84,7 +85,11 @@ function Customers({
     try {
       const { debt } = await api<{ debt: Debt }>("/api/debts", {
         method: "POST",
-        body: { customerId: customer.id, concept: quick.concept, amountCents: quickCents },
+        body: {
+          customerId: customer.id,
+          concept: quick.concept,
+          amountCents: quickCents,
+        },
       });
       toast(`Fiado anotado: ${formatCents(debt.amountCents)} a ${customer.name}`);
       setQuery("");
@@ -118,110 +123,117 @@ function Customers({
   );
 
   return (
-    <div className="grid gap-3">
+    <div className="grid gap-3 apaisado:min-[740px]:grid-cols-[18rem_minmax(0,1fr)] apaisado:items-start apaisado:gap-x-5 escritorio:grid-cols-[22rem_minmax(0,1fr)] escritorio:items-start escritorio:gap-x-8">
       <h1 className="sr-only">Libreta</h1>
 
-      <div className="animate-rise pb-1.5">
-        {isOwner ? (
-          <TarjetaPorCobrar
-            etiqueta="Por cobrar"
-            resumen={all ? `${owing.length} de ${all.length} clientes deben` : "Cargando la libreta…"}
-          >
-            {all ? (
-              <Money
-                size="grande"
-                cents={owing.reduce((sum, customer) => sum + (customer.balanceCents ?? 0), 0)}
-              />
-            ) : (
-              <span className="text-cifra-grande">–</span>
-            )}
-          </TarjetaPorCobrar>
-        ) : (
-          <TarjetaPorCobrar
-            etiqueta="Clientes que deben"
-            resumen={all ? `de ${all.length} en la libreta` : "Cargando la libreta…"}
-          >
-            <span className="text-cifra-grande">{all ? owing.length : "–"}</span>
-          </TarjetaPorCobrar>
-        )}
-      </div>
-
-      <Buscador
-        label="Buscar cliente o anotar de prisa"
-        placeholder="Busca o anota: lupita 45 pan"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
-
-      {quick && quickCents !== null && all && (
-        <div className="grid animate-fade gap-2" aria-live="polite">
-          {quick.concept === "" ? (
-            <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
-              Falta decir qué se lleva. Por ejemplo: «{quick.name} {quick.amountText} pan».
-            </p>
-          ) : visible.length === 0 ? (
-            <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
-              Nadie en la libreta se llama «{quick.name}». Revisa el nombre.
-            </p>
+      {/* En escritorio el total, el buscador y los filtros se quedan a la vista junto a la lista. */}
+      <div className="grid gap-3 escritorio:sticky escritorio:top-5">
+        <div className="animate-rise pb-1.5">
+          {isOwner ? (
+            <TarjetaPorCobrar
+              etiqueta="Por cobrar"
+              resumen={
+                all ? `${owing.length} de ${all.length} clientes deben` : "Cargando la libreta…"
+              }
+            >
+              {all ? (
+                <Money
+                  size="grande"
+                  cents={owing.reduce((sum, customer) => sum + (customer.balanceCents ?? 0), 0)}
+                />
+              ) : (
+                <span className="text-cifra-grande">–</span>
+              )}
+            </TarjetaPorCobrar>
           ) : (
-            visible.slice(0, 3).map((customer) => (
-              <BotonSecundario
-                key={customer.id}
-                busy={quickBusy === customer.id}
-                disabled={quickBusy !== null}
-                onClick={() => void noteQuick(customer)}
-              >
-                Anotar {formatCents(quickCents)} de {quick.concept} a {customer.name}
-              </BotonSecundario>
-            ))
+            <TarjetaPorCobrar
+              etiqueta="Clientes que deben"
+              resumen={all ? `de ${all.length} en la libreta` : "Cargando la libreta…"}
+            >
+              <span className="text-cifra-grande">{all ? owing.length : "–"}</span>
+            </TarjetaPorCobrar>
           )}
-          <ErrorNote error={quickError} />
         </div>
-      )}
 
-      <div role="group" aria-label="Filtrar clientes" className="flex flex-wrap gap-2 pb-1">
-        {FILTERS.map(([value, label]) => (
-          <Filtro key={value} selected={filter === value} onClick={() => setFilter(value)}>
-            {label}
-          </Filtro>
-        ))}
+        <Buscador
+          label="Buscar cliente o anotar de prisa"
+          placeholder="Busca o anota: lupita 45 pan"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+
+        {quick && quickCents !== null && all && (
+          <div className="grid animate-fade gap-2" aria-live="polite">
+            {quick.concept === "" ? (
+              <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
+                Falta decir qué se lleva. Por ejemplo: «{quick.name} {quick.amountText} pan».
+              </p>
+            ) : visible.length === 0 ? (
+              <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
+                Nadie en la libreta se llama «{quick.name}». Revisa el nombre.
+              </p>
+            ) : (
+              visible.slice(0, 3).map((customer) => (
+                <BotonSecundario
+                  key={customer.id}
+                  busy={quickBusy === customer.id}
+                  disabled={quickBusy !== null}
+                  onClick={() => void noteQuick(customer)}
+                >
+                  Anotar {formatCents(quickCents)} de {quick.concept} a {customer.name}
+                </BotonSecundario>
+              ))
+            )}
+            <ErrorNote error={quickError} />
+          </div>
+        )}
+
+        <div role="group" aria-label="Filtrar clientes" className="flex flex-wrap gap-2 pb-1">
+          {FILTERS.map(([value, label]) => (
+            <Filtro key={value} selected={filter === value} onClick={() => setFilter(value)}>
+              {label}
+            </Filtro>
+          ))}
+        </div>
       </div>
 
-      {customers.loading && <ListSkeleton />}
-      {customers.error && !all && (
-        <LoadError error={customers.error} onRetry={() => void customers.reload()} />
-      )}
-      {all && all.length === 0 && (
-        <EmptyState title="La libreta está en blanco">
-          Agrega a tu primer cliente para anotarle un fiado.
-        </EmptyState>
-      )}
-      {all && all.length > 0 && visible.length === 0 && (
-        <EmptyState title="Sin resultados">
-          Nadie coincide con esa búsqueda o filtro. Si es nuevo, agrégalo a la libreta.
-        </EmptyState>
-      )}
+      <div className="grid gap-3">
+        {customers.loading && <ListSkeleton />}
+        {customers.error && !all && (
+          <LoadError error={customers.error} onRetry={() => void customers.reload()} />
+        )}
+        {all && all.length === 0 && (
+          <EmptyState title="La libreta está en blanco">
+            Agrega a tu primer cliente para anotarle un fiado.
+          </EmptyState>
+        )}
+        {all && all.length > 0 && visible.length === 0 && (
+          <EmptyState title="Sin resultados">
+            Nadie coincide con esa búsqueda o filtro. Si es nuevo, agrégalo a la libreta.
+          </EmptyState>
+        )}
 
-      <ul className="grid gap-2">
-        {visible.map((customer, index) => (
-          <li
-            key={customer.id}
-            className="animate-rise"
-            style={{ animationDelay: `${Math.min(index, 8) * 35}ms` }}
-          >
-            <Link href={`/cliente/?id=${encodeURIComponent(customer.id)}`} className={CLASE_FILA}>
-              <FilaCliente
-                name={customer.name}
-                note={customer.phoneMasked}
-                owes={customer.owes}
-                balanceCents={isOwner ? customer.balanceCents : undefined}
-              />
-            </Link>
-          </li>
-        ))}
-      </ul>
+        <ul className="grid gap-2">
+          {visible.map((customer, index) => (
+            <li
+              key={customer.id}
+              className="animate-rise"
+              style={{ animationDelay: `${Math.min(index, 8) * 35}ms` }}
+            >
+              <Link href={`/cliente/?id=${encodeURIComponent(customer.id)}`} className={CLASE_FILA}>
+                <FilaCliente
+                  name={customer.name}
+                  note={customer.phoneMasked}
+                  owes={customer.owes}
+                  balanceCents={isOwner ? customer.balanceCents : undefined}
+                />
+              </Link>
+            </li>
+          ))}
+        </ul>
 
-      {all && <div>{addCustomer}</div>}
+        {all && <div>{addCustomer}</div>}
+      </div>
 
       <NewDebtSheet
         open={noting}

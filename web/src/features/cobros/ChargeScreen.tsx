@@ -20,6 +20,12 @@ import { useResource } from "@/lib/useResource";
 import { QrCode } from "./QrCode";
 
 const POLL_MS = 2500;
+/**
+ * El cobro llena la pantalla del teléfono; en tableta y escritorio queda como
+ * un ticket centrado, con su botón pegado al contenido.
+ */
+const CLASE_TICKET =
+  "flex flex-1 animate-rise flex-col amplio:mx-auto amplio:w-full amplio:max-w-md amplio:flex-none";
 
 /** El cobro en curso: QR, solicitud o link, y el momento en que se paga. */
 export function ChargeScreen() {
@@ -76,9 +82,9 @@ function ChargeView({
   const pending = data?.status === "PENDING";
   const customerId = data?.customerId;
   const customer = useResource(customerId ? `charge-customer:${customerId}` : null, () =>
-    api<{ customer: Customer }>(`/api/customers/${encodeURIComponent(customerId ?? "")}/debts`).then(
-      (body) => body.customer,
-    ),
+    api<{ customer: Customer }>(
+      `/api/customers/${encodeURIComponent(customerId ?? "")}/debts`,
+    ).then((body) => body.customer),
   );
 
   const loadedCustomer = customer.data;
@@ -135,16 +141,20 @@ function ChargeView({
   const store = me?.store.name;
 
   return (
-    <div className="flex flex-1 animate-rise flex-col gap-5">
+    <div
+      className={`${CLASE_TICKET} gap-5 apaisado:grid apaisado:grid-cols-2 apaisado:items-center`}
+    >
       <TarjetaCodigo etiqueta="Total a pagar">
         <Money size="grande" acento cents={data.amountCents} />
 
         {data.channel === "QR" && data.qrString && (
           <>
-            <div className="mt-3 w-full max-w-57 rounded-radio border-(length:--borde-ancho) border-borde bg-fondo p-2">
+            <div className="mt-3 w-full max-w-57 apaisado:max-w-40 rounded-radio border-(length:--borde-ancho) border-borde bg-fondo p-2">
               <QrCode value={data.qrString} label="Código QR para pagar con CoDi" />
             </div>
-            <p className="pt-3 text-center text-nombre font-black">Escanéalo con la app de tu banco</p>
+            <p className="pt-3 text-center text-nombre font-black">
+              Escanéalo con la app de tu banco
+            </p>
             <p className="text-center text-nota text-tinta-suave">
               Cobro CoDi{store ? ` a ${store}` : ""}
             </p>
@@ -173,35 +183,45 @@ function ChargeView({
         )}
       </TarjetaCodigo>
 
-      <AvisoEspera contador={left}>Esperando el pago</AvisoEspera>
+      <div className="flex flex-1 flex-col gap-5">
+        <AvisoEspera contador={left}>Esperando el pago</AvisoEspera>
 
-      <span className="flex-1" aria-hidden />
+        <span className="flex-1 apaisado:hidden" aria-hidden />
 
-      <div className="grid gap-3">
-        {checkedWithoutPayment && (
-          <p className="animate-fade rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
-            El banco todavía no reporta el pago. Espera unos segundos y vuelve a verificar.
-          </p>
-        )}
-        <ErrorNote error={verifyError} />
-        {data.channel === "LINK" && data.linkUrl ? (
-          <>
-            <LinkActions url={data.linkUrl} name={name} amountCents={data.amountCents} />
-            <BotonSecundario busy={verifying} onClick={() => void verify()}>
+        <div className="grid gap-3">
+          {checkedWithoutPayment && (
+            <p className="animate-fade rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
+              El banco todavía no reporta el pago. Espera unos segundos y vuelve a verificar.
+            </p>
+          )}
+          <ErrorNote error={verifyError} />
+          {data.channel === "LINK" && data.linkUrl ? (
+            <>
+              <LinkActions url={data.linkUrl} name={name} amountCents={data.amountCents} />
+              <BotonSecundario busy={verifying} onClick={() => void verify()}>
+                Verificar el pago de {formatCents(data.amountCents)}
+              </BotonSecundario>
+            </>
+          ) : (
+            <BotonPrincipal busy={verifying} onClick={() => void verify()}>
               Verificar el pago de {formatCents(data.amountCents)}
-            </BotonSecundario>
-          </>
-        ) : (
-          <BotonPrincipal busy={verifying} onClick={() => void verify()}>
-            Verificar el pago de {formatCents(data.amountCents)}
-          </BotonPrincipal>
-        )}
+            </BotonPrincipal>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-function LinkActions({ url, name, amountCents }: { url: string; name?: string; amountCents: number }) {
+function LinkActions({
+  url,
+  name,
+  amountCents,
+}: {
+  url: string;
+  name?: string;
+  amountCents: number;
+}) {
   const toast = useToast();
   const canShare = typeof navigator !== "undefined" && "share" in navigator;
 
@@ -242,7 +262,7 @@ function LinkActions({ url, name, amountCents }: { url: string; name?: string; a
 
 function Paid({ charge, name, back }: { charge: Charge; name?: string; back: string }) {
   return (
-    <div className="flex flex-1 animate-rise flex-col gap-3" role="status">
+    <div className={`${CLASE_TICKET} gap-3`} role="status">
       <div className="grid justify-items-center gap-2 rounded-radio-lg bg-verde-tenue px-5 py-5 text-center">
         <h2 className="flex items-center gap-2 text-titular text-verde">
           <Palomita className="size-8 shrink-0" />
@@ -267,7 +287,7 @@ function Paid({ charge, name, back }: { charge: Charge; name?: string; back: str
 function Closed({ charge, back }: { charge: Charge; back: string }) {
   const expired = charge.status === "EXPIRED";
   return (
-    <div className="flex flex-1 animate-rise flex-col gap-3">
+    <div className={`${CLASE_TICKET} gap-3`}>
       <div className="grid gap-2 rounded-radio-lg border-(length:--borde-ancho) border-borde px-5 py-5">
         <h2 className="text-titular">{expired ? "El cobro venció" : "El cobro se canceló"}</h2>
         <Money size="grande" acento cents={charge.amountCents} />
