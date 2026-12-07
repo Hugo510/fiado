@@ -1,0 +1,392 @@
+"""La libreta en la tabla única de DynamoDB: clientes, deudas, cobros y avisos.
+
+Todo vive bajo `STORE#<storeId>`. Los cambios que tocan más de un registro van
+en una transacción con condiciones, de modo que nada cambia de estado dos veces.
+"""
+
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Any
+
+from boto3.dynamodb.types import TypeDeserializer
+from botocore.exceptions import ClientError
+
+from fiado.application.ports import CounterEvent, IdempotencyKeyUsed
+from fiado.domain.charges import Charge, ChargeStatus
+from fiado.domain.customers import Customer
+from fiado.domain.debts import Debt, DebtStatus
+from fiado.domain.errors import Conflict, NotFound
+from fiado.domain.payments import Channel
+from fiado.infrastructure.dynamodb_payment_inbox import TTL_ATTRIBUTE, _cancellation_codes
+
+IDEMPOTENCY_RETENTION_SECONDS = 24 * 60 * 60
+_NOT_EXISTS = "attribute_not_exists(PK)"
+_EXISTS = "attribute_exists(PK)"
+_STATUS = {"#s": "status"}
+_deserializer = TypeDeserializer()
+
+
+def _s(value: str) -> dict[str, str]:
+    return {"S": value}
+
+
+def _n(value: int) -> dict[str, str]:
+    return {"N": str(value)}
+
+
+def _plain(item: dict[str, Any]) -> dict[str, Any]:
+    return {name: _deserializer.deserialize(value) for name, value in item.items()}
+
+
+def _iso(moment: int) -> str:
+    return datetime.fromtimestamp(moment, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class DynamoDbLedger:
+    def __init__(self, *, client: Any, table_name: str, store_id: str) -> None:
+        self._client = client
+        self._table = table_name
+        self._pk = _s(f"STORE#{store_id}")
+
+    # --- Clientes ----------------------------------------------------------------
+
+    def add_customer(self, customer: Customer) -> None:
+        self._client.put_item(
+            TableName=self._table,
+            Item={
+                "PK": self._pk,
+                "SK": _s(f"CUST#{customer.id}"),
+                "entity": _s("Customer"),
+                "customerId": _s(customer.id),
+                "name": _s(customer.name),
+                "phone": _s(customer.phone),
+                "consentAt": _n(customer.consent_at),
+                "createdAt": _n(customer.created_at),
+                "balanceCents": _n(customer.balance_cents),
+            },
+            ConditionExpression=_NOT_EXISTS,
+        )
+
+    def get_customer(self, customer_id: str) -> Customer | None:
+        item = self._get(f"CUST#{customer_id}")
+        return _customer(item) if item else None
+
+    def list_customers(self) -> Sequence[Customer]:
+        return [_customer(item) for item in self._query_prefix("CUST#")]
+
+    # --- Deudas ------------------------------------------------------------------
+
+    def add_debt(self, debt: Debt) -> None:
+        item = {
+            "PK": self._pk,
+            "SK": _s(f"DEBT#{debt.id}"),
+            "GSI1PK": _s(f"CUST#{debt.customer_id}"),
+            "GSI1SK": _s(f"DEBT#{_iso(debt.created_at)}#{debt.id}"),
+            "entity": _s("Debt"),
+            "debtId": _s(debt.id),
+            "customerId": _s(debt.customer_id),
+            "concept": _s(debt.concept),
+            "amountCents": _n(debt.amount_cents),
+            "status": _s(debt.status.value),
+            "createdBy": _s(debt.created_by),
+            "createdAt": _n(debt.created_at),
+        }
+        try:
+            self._transact(
+                {
+                    "Put": {
+                        "TableName": self._table,
+                        "Item": item,
+                        "ConditionExpression": _NOT_EXISTS,
+                    }
+                },
+                self._balance_update(debt.customer_id, debt.amount_cents),
+            )
+        except Conflict:
+            raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND") from None
+
+    def get_debt(self, debt_id: str) -> Debt | None:
+        item = self._get(f"DEBT#{debt_id}")
+        return _debt(item) if item else None
+
+    def list_customer_debts(self, customer_id: str) -> Sequence[Debt]:
+        items = self._query_all(
+            IndexName="GSI1",
+            KeyConditionExpression="GSI1PK = :pk AND begins_with(GSI1SK, :prefix)",
+            FilterExpression="PK = :store",
+            ExpressionAttributeValues={
+                ":pk": _s(f"CUST#{customer_id}"),
+                ":prefix": _s("DEBT#"),
+                ":store": self._pk,
+            },
+            ScanIndexForward=False,
+        )
+        return [_debt(item) for item in items]
+
+    def cancel_debt(self, debt: Debt, *, at: int) -> None:
+        self._transact(
+            self._debt_update(
+                debt.id,
+                "SET #s = :to, closedAt = :at",
+                "#s = :from",
+                {":to": _s("CANCELLED"), ":from": _s("OPEN"), ":at": _n(at)},
+            ),
+            self._balance_update(debt.customer_id, -debt.amount_cents),
+            conflict=Conflict("La deuda ya no está abierta.", "DEBT_NOT_OPEN"),
+        )
+
+    # --- Cobros ------------------------------------------------------------------
+
+    def reserve_charge(self, charge: Charge, *, idempotency_key: str | None) -> None:
+        item: dict[str, Any] = {
+            "PK": self._pk,
+            "SK": _s(f"CHARGE#{charge.id}"),
+            "entity": _s("Charge"),
+            "chargeId": _s(charge.id),
+            "customerId": _s(charge.customer_id),
+            "debtIds": {"L": [_s(debt_id) for debt_id in charge.debt_ids]},
+            "amountCents": _n(charge.amount_cents),
+            "channel": _s(charge.channel.value),
+            "status": _s(charge.status.value),
+            "createdBy": _s(charge.created_by),
+            "createdAt": _n(charge.created_at),
+            "validUntil": _n(charge.valid_until),  # vigencia; no es el TTL
+        }
+        ops = []
+        if idempotency_key:
+            ops.append(
+                {
+                    "Put": {
+                        "TableName": self._table,
+                        "Item": {
+                            "PK": self._pk,
+                            "SK": _s(f"IDEM#{idempotency_key}"),
+                            "entity": _s("IdempotencyKey"),
+                            "chargeId": _s(charge.id),
+                            TTL_ATTRIBUTE: _n(charge.created_at + IDEMPOTENCY_RETENTION_SECONDS),
+                        },
+                        "ConditionExpression": _NOT_EXISTS,
+                    }
+                }
+            )
+        ops.append(
+            {"Put": {"TableName": self._table, "Item": item, "ConditionExpression": _NOT_EXISTS}}
+        )
+        ops += [
+            self._debt_update(
+                debt_id,
+                "SET #s = :to, chargeId = :charge",
+                "#s = :from",
+                {":to": _s("CHARGING"), ":from": _s("OPEN"), ":charge": _s(charge.id)},
+            )
+            for debt_id in charge.debt_ids
+        ]
+        try:
+            self._client.transact_write_items(TransactItems=ops)
+        except ClientError as error:
+            codes = _cancellation_codes(error)
+            if not codes or any(code not in ("ConditionalCheckFailed", "None") for code in codes):
+                raise
+            if idempotency_key and codes[0] == "ConditionalCheckFailed":
+                used = self.find_charge_by_idempotency_key(idempotency_key)
+                if used:
+                    raise IdempotencyKeyUsed(used) from None
+            raise Conflict(
+                "Una de las deudas ya se está cobrando o está cerrada.", "DEBT_NOT_OPEN"
+            ) from None
+
+    def find_charge_by_idempotency_key(self, key: str) -> str | None:
+        item = self._get(f"IDEM#{key}")
+        return item["chargeId"] if item else None
+
+    def attach_reference(self, charge: Charge) -> None:
+        if not charge.pey_reference:
+            raise ValueError("El cobro no tiene referencia de pey")
+        names = {"#ref": "peyReference", "#gsi": "GSI2PK"}
+        values = {":ref": _s(charge.pey_reference), ":gsi": _s(f"PEYREF#{charge.pey_reference}")}
+        sets = ["#ref = :ref", "#gsi = :gsi"]
+        for attribute, value in (("qrString", charge.qr_string), ("linkUrl", charge.link_url)):
+            if value:
+                sets.append(f"{attribute} = :{attribute}")
+                values[f":{attribute}"] = _s(value)
+        self._client.update_item(
+            TableName=self._table,
+            Key={"PK": self._pk, "SK": _s(f"CHARGE#{charge.id}")},
+            UpdateExpression="SET " + ", ".join(sets),
+            ConditionExpression=_EXISTS,
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues=values,
+        )
+
+    def close_charge(self, charge: Charge, status: ChargeStatus) -> None:
+        if status not in (ChargeStatus.EXPIRED, ChargeStatus.CANCELLED):
+            raise ValueError("Un cobro sin pago solo vence o se cancela")
+        ops = [
+            {
+                "Update": {
+                    "TableName": self._table,
+                    "Key": {"PK": self._pk, "SK": _s(f"CHARGE#{charge.id}")},
+                    "UpdateExpression": "SET #s = :to",
+                    "ConditionExpression": "#s = :from",
+                    "ExpressionAttributeNames": _STATUS,
+                    "ExpressionAttributeValues": {":to": _s(status.value), ":from": _s("PENDING")},
+                }
+            }
+        ]
+        ops += [
+            self._debt_update(
+                debt_id,
+                "SET #s = :to REMOVE chargeId",
+                "#s = :from AND chargeId = :charge",
+                {":to": _s("OPEN"), ":from": _s("CHARGING"), ":charge": _s(charge.id)},
+            )
+            for debt_id in charge.debt_ids
+        ]
+        self._transact(
+            *ops, conflict=Conflict("El cobro ya no está pendiente.", "CHARGE_NOT_PENDING")
+        )
+
+    def get_charge(self, charge_id: str) -> Charge | None:
+        item = self._get(f"CHARGE#{charge_id}")
+        return _charge(item) if item else None
+
+    def find_charge_by_reference(self, reference: str) -> Charge | None:
+        # El índice es de consistencia eventual: da el id y el cobro se lee
+        # después de forma consistente, con su estado al momento.
+        items = self._query_all(
+            IndexName="GSI2",
+            KeyConditionExpression="GSI2PK = :ref",
+            FilterExpression="PK = :store",
+            ExpressionAttributeValues={":ref": _s(f"PEYREF#{reference}"), ":store": self._pk},
+        )
+        return self.get_charge(items[0]["chargeId"]) if items else None
+
+    # --- Avisos de mostrador -----------------------------------------------------
+
+    def list_events(self, *, after: str) -> Sequence[CounterEvent]:
+        items = self._query_all(
+            KeyConditionExpression="PK = :pk AND SK BETWEEN :after AND :end",
+            ExpressionAttributeValues={
+                ":pk": self._pk,
+                ":after": _s(f"EVT#{after}"),
+                ":end": _s("EVT#~"),
+            },
+            ConsistentRead=True,
+        )
+        return [
+            CounterEvent(
+                cursor=item["SK"].removeprefix("EVT#"),
+                type=item["type"],
+                customer_name=item.get("customerName", ""),
+                charge_id=item["chargeId"],
+                amount_cents=int(item["amountCents"]),
+                created_at=int(item["createdAt"]),
+            )
+            for item in items
+            if item["SK"] != f"EVT#{after}"
+        ]
+
+    # --- Utilidades --------------------------------------------------------------
+
+    def _get(self, sort_key: str) -> dict[str, Any] | None:
+        response = self._client.get_item(
+            TableName=self._table, Key={"PK": self._pk, "SK": _s(sort_key)}, ConsistentRead=True
+        )
+        item = response.get("Item")
+        return _plain(item) if item else None
+
+    def _query_prefix(self, prefix: str) -> list[dict[str, Any]]:
+        return self._query_all(
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :prefix)",
+            ExpressionAttributeValues={":pk": self._pk, ":prefix": _s(prefix)},
+            ConsistentRead=True,
+        )
+
+    def _query_all(self, **query: Any) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        while True:
+            page = self._client.query(TableName=self._table, **query)
+            items += [_plain(item) for item in page.get("Items", [])]
+            if "LastEvaluatedKey" not in page:
+                return items
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def _debt_update(
+        self, debt_id: str, update: str, condition: str, values: dict[str, Any]
+    ) -> dict[str, Any]:
+        return {
+            "Update": {
+                "TableName": self._table,
+                "Key": {"PK": self._pk, "SK": _s(f"DEBT#{debt_id}")},
+                "UpdateExpression": update,
+                "ConditionExpression": condition,
+                "ExpressionAttributeNames": _STATUS,
+                "ExpressionAttributeValues": values,
+            }
+        }
+
+    def _balance_update(self, customer_id: str, delta_cents: int) -> dict[str, Any]:
+        return {
+            "Update": {
+                "TableName": self._table,
+                "Key": {"PK": self._pk, "SK": _s(f"CUST#{customer_id}")},
+                "UpdateExpression": "ADD balanceCents :delta",
+                "ConditionExpression": _EXISTS,
+                "ExpressionAttributeValues": {":delta": _n(delta_cents)},
+            }
+        }
+
+    def _transact(self, *ops: dict[str, Any], conflict: Conflict | None = None) -> None:
+        try:
+            self._client.transact_write_items(TransactItems=list(ops))
+        except ClientError as error:
+            codes = _cancellation_codes(error)
+            if "ConditionalCheckFailed" not in codes:
+                raise
+            raise conflict or Conflict("El estado cambió. Vuelve a intentarlo.") from None
+
+
+def _customer(item: dict[str, Any]) -> Customer:
+    return Customer(
+        id=item["customerId"],
+        name=item["name"],
+        phone=item["phone"],
+        consent_at=int(item["consentAt"]),
+        created_at=int(item["createdAt"]),
+        balance_cents=int(item.get("balanceCents", 0)),
+    )
+
+
+def _debt(item: dict[str, Any]) -> Debt:
+    closed_at = item.get("closedAt")
+    return Debt(
+        id=item["debtId"],
+        customer_id=item["customerId"],
+        concept=item["concept"],
+        amount_cents=int(item["amountCents"]),
+        created_by=item["createdBy"],
+        created_at=int(item["createdAt"]),
+        status=DebtStatus(item["status"]),
+        charge_id=item.get("chargeId"),
+        closed_at=int(closed_at) if closed_at is not None else None,
+    )
+
+
+def _charge(item: dict[str, Any]) -> Charge:
+    paid_at = item.get("paidAt")
+    return Charge(
+        id=item["chargeId"],
+        customer_id=item["customerId"],
+        debt_ids=tuple(item["debtIds"]),
+        amount_cents=int(item["amountCents"]),
+        channel=Channel(item["channel"]),
+        created_by=item["createdBy"],
+        created_at=int(item["createdAt"]),
+        valid_until=int(item["validUntil"]),
+        status=ChargeStatus(item["status"]),
+        pey_reference=item.get("peyReference"),
+        qr_string=item.get("qrString"),
+        link_url=item.get("linkUrl"),
+        paid_at=int(paid_at) if paid_at is not None else None,
+        transaction_id=item.get("transactionId"),
+    )

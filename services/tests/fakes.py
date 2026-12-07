@@ -4,6 +4,7 @@ import base64
 import copy
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -11,16 +12,23 @@ from typing import Any
 from standardwebhooks.webhooks import Webhook
 
 from fiado.application.ports import (
+    CounterEvent,
     Delivery,
     ExceptionNote,
+    IdempotencyKeyUsed,
     InboxResult,
     PaymentLinkStatus,
     PaymentSource,
+    SettlementConflict,
     StoredPayment,
     TransactionPage,
 )
 from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
+from fiado.domain.charges import Charge, ChargeStatus
+from fiado.domain.customers import Customer
+from fiado.domain.debts import Debt, DebtStatus
+from fiado.domain.errors import Conflict, NotFound
 from fiado.infrastructure.webhook_verifier import (
     DEFAULT_SECRET_FORMAT,
     SecretFormat,
@@ -47,10 +55,123 @@ def fixture(name: str, **overrides: Any) -> dict[str, Any]:
     return event
 
 
+class InMemoryLedger:
+    """Misma semántica que la libreta de DynamoDB, en memoria."""
+
+    def __init__(self) -> None:
+        self.customers: dict[str, Customer] = {}
+        self.debts: dict[str, Debt] = {}
+        self.charges: dict[str, Charge] = {}
+        self.idempotency: dict[str, str] = {}
+        self.events: list[CounterEvent] = []
+
+    def add_customer(self, customer: Customer) -> None:
+        self.customers[customer.id] = customer
+
+    def get_customer(self, customer_id: str) -> Customer | None:
+        return self.customers.get(customer_id)
+
+    def list_customers(self) -> Sequence[Customer]:
+        return list(self.customers.values())
+
+    def add_debt(self, debt: Debt) -> None:
+        if debt.customer_id not in self.customers:
+            raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND")
+        self.debts[debt.id] = debt
+        self._add_balance(debt.customer_id, debt.amount_cents)
+
+    def get_debt(self, debt_id: str) -> Debt | None:
+        return self.debts.get(debt_id)
+
+    def list_customer_debts(self, customer_id: str) -> Sequence[Debt]:
+        own = [debt for debt in self.debts.values() if debt.customer_id == customer_id]
+        return sorted(own, key=lambda debt: (debt.created_at, debt.id), reverse=True)
+
+    def cancel_debt(self, debt: Debt, *, at: int) -> None:
+        self.debts[debt.id] = self.debts[debt.id].cancel(at)
+        self._add_balance(debt.customer_id, -debt.amount_cents)
+
+    def reserve_charge(self, charge: Charge, *, idempotency_key: str | None) -> None:
+        if idempotency_key and idempotency_key in self.idempotency:
+            raise IdempotencyKeyUsed(self.idempotency[idempotency_key])
+        if any(self.debts[debt_id].status is not DebtStatus.OPEN for debt_id in charge.debt_ids):
+            raise Conflict("Una de las deudas ya se está cobrando.", "DEBT_NOT_OPEN")
+        for debt_id in charge.debt_ids:
+            self.debts[debt_id] = self.debts[debt_id].start_charging(charge.id)
+        self.charges[charge.id] = charge
+        if idempotency_key:
+            self.idempotency[idempotency_key] = charge.id
+
+    def find_charge_by_idempotency_key(self, key: str) -> str | None:
+        return self.idempotency.get(key)
+
+    def attach_reference(self, charge: Charge) -> None:
+        self.charges[charge.id] = replace(
+            self.charges[charge.id],
+            pey_reference=charge.pey_reference,
+            qr_string=charge.qr_string,
+            link_url=charge.link_url,
+        )
+
+    def close_charge(self, charge: Charge, status: ChargeStatus) -> None:
+        self.charges[charge.id] = self.charges[charge.id].closed(status)
+        for debt_id in charge.debt_ids:
+            self.debts[debt_id] = self.debts[debt_id].release()
+
+    def get_charge(self, charge_id: str) -> Charge | None:
+        return self.charges.get(charge_id)
+
+    def find_charge_by_reference(self, reference: str) -> Charge | None:
+        return next((c for c in self.charges.values() if c.pey_reference == reference), None)
+
+    def list_events(self, *, after: str) -> Sequence[CounterEvent]:
+        return [event for event in self.events if event.cursor > after]
+
+    def settle(self, stored: StoredPayment, received_at: int) -> None:
+        """Lo que hace la transacción que salda. Falla entera si el cobro cambió."""
+        settlement = stored.settlement
+        assert settlement is not None
+        current = self.charges.get(settlement.charge.id)
+        debts = [self.debts.get(debt_id) for debt_id in settlement.charge.debt_ids]
+        if (
+            current is None
+            or current.status is not ChargeStatus.PENDING
+            or any(d is None or d.status is not DebtStatus.CHARGING for d in debts)
+        ):
+            raise SettlementConflict()
+        self.charges[current.id] = current.paid(
+            transaction_id=stored.payment.transaction_id, at=settlement.paid_at
+        )
+        for debt in debts:
+            self.debts[debt.id] = debt.pay(settlement.paid_at)
+        self._add_balance(current.customer_id, -current.amount_cents)
+        self.events.append(
+            CounterEvent(
+                cursor=f"{iso(received_at)}#{stored.payment.transaction_id}",
+                type="CHARGE_PAID",
+                customer_name=settlement.customer_name,
+                charge_id=current.id,
+                amount_cents=current.amount_cents,
+                created_at=received_at,
+            )
+        )
+
+    def _add_balance(self, customer_id: str, delta: int) -> None:
+        customer = self.customers[customer_id]
+        self.customers[customer_id] = replace(
+            customer, balance_cents=customer.balance_cents + delta
+        )
+
+
+def iso(moment: int) -> str:
+    return datetime.fromtimestamp(moment, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class InMemoryPaymentInbox:
     """Misma semántica que el adaptador de DynamoDB, en memoria."""
 
-    def __init__(self) -> None:
+    def __init__(self, ledger: InMemoryLedger | None = None) -> None:
+        self.ledger = ledger or InMemoryLedger()
         self.deliveries: dict[str, str] = {}
         self.payments: dict[tuple[str, str], StoredPayment] = {}
         self.sources: dict[str, PaymentSource] = {}
@@ -67,33 +188,53 @@ class InMemoryPaymentInbox:
         store_id: str,
         delivery_exception: ExceptionNote | None = None,
     ) -> InboxResult:
+        if delivery is not None and delivery.id in self.deliveries:
+            return InboxResult(duplicate_delivery=True)
+        new = [p for p in payments if (p.store_id, p.payment.transaction_id) not in self.payments]
+        # Todo o nada: si un cobro cambió, no se escribe ni la entrega.
+        snapshot = copy.deepcopy(self.ledger.__dict__)
+        try:
+            for stored in new:
+                if stored.settlement:
+                    self.ledger.settle(stored, received_at)
+        except SettlementConflict:
+            self.ledger.__dict__.update(snapshot)
+            raise
         if delivery is not None:
-            if delivery.id in self.deliveries:
-                return InboxResult(duplicate_delivery=True)
             self.deliveries[delivery.id] = delivery.event_type
             if delivery_exception:
                 self.exceptions.append((store_id, f"WH#{delivery.id}", delivery_exception))
-        recorded, duplicates = [], []
-        for stored in payments:
-            key = (stored.store_id, stored.payment.transaction_id)
-            if key in self.payments:
-                duplicates.append(stored.payment.transaction_id)
-            else:
-                self.payments[key] = stored
-                self.sources[stored.payment.transaction_id] = source
-                if stored.exception:
-                    self.exceptions.append(
-                        (stored.store_id, stored.payment.transaction_id, stored.exception)
-                    )
-                recorded.append(stored.payment.transaction_id)
-        return InboxResult(recorded=tuple(recorded), duplicates=tuple(duplicates))
+        for stored in new:
+            self.payments[(stored.store_id, stored.payment.transaction_id)] = stored
+            self.sources[stored.payment.transaction_id] = source
+            if stored.exception:
+                self.exceptions.append(
+                    (stored.store_id, stored.payment.transaction_id, stored.exception)
+                )
+        recorded = tuple(stored.payment.transaction_id for stored in new)
+        duplicates = tuple(
+            p.payment.transaction_id for p in payments if p.payment.transaction_id not in recorded
+        )
+        return InboxResult(recorded=recorded, duplicates=duplicates)
 
     def amounts(self) -> dict[str, int]:
         return {key[1]: stored.payment.amount_cents for key, stored in self.payments.items()}
 
+    def reasons(self) -> list[str]:
+        return [note.reason.value for _, _, note in self.exceptions]
 
-def recorder(inbox: InMemoryPaymentInbox) -> RecordPeyPayments:
-    return RecordPeyPayments(inbox=inbox, store_id=DEFAULT_STORE, clock=lambda: FAKE_NOW)
+
+FAKE_API_KEY_ID = "01LLAVEFICTICIA00000000001"
+
+
+def recorder(inbox: InMemoryPaymentInbox, api_key_id: str | None = None) -> RecordPeyPayments:
+    return RecordPeyPayments(
+        inbox=inbox,
+        ledger=inbox.ledger,
+        store_id=DEFAULT_STORE,
+        clock=lambda: FAKE_NOW,
+        api_key_id=lambda: api_key_id,
+    )
 
 
 def webhook_use_case(

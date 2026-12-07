@@ -1,0 +1,82 @@
+"""Casos de uso de clientes y sus deudas."""
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+from fiado.application.ports import Ledger
+from fiado.domain.customers import Customer, new_customer
+from fiado.domain.debts import Debt, DebtStatus, new_debt
+from fiado.domain.errors import NotFound
+from fiado.domain.roles import Actor
+
+RECENT_PAID_SECONDS = 24 * 60 * 60
+"""El empleado ve "pagado" durante un día; el historial completo es del dueño."""
+
+
+@dataclass(frozen=True, slots=True)
+class CustomerDebts:
+    customer: Customer
+    debts: Sequence[Debt]
+
+
+class Customers:
+    def __init__(self, *, ledger: Ledger, clock: Callable[[], int], new_id: Callable[[], str]):
+        self._ledger = ledger
+        self._clock = clock
+        self._new_id = new_id
+
+    def register(self, *, name: object, phone: object, consent: object) -> Customer:
+        customer = new_customer(
+            customer_id=self._new_id(), name=name, phone=phone, consent=consent, now=self._clock()
+        )
+        self._ledger.add_customer(customer)
+        return customer
+
+    def list(self) -> Sequence[Customer]:
+        """Primero quien debe, y entre ellos por nombre."""
+        customers = self._ledger.list_customers()
+        return sorted(customers, key=lambda c: (not c.owes, c.name.casefold()))
+
+    def record_debt(
+        self, actor: Actor, *, customer_id: object, concept: object, amount_cents: object
+    ) -> Debt:
+        debt = new_debt(
+            debt_id=self._new_id(),
+            customer_id=self._customer(customer_id).id,
+            concept=concept,
+            amount_cents=amount_cents,
+            created_by=actor.user_id,
+            now=self._clock(),
+        )
+        self._ledger.add_debt(debt)
+        return debt
+
+    def debts_of(self, actor: Actor, customer_id: str) -> CustomerDebts:
+        """El dueño ve todo el historial; el empleado, lo que se debe y lo recién pagado."""
+        customer = self._customer(customer_id)
+        debts = self._ledger.list_customer_debts(customer.id)
+        if not actor.is_owner:
+            recent = self._clock() - RECENT_PAID_SECONDS
+            debts = [
+                debt
+                for debt in debts
+                if debt.counts_in_balance
+                or (debt.status is DebtStatus.PAID and (debt.closed_at or 0) >= recent)
+            ]
+        return CustomerDebts(customer, debts)
+
+    def cancel_debt(self, actor: Actor, debt_id: str) -> Debt:
+        actor.require_owner()
+        debt = self._ledger.get_debt(debt_id)
+        if debt is None:
+            raise NotFound("No encontramos esa deuda.", "DEBT_NOT_FOUND")
+        now = self._clock()
+        cancelled = debt.cancel(now)
+        self._ledger.cancel_debt(debt, at=now)
+        return cancelled
+
+    def _customer(self, customer_id: object) -> Customer:
+        customer = self._ledger.get_customer(customer_id) if isinstance(customer_id, str) else None
+        if customer is None:
+            raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND")
+        return customer

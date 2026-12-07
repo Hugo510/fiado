@@ -262,14 +262,15 @@ def test_store_id_ajeno_en_la_metadata_no_cambia_la_llave_y_abre_excepcion(
     assert "otra-tienda" in note.detail
 
 
-def test_store_id_propio_o_ausente_no_abre_excepcion(
+def test_store_id_propio_o_ausente_no_es_excepcion_de_negocio_ajeno(
     use_case: ReceivePeyWebhook, inbox: InMemoryPaymentInbox
 ) -> None:
     _send(use_case, fixture(QR_EVENT))
     _send(use_case, fixture(PUSH_EVENT, metadata={}), webhook_id="msg_ficticio_0002")
 
     assert len(inbox.payments) == 2
-    assert inbox.exceptions == []
+    # No hay cobros en esta prueba: la única excepción es "pago sin cobro vigente".
+    assert inbox.reasons() == ["NO_ACTIVE_CHARGE", "NO_ACTIVE_CHARGE"]
 
 
 # --- Formato del secreto ----------------------------------------------------------

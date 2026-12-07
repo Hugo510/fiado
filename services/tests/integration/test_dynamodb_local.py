@@ -5,6 +5,7 @@ import pytest
 from fiado.application.ports import Delivery, InboxResult, PaymentSource, StoredPayment
 from fiado.application.record_payments import RecordPeyPayments
 from fiado.domain.payments import payment_from_transaction, payments_from_webhook_event
+from fiado.infrastructure.dynamodb_ledger import DynamoDbLedger
 from fiado.infrastructure.dynamodb_payment_inbox import DynamoDbPaymentInbox
 from fiado_local.table import ensure_table, load_schema
 from tests.fakes import FAKE_NOW, LINK_EVENT, QR_EVENT, fixture
@@ -28,6 +29,16 @@ def _record(inbox, delivery_id, event, source=PaymentSource.WEBHOOK) -> InboxRes
 def _items(client, table: str) -> dict[tuple[str, str], dict]:
     scanned = client.scan(TableName=table, ConsistentRead=True)["Items"]
     return {(item["PK"]["S"], item["SK"]["S"]): item for item in scanned}
+
+
+def _recorder(inbox, dynamodb_table) -> RecordPeyPayments:
+    client, table = dynamodb_table
+    return RecordPeyPayments(
+        inbox=inbox,
+        ledger=DynamoDbLedger(client=client, table_name=table, store_id="tienda-demo"),
+        store_id="tienda-demo",
+        clock=lambda: FAKE_NOW,
+    )
 
 
 @pytest.fixture
@@ -124,7 +135,7 @@ def test_webhook_sin_metadata_y_conciliacion_con_metadata_dejan_un_solo_pago(
     inbox: DynamoDbPaymentInbox, dynamodb_table
 ) -> None:
     client, table = dynamodb_table
-    record = RecordPeyPayments(inbox=inbox, store_id="tienda-demo", clock=lambda: FAKE_NOW)
+    record = _recorder(inbox, dynamodb_table)
     from_webhook = payments_from_webhook_event(fixture(QR_EVENT, metadata={}))
     from_pey = payment_from_transaction(
         {
@@ -144,14 +155,17 @@ def test_webhook_sin_metadata_y_conciliacion_con_metadata_dejan_un_solo_pago(
 
     assert first.recorded == (QR_TX,)
     assert second.duplicates == (QR_TX,)
-    assert set(_items(client, table)) == {("WH#msg_1", "WH"), ("STORE#tienda-demo", f"PAY#{QR_TX}")}
+    assert {key for key in _items(client, table) if not key[1].startswith("EXC#")} == {
+        ("WH#msg_1", "WH"),
+        ("STORE#tienda-demo", f"PAY#{QR_TX}"),
+    }
 
 
 def test_store_id_ajeno_y_evento_mal_formado_quedan_como_excepciones_consultables(
     inbox: DynamoDbPaymentInbox, dynamodb_table
 ) -> None:
     client, table = dynamodb_table
-    record = RecordPeyPayments(inbox=inbox, store_id="tienda-demo", clock=lambda: FAKE_NOW)
+    record = _recorder(inbox, dynamodb_table)
     foreign = {"externalMetadata": {"storeId": "otra-tienda", "chargeId": "cobro-x"}}
 
     record.execute(

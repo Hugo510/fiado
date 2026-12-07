@@ -5,7 +5,13 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
+from fiado.domain.charges import Charge, ChargeStatus
+from fiado.domain.customers import Customer
+from fiado.domain.debts import Debt
 from fiado.domain.payments import PaymentNotification
+from fiado.domain.settlement import ExceptionReason
+
+__all__ = ["ExceptionReason"]  # se define en el dominio; aquí solo se reexporta
 
 
 class InvalidSignature(Exception):
@@ -30,20 +36,30 @@ class Delivery:
     event_type: str
 
 
-class ExceptionReason(StrEnum):
-    """Motivos por los que algo va a la bandeja de excepciones."""
-
-    STORE_MISMATCH = "STORE_MISMATCH"
-    """La metadata del pago trae un storeId distinto al de la instalación."""
-    MALFORMED_EVENT = "MALFORMED_EVENT"
-    """Evento con firma válida cuyo contenido no se pudo interpretar."""
-
-
 @dataclass(frozen=True, slots=True)
 class ExceptionNote:
     reason: ExceptionReason
     detail: str
     """Texto corto para quien revisa la bandeja. Nunca incluye el cuerpo recibido."""
+    charge_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Settlement:
+    """Lo que la transacción que salda necesita además del pago."""
+
+    charge: Charge
+    """El cobro pendiente tal como se leyó. Pasa a PAID solo si sigue pendiente."""
+    customer_name: str
+    """Para el aviso en mostrador."""
+    paid_at: int
+
+
+class SettlementConflict(Exception):
+    """El cobro o sus deudas cambiaron entre la lectura y la escritura.
+
+    No se escribió nada. Quien decide debe volver a leer el cobro y decidir de nuevo.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +69,8 @@ class StoredPayment:
     payment: PaymentNotification
     exception: ExceptionNote | None = None
     """Si viene, se abre una excepción junto con el pago, solo si el pago es nuevo."""
+    settlement: Settlement | None = None
+    """Si viene, el pago salda el cobro en la misma transacción, solo si es nuevo."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +102,9 @@ class PaymentInbox(Protocol):
         - Entrega ya vista (`webhook-id`): `duplicate_delivery`, sin ningún efecto.
         - Pago ya visto (`transactionId`): queda en `duplicates`; el original no cambia.
         - `delivery` es `None` en la conciliación, que no llega por webhook.
+        - Un pago con `settlement` pasa el cobro a PAID, sus deudas a PAID, baja
+          el saldo del cliente y escribe el aviso de mostrador, todo o nada. Si
+          el cobro ya no está pendiente lanza `SettlementConflict` sin escribir.
         """
 
 
@@ -132,6 +153,10 @@ class ChargeMetadata:
         return {**self.extra, "storeId": self.store_id, "chargeId": self.charge_id}
 
 
+class PaymentGatewayError(Exception):
+    """pey rechazó la operación o no respondió."""
+
+
 class PeyGateway(Protocol):
     """La API de pey. Los montos entran en centavos; las consultas devuelven
     las transacciones tal como las entrega pey, para que el dominio las valide."""
@@ -178,3 +203,69 @@ class PeyGateway(Protocol):
 
     def get_payment_link(self, payment_link_id: str) -> PaymentLinkStatus:
         """GET /payment-link/{id}."""
+
+
+class IdempotencyKeyUsed(Exception):
+    """La clave de idempotencia ya creó un cobro: se devuelve ese en lugar de otro."""
+
+    def __init__(self, charge_id: str) -> None:
+        super().__init__(charge_id)
+        self.charge_id = charge_id
+
+
+@dataclass(frozen=True, slots=True)
+class CounterEvent:
+    """Aviso para el mostrador. Caduca solo."""
+
+    cursor: str
+    type: str
+    customer_name: str
+    charge_id: str
+    amount_cents: int
+    created_at: int
+
+
+class Ledger(Protocol):
+    """La libreta: clientes, deudas y cobros del negocio de la instalación.
+
+    Cada método que cambia más de un registro lo hace en una sola transacción
+    condicional. Si la condición no se cumple lanza `fiado.domain.errors.Conflict`.
+    """
+
+    def add_customer(self, customer: Customer) -> None: ...
+
+    def get_customer(self, customer_id: str) -> Customer | None: ...
+
+    def list_customers(self) -> Sequence[Customer]: ...
+
+    def add_debt(self, debt: Debt) -> None:
+        """Guarda la deuda y sube el saldo del cliente. `NotFound` si el cliente no existe."""
+
+    def get_debt(self, debt_id: str) -> Debt | None: ...
+
+    def list_customer_debts(self, customer_id: str) -> Sequence[Debt]:
+        """De la más reciente a la más antigua."""
+
+    def cancel_debt(self, debt: Debt, *, at: int) -> None:
+        """OPEN -> CANCELLED y baja el saldo del cliente."""
+
+    def reserve_charge(self, charge: Charge, *, idempotency_key: str | None) -> None:
+        """Guarda el cobro PENDING y pasa sus deudas de OPEN a CHARGING.
+
+        Lanza `IdempotencyKeyUsed` si la clave ya se usó.
+        """
+
+    def find_charge_by_idempotency_key(self, key: str) -> str | None: ...
+
+    def attach_reference(self, charge: Charge) -> None:
+        """Guarda la referencia de pey y la deja localizable por el índice 2."""
+
+    def close_charge(self, charge: Charge, status: ChargeStatus) -> None:
+        """PENDING -> EXPIRED o CANCELLED, y sus deudas vuelven a OPEN."""
+
+    def get_charge(self, charge_id: str) -> Charge | None: ...
+
+    def find_charge_by_reference(self, reference: str) -> Charge | None:
+        """Busca por el índice 2 y lee el cobro de forma consistente."""
+
+    def list_events(self, *, after: str) -> Sequence[CounterEvent]: ...

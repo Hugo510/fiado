@@ -11,6 +11,8 @@ from fiado.application.ports import (
     ExceptionNote,
     InboxResult,
     PaymentSource,
+    Settlement,
+    SettlementConflict,
     StoredPayment,
 )
 
@@ -19,6 +21,7 @@ from fiado.application.ports import (
 # tampoco se guarda ahí (usa `validUntil`).
 TTL_ATTRIBUTE = "expiresAt"
 DELIVERY_RETENTION_SECONDS = 30 * 24 * 60 * 60
+EVENT_RETENTION_SECONDS = 24 * 60 * 60
 _NOT_EXISTS = "attribute_not_exists(PK)"
 _CONDITION_FAILED = "ConditionalCheckFailed"
 
@@ -41,56 +44,67 @@ class DynamoDbPaymentInbox:
         pending = list(payments)
         duplicates: list[str] = []
 
-        # Una sola transacción escribe la entrega y sus pagos. Si un pago ya
-        # existía, se aparta y se reintenta con el resto; cada vuelta aparta al
-        # menos uno, así que el ciclo termina.
+        # Una sola transacción escribe la entrega, sus pagos y lo que cada pago
+        # provoca: su excepción o el cobro saldado. Si un pago ya existía, se
+        # aparta con todo lo suyo y se reintenta con el resto; cada vuelta
+        # aparta al menos uno, así que el ciclo termina.
         while delivery is not None or pending:
-            puts = [self._delivery_put(delivery, received_at)] if delivery else []
-            puts += [self._payment_put(item, delivery, source, received_at) for item in pending]
-            # Las excepciones van al final para no mover los índices de arriba.
-            # No llevan condición propia: existen solo si su entrega o su pago
-            # se escriben en esta misma transacción.
-            if delivery and delivery_exception:
-                puts.append(
-                    self._exception_put(
+            # (clase, posición del pago en `pending`, operación)
+            ops: list[tuple[str, int | None, dict[str, Any]]] = []
+            if delivery:
+                ops.append(("delivery", None, {"Put": self._delivery_put(delivery, received_at)}))
+                if delivery_exception:
+                    put = self._exception_put(
                         store_id,
                         f"WH#{delivery.id}",
                         delivery_exception,
                         received_at,
                         {"webhookId": delivery.id, "eventType": delivery.event_type},
                     )
-                )
-            puts += [
-                self._exception_put(
-                    item.store_id,
-                    item.payment.transaction_id,
-                    item.exception,
-                    received_at,
-                    {
-                        "transactionId": item.payment.transaction_id,
-                        "chargeId": item.payment.charge_id,
-                        "metadataStoreId": item.payment.store_id,
-                        "webhookId": delivery.id if delivery else None,
-                    },
-                    amount_cents=item.payment.amount_cents,
-                )
-                for item in pending
-                if item.exception
-            ]
+                    ops.append(("effect", None, {"Put": put}))
+            for position, item in enumerate(pending):
+                put = self._payment_put(item, delivery, source, received_at)
+                ops.append(("payment", position, {"Put": put}))
+                # Los efectos no llevan condición sobre el pago: existen solo si
+                # su pago se escribe en esta misma transacción.
+                if item.exception:
+                    put = self._exception_put(
+                        item.store_id,
+                        item.payment.transaction_id,
+                        item.exception,
+                        received_at,
+                        {
+                            "transactionId": item.payment.transaction_id,
+                            "chargeId": item.exception.charge_id or item.payment.charge_id,
+                            "metadataStoreId": item.payment.store_id,
+                            "webhookId": delivery.id if delivery else None,
+                            "channel": item.payment.channel.value,
+                        },
+                        amount_cents=item.payment.amount_cents,
+                    )
+                    ops.append(("effect", position, {"Put": put}))
+                if item.settlement:
+                    ops += [
+                        ("settle", position, op)
+                        for op in self._settlement_ops(item, item.settlement, received_at)
+                    ]
             try:
-                self._client.transact_write_items(TransactItems=[{"Put": put} for put in puts])
+                self._client.transact_write_items(TransactItems=[op for _, _, op in ops])
                 break
             except ClientError as error:
                 codes = _cancellation_codes(error)
-                failed = [index for index, code in enumerate(codes) if code == _CONDITION_FAILED]
+                failed = [ops[i] for i, code in enumerate(codes) if code == _CONDITION_FAILED]
                 if not failed or any(code not in (_CONDITION_FAILED, "None") for code in codes):
                     raise  # conflicto o límite: pey reintenta la entrega
-                offset = 1 if delivery else 0
-                if any(index >= offset + len(pending) for index in failed):
-                    raise  # una excepción no lleva condición: no debería fallar
-                if delivery and 0 in failed:
+                kinds = {kind for kind, _, _ in failed}
+                if "delivery" in kinds:
                     return InboxResult(duplicate_delivery=True)
-                seen = {index - offset for index in failed}
+                seen = {position for kind, position, _ in failed if kind == "payment"}
+                if not seen:
+                    if "settle" in kinds:
+                        # El cobro o sus deudas cambiaron desde que se leyeron.
+                        raise SettlementConflict() from error
+                    raise  # una excepción no lleva condición: no debería fallar
                 duplicates += [pending[i].payment.transaction_id for i in sorted(seen)]
                 pending = [item for i, item in enumerate(pending) if i not in seen]
 
@@ -98,6 +112,80 @@ class DynamoDbPaymentInbox:
             recorded=tuple(item.payment.transaction_id for item in pending),
             duplicates=tuple(duplicates),
         )
+
+    def _settlement_ops(
+        self, stored: StoredPayment, settlement: Settlement, received_at: int
+    ) -> list[dict[str, Any]]:
+        """Cobro y deudas a PAID, saldo del cliente y aviso de mostrador."""
+        charge = settlement.charge
+        key = {"S": f"STORE#{stored.store_id}"}
+        paid_at = {"N": str(settlement.paid_at)}
+        ops: list[dict[str, Any]] = [
+            {
+                "Update": {
+                    "TableName": self._table,
+                    "Key": {"PK": key, "SK": {"S": f"CHARGE#{charge.id}"}},
+                    "UpdateExpression": "SET #s = :paid, paidAt = :at, transactionId = :tx",
+                    "ConditionExpression": "#s = :pending",
+                    "ExpressionAttributeNames": {"#s": "status"},
+                    "ExpressionAttributeValues": {
+                        ":paid": {"S": "PAID"},
+                        ":pending": {"S": "PENDING"},
+                        ":at": paid_at,
+                        ":tx": {"S": stored.payment.transaction_id},
+                    },
+                }
+            }
+        ]
+        ops += [
+            {
+                "Update": {
+                    "TableName": self._table,
+                    "Key": {"PK": key, "SK": {"S": f"DEBT#{debt_id}"}},
+                    "UpdateExpression": "SET #s = :paid, closedAt = :at",
+                    "ConditionExpression": "#s = :charging AND chargeId = :charge",
+                    "ExpressionAttributeNames": {"#s": "status"},
+                    "ExpressionAttributeValues": {
+                        ":paid": {"S": "PAID"},
+                        ":charging": {"S": "CHARGING"},
+                        ":charge": {"S": charge.id},
+                        ":at": paid_at,
+                    },
+                }
+            }
+            for debt_id in charge.debt_ids
+        ]
+        ops.append(
+            {
+                "Update": {
+                    "TableName": self._table,
+                    "Key": {"PK": key, "SK": {"S": f"CUST#{charge.customer_id}"}},
+                    "UpdateExpression": "ADD balanceCents :paid",
+                    "ConditionExpression": "attribute_exists(PK)",
+                    "ExpressionAttributeValues": {":paid": {"N": str(-charge.amount_cents)}},
+                }
+            }
+        )
+        moment = datetime.fromtimestamp(received_at, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ops.append(
+            {
+                "Put": {
+                    "TableName": self._table,
+                    "Item": {
+                        "PK": key,
+                        "SK": {"S": f"EVT#{moment}#{stored.payment.transaction_id}"},
+                        "entity": {"S": "CounterEvent"},
+                        "type": {"S": "CHARGE_PAID"},
+                        "customerName": {"S": settlement.customer_name},
+                        "chargeId": {"S": charge.id},
+                        "amountCents": {"N": str(charge.amount_cents)},
+                        "createdAt": {"N": str(received_at)},
+                        TTL_ATTRIBUTE: {"N": str(received_at + EVENT_RETENTION_SECONDS)},
+                    },
+                }
+            }
+        )
+        return ops
 
     def _delivery_put(self, delivery: Delivery, received_at: int) -> dict[str, Any]:
         item = {

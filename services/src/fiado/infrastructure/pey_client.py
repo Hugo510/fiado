@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 from fiado.application.ports import (
     ChargeMetadata,
+    PaymentGatewayError,
     PaymentLink,
     PaymentLinkStatus,
     PushCharge,
@@ -49,7 +50,7 @@ class HttpTransport(Protocol):
     ) -> HttpResponse: ...
 
 
-class PeyError(Exception):
+class PeyError(PaymentGatewayError):
     """pey respondió con error o no se pudo contactar. Nunca incluye la llave."""
 
     def __init__(

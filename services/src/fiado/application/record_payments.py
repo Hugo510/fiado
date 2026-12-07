@@ -1,7 +1,9 @@
 """Registro de pagos de pey. Es el único camino por el que un pago entra al sistema.
 
 El webhook y la conciliación terminan aquí, de modo que un mismo pago tiene el
-mismo efecto sin importar por dónde llegó ni cuántas veces.
+mismo efecto sin importar por dónde llegó ni cuántas veces. Para cada pago se
+localiza su cobro, el dominio decide si lo salda o va a excepciones, y todo se
+escribe en una sola transacción.
 """
 
 from collections.abc import Callable, Sequence
@@ -11,18 +13,36 @@ from fiado.application.ports import (
     ExceptionNote,
     ExceptionReason,
     InboxResult,
+    Ledger,
     PaymentInbox,
     PaymentSource,
+    Settlement,
+    SettlementConflict,
     StoredPayment,
 )
-from fiado.domain.payments import PaymentNotification
+from fiado.domain.charges import Charge
+from fiado.domain.payments import Channel, PaymentNotification
+from fiado.domain.settlement import Reject, Settle, decide
+
+MAX_ATTEMPTS = 3
+"""Vueltas ante un cobro que cambió mientras se escribía (dos pagos a la vez)."""
 
 
 class RecordPeyPayments:
-    def __init__(self, *, inbox: PaymentInbox, store_id: str, clock: Callable[[], int]) -> None:
+    def __init__(
+        self,
+        *,
+        inbox: PaymentInbox,
+        ledger: Ledger,
+        store_id: str,
+        clock: Callable[[], int],
+        api_key_id: Callable[[], str | None] = lambda: None,
+    ) -> None:
         self._inbox = inbox
+        self._ledger = ledger
         self._store_id = store_id
         self._clock = clock
+        self._api_key_id = api_key_id
 
     def execute(
         self,
@@ -35,13 +55,23 @@ class RecordPeyPayments:
             return InboxResult()
         # Un mismo transactionId repetido en la entrada cuenta una sola vez.
         unique = {payment.transaction_id: payment for payment in reversed(payments)}
-        return self._inbox.record(
-            delivery=delivery,
-            payments=[self._stored(payment) for payment in reversed(unique.values())],
-            source=source,
-            received_at=self._clock(),
-            store_id=self._store_id,
-        )
+        ordered = list(reversed(unique.values()))
+        for attempt in range(MAX_ATTEMPTS):
+            now = self._clock()
+            try:
+                return self._inbox.record(
+                    delivery=delivery,
+                    payments=self._decide_all(ordered, now),
+                    source=source,
+                    received_at=now,
+                    store_id=self._store_id,
+                )
+            except SettlementConflict:
+                # Otro pago saldó el cobro entre la lectura y la escritura. Se
+                # vuelve a leer: ahora este será un segundo pago o un duplicado.
+                if attempt == MAX_ATTEMPTS - 1:
+                    raise
+        raise AssertionError("inalcanzable")  # pragma: no cover
 
     def record_malformed(self, delivery: Delivery, detail: str) -> InboxResult:
         """Guarda una entrega firmada que no se pudo interpretar y abre su excepción.
@@ -58,15 +88,59 @@ class RecordPeyPayments:
             delivery_exception=ExceptionNote(ExceptionReason.MALFORMED_EVENT, detail),
         )
 
-    def _stored(self, payment: PaymentNotification) -> StoredPayment:
+    def _decide_all(self, payments: Sequence[PaymentNotification], now: int) -> list[StoredPayment]:
+        stored: list[StoredPayment] = []
+        settled_here: set[str] = set()
+        for payment in payments:
+            charge = self._locate(payment)
+            decision = decide(
+                payment, charge, store_id=self._store_id, api_key_id=self._api_key_id(), now=now
+            )
+            if isinstance(decision, Settle) and decision.charge.id in settled_here:
+                # Dos pagos del mismo cobro en un mismo aviso: solo el primero salda.
+                decision = Reject(
+                    ExceptionReason.SECOND_PAYMENT,
+                    "El cobro ya estaba pagado con otro pago",
+                    decision.charge.id,
+                )
+            stored.append(self._stored(payment, decision, now))
+            if isinstance(decision, Settle):
+                settled_here.add(decision.charge.id)
+        return stored
+
+    def _locate(self, payment: PaymentNotification) -> Charge | None:
+        """El cobro se confirma siempre contra la referencia de pey (índice 2).
+
+        La metadata sola no basta: si trae un `chargeId` que no coincide con el
+        cobro de esa referencia, el pago no corresponde a ningún cobro.
+        """
+        charge = None
+        if payment.pey_reference:
+            charge = self._ledger.find_charge_by_reference(payment.pey_reference)
+        if charge is None and payment.channel is Channel.PUSH and payment.charge_id:
+            # Pendiente de la prueba real: no está confirmado que el transactionId
+            # que devuelve POST /codi/pn sea el del aviso. Si no lo es, la
+            # solicitud al celular se localiza por la metadata y su canal.
+            candidate = self._ledger.get_charge(payment.charge_id)
+            if candidate and candidate.channel is Channel.PUSH:
+                charge = candidate
+        if charge and payment.charge_id and payment.charge_id != charge.id:
+            return None
+        return charge
+
+    def _stored(
+        self, payment: PaymentNotification, decision: Settle | Reject, now: int
+    ) -> StoredPayment:
         # Una instalación atiende un solo negocio. La llave del pago es siempre
         # la del negocio configurado: así el mismo transactionId cae en el mismo
         # registro llegue con metadata, sin ella o con una metadata ajena.
-        exception = None
-        if payment.store_id is not None and payment.store_id != self._store_id:
-            exception = ExceptionNote(
-                ExceptionReason.STORE_MISMATCH,
-                f"La metadata trae storeId {payment.store_id!r} "
-                f"y la instalación es {self._store_id!r}",
-            )
-        return StoredPayment(self._store_id, payment, exception)
+        if isinstance(decision, Reject):
+            note = ExceptionNote(decision.reason, decision.detail, decision.charge_id)
+            return StoredPayment(self._store_id, payment, exception=note)
+        customer = self._ledger.get_customer(decision.charge.customer_id)
+        settlement = Settlement(
+            charge=decision.charge,
+            customer_name=customer.name if customer else "",
+            paid_at=payment.date_paid_seconds or now,
+        )
+        return StoredPayment(self._store_id, payment, settlement=settlement)

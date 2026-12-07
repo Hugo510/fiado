@@ -87,7 +87,8 @@ def test_webhook_sin_metadata_y_conciliacion_con_metadata_dejan_un_solo_registro
     assert result.inbox.duplicates == ("01TXQRFICTICIA000000000001",)
     assert list(inbox.payments) == [(DEFAULT_STORE, "01TXQRFICTICIA000000000001")]
     assert inbox.sources["01TXQRFICTICIA000000000001"] is PaymentSource.WEBHOOK
-    assert inbox.exceptions == []
+    # Solo la excepción del primer registro (no hay cobro); verlo otra vez no abre otra.
+    assert inbox.reasons() == ["NO_ACTIVE_CHARGE"]
 
 
 def test_webhook_sin_metadata_y_conciliacion_con_store_id_ajeno_tampoco_duplica() -> None:
@@ -103,7 +104,7 @@ def test_webhook_sin_metadata_y_conciliacion_con_store_id_ajeno_tampoco_duplica(
     assert result.inbox.duplicates == ("01TXQRFICTICIA000000000001",)
     assert len(inbox.payments) == 1
     # El pago ya existía: no se abre una excepción por verlo otra vez.
-    assert inbox.exceptions == []
+    assert inbox.reasons() == ["NO_ACTIVE_CHARGE"]
 
 
 def test_transacciones_pendientes_no_se_registran() -> None:
