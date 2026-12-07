@@ -7,7 +7,7 @@ corren al terminar cada caso; `fiado_local.invariant` la corre sobre la tabla lo
 from collections import defaultdict
 from collections.abc import Iterable
 
-from fiado.domain.charges import Charge, ChargeStatus
+from fiado.domain.charges import Charge, ChargeOrigin, ChargeStatus
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt, DebtStatus
 from fiado.domain.receipts import Receipt
@@ -26,6 +26,8 @@ def balance_violations(
       la suma de sus cobros pendientes.
     - Lo apartado de cada nota es la suma de lo que le asignan los cobros pendientes.
     - Ninguna nota tiene pagado, apartado o perdonado fuera de sus límites.
+    - El cobro propio que señala un cliente es su único cobro pendiente creado
+      desde Mi cuenta; un cliente sin esa seña no tiene ninguno.
     - Lo pagado de cada nota es la suma de lo que le aplican los comprobantes:
       no hay pago sin comprobante ni comprobante sin pago. Ningún folio se repite.
     """
@@ -66,6 +68,7 @@ def balance_violations(
 
     pending_by_customer: dict[str, int] = defaultdict(int)
     allocated_by_debt: dict[str, int] = defaultdict(int)
+    own_pending: dict[str, list[str]] = defaultdict(list)
     for charge in charges:
         allocated = sum(allocation.cents for allocation in charge.allocations)
         if allocated != charge.amount_cents:
@@ -73,6 +76,8 @@ def balance_violations(
         if charge.status is not ChargeStatus.PENDING:
             continue
         pending_by_customer[charge.customer_id] += charge.amount_cents
+        if charge.origin is ChargeOrigin.CUSTOMER:
+            own_pending[charge.customer_id].append(charge.id)
         for allocation in charge.allocations:
             if allocation.debt_id not in known_debts:
                 problems.append(f"cobro {charge.id}: aparta de una nota que no existe")
@@ -117,6 +122,12 @@ def balance_violations(
             problems.append(
                 f"{label}: apartado {customer.reserved_cents}, "
                 f"sus cobros pendientes suman {pending_by_customer[customer.id]}"
+            )
+        expected = [customer.customer_charge_id] if customer.customer_charge_id else []
+        if sorted(own_pending[customer.id]) != expected:
+            problems.append(
+                f"{label}: señala {len(expected)} cobro propio en curso y tiene "
+                f"{len(own_pending[customer.id])} pendientes creados desde Mi cuenta"
             )
     for customer_id in (set(remaining) | set(pending_by_customer)) - seen:
         problems.append(f"cliente {customer_id}: tiene notas o cobros y no existe")

@@ -30,7 +30,7 @@ from fiado.application.ports import (
 )
 from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
-from fiado.domain.charges import Charge, ChargeStatus
+from fiado.domain.charges import Charge, ChargeOrigin, ChargeStatus, CustomerChargePending
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt
 from fiado.domain.errors import Conflict, NotFound
@@ -222,9 +222,14 @@ class InMemoryLedger:
     def reserve_charge(self, charge: Charge, *, idempotency_key: str | None) -> None:
         if idempotency_key and idempotency_key in self.idempotency:
             raise IdempotencyKeyUsed(self.idempotency[idempotency_key])
+        own = charge.origin is ChargeOrigin.CUSTOMER
+        if own and self.customers[charge.customer_id].customer_charge_id:
+            raise CustomerChargePending()
         reserved = {a.debt_id: self.debts[a.debt_id].reserve(a.cents) for a in charge.allocations}
         self.debts.update(reserved)
         self._add(charge.customer_id, reserved=charge.amount_cents)
+        if own:
+            self._change_customer(charge.customer_id, customer_charge_id=charge.id)
         self.charges[charge.id] = charge
         if idempotency_key:
             self.idempotency[idempotency_key] = charge.id
@@ -247,6 +252,8 @@ class InMemoryLedger:
                 allocation.cents
             )
         self._add(charge.customer_id, reserved=-charge.amount_cents)
+        if charge.origin is ChargeOrigin.CUSTOMER:
+            self._change_customer(charge.customer_id, customer_charge_id=None)
 
     def get_charge(self, charge_id: str) -> Charge | None:
         return self.charges.get(charge_id)
@@ -295,6 +302,8 @@ class InMemoryLedger:
             balance=-amount,
             reserved=-amount if settlement.settles_charge else 0,
         )
+        if settlement.settles_charge and current.origin is ChargeOrigin.CUSTOMER:
+            self._change_customer(current.customer_id, customer_charge_id=None)
         self.receipts[receipt.id] = receipt
         self.events.append(
             CounterEvent(

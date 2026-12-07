@@ -18,6 +18,12 @@ class Limit:
 
 PUBLIC_READS = Limit("read", 60, 60)
 """Lecturas de Mi cuenta por cliente, y comprobaciones por comprobante: 60 por minuto."""
+NEW_CHARGES = Limit("charge", 5, 10 * 60)
+NEW_CHARGES_PER_DAY = Limit("charge-day", 20, 24 * 60 * 60)
+"""Cobros nuevos que un cliente crea desde Mi cuenta: 5 cada 10 minutos y 20 al
+día (ventanas fijas de 24 horas en UTC). Repetir el mismo cobro no cuenta."""
+CHARGE_CHECKS = Limit("verify", 10, 10 * 60)
+"""«Ya pagué, revisar»: cada una pregunta a pey. 10 cada 10 minutos por cliente."""
 
 
 class RateLimiter:

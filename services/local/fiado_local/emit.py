@@ -16,6 +16,13 @@ POST /webhooks/pey. La verificación de firma del servidor no se desactiva.
     python -m fiado_local.emit foreign-store          # metadata con otro storeId
     python -m fiado_local.emit malformed              # firmado pero sin codiQrId
     python -m fiado_local.emit invalid-signature      # firmado con otro secreto
+
+Dos casos no envían nada: dejan armada una falla del simulador para la
+siguiente llamada que haga la aplicación.
+
+    python -m fiado_local.emit push-rejected          # la siguiente solicitud al celular falla
+    python -m fiado_local.emit rate-limited --times 2 # las siguientes 2 llamadas a pey dan 429
+    python -m fiado_local.emit push-rejected --times 0  # quita la falla
 """
 
 import argparse
@@ -32,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from fiado.application.ports import ChargeMetadata
-from fiado.infrastructure.pey_simulator import SimulatedPeyGateway
+from fiado.infrastructure.pey_simulator import FAULTS, SimulatedPeyGateway
 from fiado.infrastructure.webhook_verifier import (
     DEFAULT_SECRET_FORMAT,
     SECRET_FORMAT_VARIABLE,
@@ -247,7 +254,8 @@ def charge_target(charge_id: str) -> tuple[str, str, int, str] | None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Emite webhooks firmados contra la API local.")
-    parser.add_argument("case", choices=CASES)
+    parser.add_argument("case", choices=CASES + FAULTS)
+    parser.add_argument("--times", type=int, default=1, help="Cuántas llamadas fallan")
     parser.add_argument("--event", choices=EVENTS, default="qr")
     parser.add_argument("--reference", help="Cobro existente en el simulador")
     parser.add_argument(
@@ -274,6 +282,14 @@ def main() -> None:
     simulator = SimulatedPeyGateway(
         state_path=Path(os.environ["PEY_SIMULATOR_STATE"]), clock=lambda: int(time.time())
     )
+    if arguments.case in FAULTS:
+        simulator.arm(arguments.case, arguments.times)
+        print(
+            f"Falla «{arguments.case}» armada para {arguments.times} llamada(s)."
+            if arguments.times > 0
+            else f"Falla «{arguments.case}» quitada."
+        )
+        return
     deliveries = build_deliveries(
         arguments.case,
         simulator=simulator,

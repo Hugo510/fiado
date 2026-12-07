@@ -2,7 +2,13 @@ import pytest
 
 from fiado.application.ports import ChargeMetadata, PeyGateway
 from fiado.domain.payments import Channel, payment_from_transaction, payments_from_webhook_event
-from fiado.infrastructure.pey_simulator import SimulatedPeyGateway, UnknownSimulatedCharge
+from fiado.infrastructure.pey_client import PeyError
+from fiado.infrastructure.pey_simulator import (
+    CALL_LIMIT,
+    PUSH_REJECTED,
+    SimulatedPeyGateway,
+    UnknownSimulatedCharge,
+)
 from tests.fakes import FAKE_NOW
 
 METADATA = ChargeMetadata(store_id="tienda-demo", charge_id="cobro-demo-1")
@@ -153,3 +159,42 @@ def test_referencia_desconocida(simulator: SimulatedPeyGateway) -> None:
         simulator.pay("SIMQRNOEXISTE")
     with pytest.raises(UnknownSimulatedCharge):
         simulator.list_qr_transactions("SIMQRNOEXISTE")
+
+
+def test_rechazo_de_la_solicitud_al_celular_falla_una_vez(simulator: SimulatedPeyGateway) -> None:
+    simulator.arm(PUSH_REJECTED)
+    push = {
+        "amount_cents": 5_000,
+        "phone_number": "5555550101",
+        "concept": "Abono a fiado",
+        "expiration_seconds": 600,
+        "metadata": ChargeMetadata(store_id="tienda-demo", charge_id="cobro-ficticio-1"),
+    }
+    assert _qr(simulator), "el rechazo es solo de la solicitud al celular"
+
+    with pytest.raises(PeyError) as caught:
+        simulator.create_push(**push)
+
+    assert (caught.value.status, caught.value.error_type) == (422, "PUSH_REJECTED")
+    assert not caught.value.retryable
+    assert simulator.create_push(**push).transaction_id, "la siguiente ya pasa"
+
+
+def test_limite_de_llamadas_falla_las_veces_pedidas_y_se_puede_quitar(
+    simulator: SimulatedPeyGateway, tmp_path
+) -> None:
+    qr = _qr(simulator)
+    simulator.arm(CALL_LIMIT, 2)
+    other_process = SimulatedPeyGateway(state_path=tmp_path / "estado.json", clock=lambda: 0)
+
+    for call in (lambda: _qr(other_process), lambda: simulator.list_qr_transactions(qr)):
+        with pytest.raises(PeyError) as caught:
+            call()
+        assert (caught.value.status, caught.value.error_type) == (429, "CALL_LIMIT_REACHED")
+    assert _qr(simulator)
+
+    simulator.arm(CALL_LIMIT, 3)
+    simulator.arm(CALL_LIMIT, 0)
+    assert _qr(simulator)
+    with pytest.raises(ValueError):
+        simulator.arm("falla-inventada")

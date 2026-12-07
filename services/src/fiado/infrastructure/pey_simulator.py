@@ -22,6 +22,8 @@ from fiado.application.ports import (
 )
 from fiado.domain.money import cents_to_pesos
 from fiado.infrastructure.pey_client import (
+    RATE_LIMITED,
+    PeyError,
     require_expiration,
     require_https,
     require_phone_number,
@@ -32,6 +34,12 @@ from fiado.infrastructure.pey_client import (
 SIMULATED_API_KEY_ID = "01SIMULADORAPIKEY000000001"
 QR_PAGE_SIZE = 20
 API_KEY_PAGE_SIZE = 80
+
+PUSH_REJECTED = "push-rejected"
+"""La siguiente solicitud al celular falla, como cuando el banco no la acepta."""
+CALL_LIMIT = "rate-limited"
+"""La siguiente llamada falla con 429, ya agotados los reintentos del cliente."""
+FAULTS = (PUSH_REJECTED, CALL_LIMIT)
 
 _PAYABLE_TYPE = {"QR": "API_CODI_QR", "PUSH": "API_CODI_PN", "LINK": "PAYMENT_LINK"}
 _EVENT_TYPE = {"QR": "codi.qr.payment_received", "PUSH": "codi.pn.payment_received"}
@@ -50,6 +58,42 @@ class SimulatedPeyGateway:
         self._path = state_path
         self._clock = clock
 
+    # --- Solo del simulador: fallas a pedido -------------------------------------
+
+    def arm(self, fault: str, times: int = 1) -> None:
+        """Hace fallar las siguientes `times` llamadas que toca la falla. Cero la quita."""
+        if fault not in FAULTS:
+            raise ValueError(f"Falla desconocida: {fault}")
+        state = self._load()
+        faults = state.setdefault("faults", {})
+        if times > 0:
+            faults[fault] = times
+        else:
+            faults.pop(fault, None)
+        self._save(state)
+
+    def _fail_if_armed(self, *faults: str) -> None:
+        state = self._load()
+        armed = state.get("faults", {})
+        for fault in faults:
+            if armed.get(fault, 0) <= 0:
+                continue
+            armed[fault] -= 1
+            if not armed[fault]:
+                del armed[fault]
+            self._save(state)
+            if fault == CALL_LIMIT:
+                raise PeyError(
+                    "Límite de llamadas alcanzado (simulado)",
+                    status=RATE_LIMITED,
+                    error_type="CALL_LIMIT_REACHED",
+                )
+            raise PeyError(
+                "La solicitud al celular fue rechazada (simulado)",
+                status=422,
+                error_type="PUSH_REJECTED",
+            )
+
     # --- Los tres canales de cobro ---------------------------------------------
 
     def create_qr(
@@ -65,6 +109,7 @@ class SimulatedPeyGateway:
         require_expiration(expiration_seconds)
         require_positive(amount_cents)
         require_qr_concept(concept)
+        self._fail_if_armed(CALL_LIMIT)
         qr_id = _new_id("SIMQR")
         self._add_charge(qr_id, "QR", amount_cents, concept, metadata, expiration_seconds)
         # Texto inventado: sirve para dibujar un QR en pantalla, no para pagarlo.
@@ -84,6 +129,7 @@ class SimulatedPeyGateway:
         require_expiration(expiration_seconds)
         require_positive(amount_cents)
         require_phone_number(phone_number)
+        self._fail_if_armed(CALL_LIMIT, PUSH_REJECTED)
         transaction_id = _new_id("SIMTX")
         self._add_charge(
             transaction_id, "PUSH", amount_cents, concept, metadata, expiration_seconds
@@ -102,6 +148,7 @@ class SimulatedPeyGateway:
     ) -> PaymentLink:
         require_positive(amount_cents)
         require_https(success_url, back_url)
+        self._fail_if_armed(CALL_LIMIT)
         link_id = _new_id("SIMLINK")
         self._add_charge(link_id, "LINK", amount_cents, "", metadata, None)
         return PaymentLink(id=link_id, url=f"https://simulador.pey.invalid/l/{link_id}")
@@ -109,10 +156,12 @@ class SimulatedPeyGateway:
     # --- Consultas de conciliación ----------------------------------------------
 
     def list_qr_transactions(self, qr_id: str, *, next_token: str | None = None) -> TransactionPage:
+        self._fail_if_armed(CALL_LIMIT)
         charge = self._charge(qr_id, "QR")
         return _page(self._transactions_of(qr_id, charge), next_token, QR_PAGE_SIZE)
 
     def get_transaction(self, transaction_id: str) -> Mapping[str, Any]:
+        self._fail_if_armed(CALL_LIMIT)
         charges = self._load()["charges"]
         for reference, charge in charges.items():
             for transaction in self._transactions_of(reference, charge):

@@ -16,6 +16,7 @@ from fiado.application.ports import (
     StoredPayment,
     counter_event_type,
 )
+from fiado.domain.charges import ChargeOrigin
 from fiado.infrastructure.dynamodb_receipts import folio_item, receipt_item
 
 # `expiresAt` es el TTL de la tabla: solo lo llevan los registros que deben
@@ -190,11 +191,7 @@ class DynamoDbPaymentInbox:
                 "Update": {
                     "TableName": self._table,
                     "Key": {"PK": key, "SK": {"S": f"CUST#{charge.customer_id}"}},
-                    "UpdateExpression": (
-                        "ADD balanceCents :paid, reservedCents :paid"
-                        if settlement.settles_charge
-                        else "ADD balanceCents :paid"
-                    ),
+                    "UpdateExpression": _customer_settle_update(settlement),
                     "ConditionExpression": "balanceCents = :before",
                     "ExpressionAttributeValues": {
                         ":paid": {"N": str(-amount)},
@@ -330,6 +327,17 @@ class DynamoDbPaymentInbox:
         elif stored.exception:
             item["exceptionReason"] = {"S": stored.exception.reason.value}
         return {"TableName": self._table, "Item": item, "ConditionExpression": _NOT_EXISTS}
+
+
+def _customer_settle_update(settlement: Settlement) -> str:
+    """Baja el saldo; si el pago salda su cobro, suelta lo apartado y, cuando el
+    cobro lo creó el cliente desde Mi cuenta, le deja libre para crear otro."""
+    if not settlement.settles_charge:
+        return "ADD balanceCents :paid"
+    update = "ADD balanceCents :paid, reservedCents :paid"
+    if settlement.charge.origin is ChargeOrigin.CUSTOMER:
+        update += " REMOVE customerChargeId"
+    return update
 
 
 def _closed_debt_key(debt_id: str, closed_at: int) -> str:

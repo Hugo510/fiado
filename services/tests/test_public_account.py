@@ -47,6 +47,7 @@ class Shop:
             settings=self.settings,
             limiter=RateLimiter(ledger=self.ledger, clock=lambda: world.now),
             clock=lambda: world.now,
+            charges=lambda: world.charges,
         )
 
     def customer(self, name: str, phone: str, *amounts: int):

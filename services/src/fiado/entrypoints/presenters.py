@@ -11,7 +11,12 @@ from fiado.application.customers import CustomerDebts
 from fiado.application.exceptions import ExceptionTray, ExceptionView
 from fiado.application.links import AccountLink
 from fiado.application.ports import CounterEvent, ReceiptPage
-from fiado.application.public_account import OwnReceipt, PublicAccount, VerifiedReceipt
+from fiado.application.public_account import (
+    OwnCharge,
+    OwnReceipt,
+    PublicAccount,
+    VerifiedReceipt,
+)
 from fiado.application.summary import DaySummary
 from fiado.domain.charges import Charge
 from fiado.domain.customers import Customer
@@ -179,10 +184,13 @@ def public_account(item: PublicAccount) -> dict[str, Any]:
                 "amountCents": each.amount_cents,
                 "channel": each.channel.value,
                 "kind": each.kind.value,
+                "origin": each.origin.value,
                 "validUntil": each.valid_until,
             }
             for each in item.pending_charges
         ],
+        "ownChargeId": item.own_charge.id if item.own_charge else None,
+        "minPartialCents": item.min_partial_cents,
         "receipts": [
             {
                 "id": each.id,
@@ -195,6 +203,26 @@ def public_account(item: PublicAccount) -> dict[str, Any]:
             }
             for each in item.receipts
         ],
+    }
+
+
+def own_charge(item: OwnCharge) -> dict[str, Any]:
+    """El cobro del cliente, como lo ve al pagar desde su celular. Sin notas ni ids ajenos."""
+    found = item.charge
+    return {
+        "id": found.id,
+        "amountCents": found.amount_cents,
+        "channel": found.channel.value,
+        "kind": found.kind.value,
+        "origin": found.origin.value,
+        "truncated": found.truncated,
+        "status": found.status.value,
+        "createdAt": found.created_at,
+        "validUntil": found.valid_until,
+        "paidAt": found.paid_at,
+        "receiptId": found.receipt_id,
+        "qrString": found.qr_string,
+        "phoneLast4": item.phone_last4,
     }
 
 

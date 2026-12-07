@@ -7,15 +7,19 @@ from dataclasses import dataclass
 from fiado.application.ports import ChargeMetadata, IdempotencyKeyUsed, Ledger, PeyGateway
 from fiado.application.verify_payment import VerifyPeyPayment
 from fiado.domain.charges import (
+    CUSTOMER_CHANNELS,
     DEFAULT_MIN_PARTIAL_CENTS,
     PAYMENT_GRACE_SECONDS,
     Charge,
     ChargeOrigin,
     ChargeStatus,
+    CustomerChargePending,
     Split,
+    customer_actor_id,
     new_charge,
     pey_concept,
     require_chargeable_amount,
+    same_customer_request,
     split_oldest_first,
     split_whole_debts,
 )
@@ -100,33 +104,128 @@ class Charges:
             raise ValidationError(
                 "Indica las notas a cobrar, o el cliente y la cantidad.", "INVALID_CHARGE_TARGET"
             )
+        # Lo que apartó un cobro ya vencido vuelve a estar disponible antes de repartir.
+        self.sweep_expired()
+
+        def split() -> tuple[Customer, Sequence[Debt], Split]:
+            if by_amount:
+                return self._split_amount(customer_id, amount_cents, charge_channel)
+            return self._split_debts(debt_ids)
+
+        return self._reserve_and_request(
+            split,
+            channel=charge_channel,
+            created_by=actor.user_id,
+            origin=ChargeOrigin.COUNTER,
+            idempotency_key=idempotency_key,
+        )
+
+    def create_for_customer(
+        self,
+        customer_id: str,
+        *,
+        channel: object,
+        amount_cents: object = None,
+        everything: bool = False,
+        idempotency_key: str | None = None,
+        before_new: Callable[[], None] = lambda: None,
+    ) -> Charge:
+        """El cobro que el cliente crea desde Mi cuenta: todo lo disponible o una cantidad.
+
+        Solo puede tener uno en curso. Pedir otra vez lo mismo devuelve el que
+        ya tiene; pedir algo distinto falla con `CHARGE_PENDING` y ese cobro.
+        `before_new` corre justo antes de crear uno nuevo: ahí van los límites,
+        que no cuentan un doble toque.
+        """
+        if idempotency_key is not None and not _IDEMPOTENCY_KEY.fullmatch(idempotency_key):
+            raise ValidationError(
+                "La clave de idempotencia no es válida.", "INVALID_IDEMPOTENCY_KEY"
+            )
+        charge_channel = _channel(channel)
+        if charge_channel not in CUSTOMER_CHANNELS:
+            raise ValidationError(
+                "Elige pagar con solicitud a tu celular o con código QR.", "INVALID_CHANNEL"
+            )
+        if everything == (amount_cents is not None):
+            raise ValidationError("Indica una cantidad o que pagas todo.", "INVALID_CHARGE_TARGET")
+        if not everything and type(amount_cents) is not int:
+            raise ValidationError("El monto debe ser mayor a cero.", "INVALID_AMOUNT")
+        wanted = None if everything else amount_cents
+
+        if idempotency_key and (existing := self._existing(idempotency_key)):
+            if existing.customer_id != customer_id:
+                raise ValidationError(
+                    "La clave de idempotencia no es válida.", "INVALID_IDEMPOTENCY_KEY"
+                )
+            return existing
+        if in_course := self._own_pending(customer_id):
+            if same_customer_request(in_course, channel=charge_channel, amount_cents=wanted):
+                return in_course
+            raise CustomerChargePending(in_course)
+
+        self.sweep_expired()
+        before_new()
+
+        def split() -> tuple[Customer, Sequence[Debt], Split]:
+            customer = self._customer(customer_id)
+            amount = customer.available_cents if everything else amount_cents
+            if everything and amount <= 0:
+                raise Conflict(
+                    "El cliente no tiene nada disponible para cobrar.", "NOTHING_AVAILABLE"
+                )
+            return self._split_amount(customer_id, amount, charge_channel)
+
+        try:
+            return self._reserve_and_request(
+                split,
+                channel=charge_channel,
+                created_by=customer_actor_id(customer_id),
+                origin=ChargeOrigin.CUSTOMER,
+                idempotency_key=idempotency_key,
+            )
+        except CustomerChargePending:
+            # Otra pestaña creó su cobro en este instante: se muestra ese.
+            raise CustomerChargePending(self._own_pending(customer_id)) from None
+
+    def _own_pending(self, customer_id: str) -> Charge | None:
+        """El cobro en curso que el cliente creó. Si ya venció, se suelta aquí mismo."""
+        customer = self._customer(customer_id)
+        if not customer.customer_charge_id:
+            return None
+        charge = self._ledger.get_charge(customer.customer_charge_id)
+        if charge is None:
+            return None
+        charge = self._expire_if_due(charge)
+        return charge if charge.status is ChargeStatus.PENDING else None
+
+    def _reserve_and_request(
+        self,
+        split_now: Callable[[], tuple[Customer, Sequence[Debt], Split]],
+        *,
+        channel: Channel,
+        created_by: str,
+        origin: ChargeOrigin,
+        idempotency_key: str | None,
+    ) -> Charge:
         validity = {
             Channel.QR: QR_VALIDITY_SECONDS,
             Channel.PUSH: PUSH_VALIDITY_SECONDS,
             Channel.LINK: LINK_VALIDITY_SECONDS,
-        }[charge_channel]
-
-        # Lo que apartó un cobro ya vencido vuelve a estar disponible antes de repartir.
-        self.sweep_expired()
+        }[channel]
 
         # 1. Apartar antes de pedir dinero: un peso nunca entra en dos cobros.
         #    Si otra escritura cambió las notas, se vuelve a leer y se reintenta.
         for attempt in range(MAX_RESERVE_ATTEMPTS):
-            if by_amount:
-                customer, debts, split = self._split_amount(
-                    customer_id, amount_cents, charge_channel
-                )
-            else:
-                customer, debts, split = self._split_debts(debt_ids)
+            customer, debts, split = split_now()
             charge = new_charge(
                 charge_id=self._new_id(),
                 customer=customer,
                 split=split,
-                channel=charge_channel,
-                created_by=actor.user_id,
+                channel=channel,
+                created_by=created_by,
                 now=self._clock(),
                 validity_seconds=validity,
-                origin=ChargeOrigin.COUNTER,
+                origin=origin,
             )
             try:
                 self._ledger.reserve_charge(charge, idempotency_key=idempotency_key)
@@ -136,6 +235,8 @@ class Charges:
                 if existing is None:
                     raise Conflict("Vuelve a intentar el cobro.", "CHARGE_IN_PROGRESS") from None
                 return existing
+            except CustomerChargePending:
+                raise
             except Conflict:
                 if attempt == MAX_RESERVE_ATTEMPTS - 1:
                     raise

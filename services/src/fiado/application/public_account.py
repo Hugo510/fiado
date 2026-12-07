@@ -10,14 +10,21 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from fiado.application.charges import Charges
 from fiado.application.ports import Ledger
-from fiado.application.rate_limits import PUBLIC_READS, RateLimiter
+from fiado.application.rate_limits import (
+    CHARGE_CHECKS,
+    NEW_CHARGES,
+    NEW_CHARGES_PER_DAY,
+    PUBLIC_READS,
+    RateLimiter,
+)
 from fiado.application.settings import Settings
 from fiado.application.summary import business_zone
-from fiado.domain.charges import Charge
+from fiado.domain.charges import Charge, ChargeOrigin
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt
-from fiado.domain.errors import NotFound
+from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.links import LinkSigner, link_idle_expired, link_last_activity
 from fiado.domain.receipts import Receipt
 from fiado.domain.settings import StoreSettings
@@ -33,6 +40,21 @@ class PublicAccount:
     """Solo las abiertas, de la más vieja a la más nueva."""
     pending_charges: Sequence[Charge]
     receipts: Sequence[Receipt]
+    min_partial_cents: int = 0
+    """Abono mínimo vigente, para que la pantalla de pagar lo diga antes de enviar."""
+
+    @property
+    def own_charge(self) -> Charge | None:
+        """El cobro en curso que el propio cliente creó, para retomar la espera."""
+        own = self.customer.customer_charge_id
+        return next((c for c in self.pending_charges if c.id == own), None)
+
+
+@dataclass(frozen=True, slots=True)
+class OwnCharge:
+    charge: Charge
+    phone_last4: str
+    """A qué terminación de celular llega la solicitud."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +81,9 @@ class PublicAccess:
         settings: Settings,
         limiter: RateLimiter,
         clock: Callable[[], int],
+        charges: Callable[[], Charges],
     ) -> None:
+        self._charges = charges
         self._ledger = ledger
         self._signer = signer
         self._settings = settings
@@ -68,20 +92,79 @@ class PublicAccess:
 
     def account(self, token: object) -> PublicAccount:
         customer, settings = self._enter(token)
-        now = self._clock()
-        pending = [
-            charge
-            for charge in self._ledger.list_pending_charges()
-            if charge.customer_id == customer.id and not charge.should_expire(now)
-        ]
+        # Un cobro vencido suelta lo que apartó antes de decir cuánto se puede pagar.
+        if self._charges().sweep_expired():
+            customer = self._ledger.get_customer(customer.id) or customer
         page = self._ledger.list_customer_receipts(customer.id, limit=RECENT_RECEIPTS)
         return PublicAccount(
             store_name=settings.store_name,
             customer=customer,
             debts=self._ledger.list_open_debts(customer.id),
-            pending_charges=pending,
+            pending_charges=self._charges().pending_of(customer.id),
             receipts=page.receipts,
+            min_partial_cents=settings.min_partial_cents,
         )
+
+    # --- Pagar desde su celular -----------------------------------------------------
+
+    def pay(
+        self,
+        token: object,
+        *,
+        channel: object,
+        amount_cents: object = None,
+        everything: object = False,
+        idempotency_key: str | None = None,
+    ) -> OwnCharge:
+        """El cliente crea su cobro: todo lo disponible o una cantidad, por PUSH o QR."""
+        customer, _ = self._enter(token)
+
+        def limits() -> None:
+            self._limiter.hit(customer.id, NEW_CHARGES)
+            self._limiter.hit(customer.id, NEW_CHARGES_PER_DAY)
+
+        charge = self._charges().create_for_customer(
+            customer.id,
+            channel=channel,
+            amount_cents=amount_cents,
+            everything=everything is True,
+            idempotency_key=idempotency_key,
+            before_new=limits,
+        )
+        return OwnCharge(charge, customer.phone[-4:])
+
+    def charge(self, token: object, charge_id: str) -> OwnCharge:
+        """Uno de sus cobros. El de otro cliente responde igual que uno que no existe."""
+        customer, _ = self._enter(token)
+        self._own(customer, charge_id)
+        return OwnCharge(self._charges().get(charge_id), customer.phone[-4:])
+
+    def verify_charge(self, token: object, charge_id: str) -> OwnCharge:
+        """«Ya pagué, revisar»: pregunta a pey y registra por el camino del aviso."""
+        customer, _ = self._enter(token)
+        self._own(customer, charge_id)
+        self._limiter.hit(customer.id, CHARGE_CHECKS)
+        return OwnCharge(self._charges().verify(charge_id), customer.phone[-4:])
+
+    def cancel_charge(self, token: object, charge_id: str) -> OwnCharge:
+        """Cancela el cobro que el cliente creó. Los de la tienda los cancela la tienda."""
+        customer, _ = self._enter(token)
+        found = self._own(customer, charge_id)
+        if found.origin is not ChargeOrigin.CUSTOMER:
+            raise Conflict("Ese cobro lo hizo la tienda. Pide ahí que lo cancelen.", "STORE_CHARGE")
+        return OwnCharge(self._charges().cancel(charge_id), customer.phone[-4:])
+
+    def phone_last4(self, charge: Charge) -> str:
+        """La terminación del celular del dueño de un cobro, ya comprobado su enlace."""
+        customer = self._ledger.get_customer(charge.customer_id)
+        return customer.phone[-4:] if customer else ""
+
+    def _own(self, customer: Customer, charge_id: str) -> Charge:
+        plausible = 0 < len(charge_id) <= 64 and charge_id.isalnum()
+        found = self._ledger.get_charge(charge_id) if plausible else None
+        if found is None or found.customer_id != customer.id:
+            raise NotFound("No encontramos ese cobro.", "CHARGE_NOT_FOUND")
+        return found
 
     def receipt(self, token: object, receipt_id: str) -> OwnReceipt:
         """Uno de sus comprobantes. El de otro cliente responde igual que uno que no existe."""

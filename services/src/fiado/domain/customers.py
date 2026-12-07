@@ -27,6 +27,9 @@ class Customer:
     """Última vez que la tienda pidió el enlace para compartirlo."""
     link_last_seen_day: str | None = None
     """Último día (ISO, zona del negocio) en que el enlace se abrió."""
+    customer_charge_id: str | None = None
+    """El cobro pendiente que el cliente creó desde Mi cuenta. Solo puede tener uno:
+    se fija al apartar y se quita al saldar, vencer o cancelar ese cobro."""
 
     @property
     def owes(self) -> bool:

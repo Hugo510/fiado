@@ -175,6 +175,7 @@ def public_access() -> PublicAccess:
         settings=settings(),
         limiter=RateLimiter(ledger=ledger(), clock=_clock),
         clock=_clock,
+        charges=charges,
     )
 
 

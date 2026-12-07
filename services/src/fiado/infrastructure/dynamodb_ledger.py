@@ -21,7 +21,14 @@ from fiado.application.ports import (
     IdempotencyKeyUsed,
     ReceiptPage,
 )
-from fiado.domain.charges import Allocation, Charge, ChargeKind, ChargeOrigin, ChargeStatus
+from fiado.domain.charges import (
+    Allocation,
+    Charge,
+    ChargeKind,
+    ChargeOrigin,
+    ChargeStatus,
+    CustomerChargePending,
+)
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt, DebtStatus
 from fiado.domain.errors import Conflict, NotFound
@@ -42,6 +49,7 @@ IDEMPOTENCY_RETENTION_SECONDS = 24 * 60 * 60
 CLOSED_DEBTS_PAGE = 50
 """Notas cerradas que muestra el historial de un cliente, de la más reciente hacia atrás."""
 PENDING_INDEX_KEY = "PENDING"
+CUSTOMER_CHARGE_ATTRIBUTE = "customerChargeId"
 """Partición del índice 1 con los cobros pendientes, ordenados por vigencia."""
 OPEN_DEBT_PREFIX = "DEBT#"
 CLOSED_DEBT_PREFIX = "DEBTX#"
@@ -357,7 +365,14 @@ class DynamoDbLedger:
             )
             for allocation in charge.allocations
         ]
-        ops.append(self._customer_update(charge.customer_id, reserved=charge.amount_cents))
+        own = charge.origin is ChargeOrigin.CUSTOMER
+        ops.append(
+            self._customer_update(
+                charge.customer_id,
+                reserved=charge.amount_cents,
+                own_charge=charge.id if own else None,
+            )
+        )
         try:
             self._client.transact_write_items(TransactItems=ops)
         except ClientError as error:
@@ -368,6 +383,9 @@ class DynamoDbLedger:
                 used = self.find_charge_by_idempotency_key(idempotency_key)
                 if used:
                     raise IdempotencyKeyUsed(used) from None
+            if own and codes[-1] == "ConditionalCheckFailed":
+                # El cliente ya tiene un cobro suyo en curso (o dejó de existir).
+                raise CustomerChargePending() from None
             raise Conflict(
                 "Una de las notas ya no tiene esa cantidad disponible.", "DEBT_NOT_AVAILABLE"
             ) from None
@@ -419,7 +437,13 @@ class DynamoDbLedger:
             )
             for allocation in charge.allocations
         ]
-        ops.append(self._customer_update(charge.customer_id, reserved=-charge.amount_cents))
+        ops.append(
+            self._customer_update(
+                charge.customer_id,
+                reserved=-charge.amount_cents,
+                release_own_charge=charge.origin is ChargeOrigin.CUSTOMER,
+            )
+        )
         self._transact(
             *ops, conflict=Conflict("El cobro ya no está pendiente.", "CHARGE_NOT_PENDING")
         )
@@ -664,16 +688,36 @@ class DynamoDbLedger:
         }
 
     def _customer_update(
-        self, customer_id: str, *, balance: int = 0, reserved: int = 0
+        self,
+        customer_id: str,
+        *,
+        balance: int = 0,
+        reserved: int = 0,
+        own_charge: str | None = None,
+        release_own_charge: bool = False,
     ) -> dict[str, Any]:
-        """Suma al saldo y a lo apartado del cliente, en la misma transacción que sus notas."""
+        """Suma al saldo y a lo apartado del cliente, en la misma transacción que sus notas.
+
+        `own_charge` fija el cobro que el cliente creó desde Mi cuenta y exige
+        que no tenga otro; `release_own_charge` lo quita. El estado PENDING del
+        cobro, condición de la misma transacción, garantiza que es el suyo.
+        """
+        update = "ADD balanceCents :balance, reservedCents :reserved"
+        condition = _EXISTS
+        values = {":balance": _n(balance), ":reserved": _n(reserved)}
+        if own_charge:
+            update += f" SET {CUSTOMER_CHARGE_ATTRIBUTE} = :own"
+            condition += f" AND attribute_not_exists({CUSTOMER_CHARGE_ATTRIBUTE})"
+            values[":own"] = _s(own_charge)
+        elif release_own_charge:
+            update += f" REMOVE {CUSTOMER_CHARGE_ATTRIBUTE}"
         return {
             "Update": {
                 "TableName": self._table,
                 "Key": {"PK": self._pk, "SK": _s(f"CUST#{customer_id}")},
-                "UpdateExpression": "ADD balanceCents :balance, reservedCents :reserved",
-                "ConditionExpression": _EXISTS,
-                "ExpressionAttributeValues": {":balance": _n(balance), ":reserved": _n(reserved)},
+                "UpdateExpression": update,
+                "ConditionExpression": condition,
+                "ExpressionAttributeValues": values,
             }
         }
 
@@ -741,6 +785,7 @@ def _customer(item: dict[str, Any]) -> Customer:
         link_enabled=bool(item.get("linkEnabled", True)),
         link_shared_at=int(item["linkSharedAt"]) if "linkSharedAt" in item else None,
         link_last_seen_day=item.get("linkLastSeenDay"),
+        customer_charge_id=item.get(CUSTOMER_CHARGE_ATTRIBUTE),
     )
 
 

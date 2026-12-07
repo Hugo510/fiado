@@ -26,6 +26,10 @@
   "POST /api/exceptions/{id}/resolve": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/events": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /public/account": { "handler": "fiado.entrypoints.public.handler", "auth": false },
+  "POST /public/charges": { "handler": "fiado.entrypoints.public.handler", "auth": false },
+  "GET /public/charges/{id}": { "handler": "fiado.entrypoints.public.handler", "auth": false },
+  "POST /public/charges/{id}/verify": { "handler": "fiado.entrypoints.public.handler", "auth": false },
+  "POST /public/charges/{id}/cancel": { "handler": "fiado.entrypoints.public.handler", "auth": false },
   "GET /public/receipts/{id}": { "handler": "fiado.entrypoints.public.handler", "auth": false },
   "GET /public/receipt": { "handler": "fiado.entrypoints.public.handler", "auth": false }
 }

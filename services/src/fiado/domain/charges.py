@@ -121,6 +121,38 @@ class Charge:
         return replace(self, status=status)
 
 
+class CustomerChargePending(Conflict):
+    """El cliente ya tiene un cobro suyo en curso. Lleva ese cobro para mostrarlo."""
+
+    code = "CHARGE_PENDING"
+
+    def __init__(self, charge: "Charge | None" = None) -> None:
+        super().__init__("Ya tienes un pago en curso. Termínalo o cancélalo para hacer otro.")
+        self.charge = charge
+
+
+CUSTOMER_CHANNELS = (Channel.PUSH, Channel.QR)
+"""Canales que el cliente puede elegir desde Mi cuenta. El link queda fuera."""
+
+
+def customer_actor_id(customer_id: str) -> str:
+    """Quién creó un cobro hecho desde Mi cuenta."""
+    return f"customer:{customer_id}"
+
+
+def same_customer_request(charge: Charge, *, channel: Channel, amount_cents: int | None) -> bool:
+    """El cliente volvió a pedir lo mismo que ya tiene en curso.
+
+    `amount_cents` en `None` es «todo»: coincide con un cobro que cubrió todo
+    lo disponible.
+    """
+    if charge.channel is not channel:
+        return False
+    if amount_cents is None:
+        return charge.kind is ChargeKind.FULL
+    return charge.amount_cents == amount_cents
+
+
 @dataclass(frozen=True, slots=True)
 class Split:
     """Cómo se reparte un monto entre notas."""

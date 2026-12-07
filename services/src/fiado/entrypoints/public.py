@@ -13,7 +13,10 @@ from typing import Any
 from aws_lambda_powertools import Logger
 from aws_lambda_powertools.event_handler import APIGatewayHttpResolver, Response, content_types
 
-from fiado.domain.errors import DomainError, NotFound, TooManyRequests, ValidationError
+from fiado.application.ports import PaymentGatewayError
+from fiado.application.public_account import OwnCharge
+from fiado.domain.charges import CustomerChargePending
+from fiado.domain.errors import Conflict, DomainError, NotFound, TooManyRequests, ValidationError
 from fiado.entrypoints import bootstrap, presenters
 from fiado.infrastructure.secrets import SecretNotConfigured
 
@@ -21,7 +24,8 @@ logger = Logger(service="fiado-public")
 app = APIGatewayHttpResolver()
 
 _BEARER = "bearer "
-_STATUS_BY_ERROR = {ValidationError: 400, NotFound: 404, TooManyRequests: 429}
+IDEMPOTENCY_HEADER = "idempotency-key"
+_STATUS_BY_ERROR = {ValidationError: 400, NotFound: 404, Conflict: 409, TooManyRequests: 429}
 
 
 def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
@@ -55,6 +59,41 @@ def _rate_limited(error: TooManyRequests) -> Response:
     )
 
 
+@app.exception_handler(CustomerChargePending)
+def _charge_pending(error: CustomerChargePending) -> Response:
+    """Ya tiene un cobro suyo en curso: va con la respuesta para retomarlo o cancelarlo."""
+    payload: dict[str, Any] = {"code": error.code, "message": str(error)}
+    if error.charge is not None:
+        payload["charge"] = presenters.own_charge(
+            OwnCharge(error.charge, bootstrap.public_access().phone_last4(error.charge))
+        )
+    return _json(payload, 409)
+
+
+@app.exception_handler(PaymentGatewayError)
+def _gateway_error(error: PaymentGatewayError) -> Response:
+    """pey no aceptó o no respondió. Lo apartado ya se soltó: se puede intentar de nuevo."""
+    busy = getattr(error, "status", None) == 429
+    logger.error(
+        "pey_error",
+        extra={"error_class": type(error).__name__, "status": getattr(error, "status", None)},
+    )
+    if busy:
+        return _json(
+            {
+                "code": "PAYMENTS_BUSY",
+                "message": "Hay muchos cobros ahora. Espera un minuto y vuelve a intentar.",
+                "retryAfterSeconds": 60,
+            },
+            503,
+            **{"retry-after": "60"},
+        )
+    return _json(
+        {"code": "PAYMENTS_UNAVAILABLE", "message": "No pudimos crear tu cobro. Intenta de nuevo."},
+        502,
+    )
+
+
 @app.exception_handler(DomainError)
 def _domain_error(error: DomainError) -> Response:
     status = next((s for kind, s in _STATUS_BY_ERROR.items() if isinstance(error, kind)), 400)
@@ -80,6 +119,62 @@ def account() -> Response:
     found = bootstrap.public_access().account(_token())
     logger.info("public_account_read", extra={"customer_id": found.customer.id})
     return _json(presenters.public_account(found))
+
+
+def _body() -> dict[str, Any]:
+    try:
+        body = app.current_event.json_body
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise ValidationError("El cuerpo debe ser un objeto JSON.", "INVALID_BODY")
+    return body
+
+
+@app.post("/public/charges")
+def create_charge() -> Response:
+    """El cliente paga desde su celular: `all` o `amountCents`, por PUSH o QR."""
+    body = _body()
+    headers = {name.lower(): value for name, value in (app.current_event.headers or {}).items()}
+    found = bootstrap.public_access().pay(
+        _token(),
+        channel=body.get("channel"),
+        amount_cents=body.get("amountCents"),
+        everything=body.get("all", False),
+        idempotency_key=headers.get(IDEMPOTENCY_HEADER) or None,
+    )
+    logger.info(
+        "public_charge_created",
+        extra={
+            "charge_id": found.charge.id,
+            "channel": found.charge.channel.value,
+            "kind": found.charge.kind.value,
+        },
+    )
+    return _json({"charge": presenters.own_charge(found)}, 201)
+
+
+@app.get("/public/charges/<charge_id>")
+def get_charge(charge_id: str) -> Response:
+    found = bootstrap.public_access().charge(_token(), charge_id)
+    return _json({"charge": presenters.own_charge(found)})
+
+
+@app.post("/public/charges/<charge_id>/verify")
+def verify_charge(charge_id: str) -> Response:
+    found = bootstrap.public_access().verify_charge(_token(), charge_id)
+    logger.info(
+        "public_charge_verified",
+        extra={"charge_id": found.charge.id, "status": found.charge.status.value},
+    )
+    return _json({"charge": presenters.own_charge(found)})
+
+
+@app.post("/public/charges/<charge_id>/cancel")
+def cancel_charge(charge_id: str) -> Response:
+    found = bootstrap.public_access().cancel_charge(_token(), charge_id)
+    logger.info("public_charge_cancelled", extra={"charge_id": found.charge.id})
+    return _json({"charge": presenters.own_charge(found)})
 
 
 @app.get("/public/receipts/<receipt_id>")
