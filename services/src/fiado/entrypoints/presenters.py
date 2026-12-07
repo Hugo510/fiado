@@ -9,11 +9,12 @@ from typing import Any
 
 from fiado.application.customers import CustomerDebts
 from fiado.application.exceptions import ExceptionTray, ExceptionView
-from fiado.application.ports import CounterEvent
+from fiado.application.ports import CounterEvent, ReceiptPage
 from fiado.application.summary import DaySummary
 from fiado.domain.charges import Charge
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt
+from fiado.domain.receipts import Receipt
 from fiado.domain.roles import Actor
 
 
@@ -75,6 +76,7 @@ def charge(item: Charge) -> dict[str, Any]:
         "createdAt": item.created_at,
         "validUntil": item.valid_until,
         "paidAt": item.paid_at,
+        "receiptId": item.receipt_id,
         "qrString": item.qr_string,
         "linkUrl": item.link_url,
     }
@@ -88,6 +90,41 @@ def event(item: CounterEvent) -> dict[str, Any]:
         "chargeId": item.charge_id,
         "amountCents": item.amount_cents,
         "createdAt": item.created_at,
+        "receiptId": item.receipt_id,
+        "origin": item.origin,
+    }
+
+
+def receipt(item: Receipt, store_name: str) -> dict[str, Any]:
+    """El comprobante como lo ve la tienda: con las notas y el saldo que queda."""
+    return {
+        "id": item.id,
+        "folio": item.folio,
+        "storeName": store_name,
+        "customerId": item.customer_id,
+        "customerFirstName": item.customer_first_name,
+        "amountCents": item.amount_cents,
+        "issuedAt": item.issued_at,
+        "paidAt": item.paid_at,
+        "channel": item.channel.value,
+        "origin": item.origin.value,
+        "kind": item.kind.value,
+        "appliedAs": item.applied_as.value,
+        "late": item.late,
+        "lines": [
+            {"debtId": line.debt_id, "concept": line.concept, "cents": line.cents}
+            for line in item.lines
+        ],
+        "balanceAfterCents": item.balance_after_cents,
+        "chargeId": item.charge_id,
+        "trackingKey": item.tracking_key,
+    }
+
+
+def receipt_page(item: ReceiptPage, store_name: str) -> dict[str, Any]:
+    return {
+        "receipts": [receipt(each, store_name) for each in item.receipts],
+        "nextCursor": item.next_cursor,
     }
 
 
@@ -97,6 +134,8 @@ def summary(item: DaySummary) -> dict[str, Any]:
         "isToday": item.is_today,
         "collectedCents": item.collected_cents,
         "collectedCount": item.collected_count,
+        "collectedByOrigin": dict(item.collected_by_origin),
+        "partialCount": item.partial_count,
         "notedCents": item.noted_cents,
         "notedCount": item.noted_count,
         "exceptionCents": item.exception_cents,
@@ -113,6 +152,10 @@ def summary(item: DaySummary) -> dict[str, Any]:
                 "settled": payment.settled,
                 "customerName": payment.customer_name,
                 "exceptionReason": payment.exception_reason,
+                "receiptId": payment.receipt_id,
+                "folio": payment.folio,
+                "origin": payment.origin,
+                "late": payment.late,
             }
             for payment in item.payments
         ],

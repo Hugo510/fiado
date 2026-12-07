@@ -2,3 +2,6 @@
 # boto3 ya está en el runtime y no se empaqueta.
 standardwebhooks==1.4.2
 aws-lambda-powertools==3.41.0
+# Zonas horarias para zoneinfo. No depende de que el sistema las traiga
+# (Windows no las trae y el runtime de Lambda no lo garantiza).
+tzdata==2026.6

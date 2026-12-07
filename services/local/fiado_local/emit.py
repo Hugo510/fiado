@@ -9,6 +9,7 @@ POST /webhooks/pey. La verificación de firma del servidor no se desactiva.
     python -m fiado_local.emit normal --reference ID  # paga un cobro ya creado
     python -m fiado_local.emit duplicate              # mismo webhook-id dos veces
     python -m fiado_local.emit second-payment         # dos pagos del mismo QR
+    python -m fiado_local.emit late-payment --charge ID  # paga un cobro vencido o cancelado
     python -m fiado_local.emit wrong-amount           # monto distinto al del cobro
     python -m fiado_local.emit unknown-charge         # cobro que no existe
     python -m fiado_local.emit foreign-api-key        # apiKeyId de otra llave
@@ -45,6 +46,7 @@ CASES = (
     "normal",
     "duplicate",
     "second-payment",
+    "late-payment",
     "wrong-amount",
     "unknown-charge",
     "foreign-api-key",
@@ -155,6 +157,12 @@ def build_deliveries(
             Delivery(simulator.pay(qr), _webhook_id(), secret, "segundo pago del mismo QR"),
         ]
 
+    if case == "late-payment":
+        # El banco entrega el pago cuando el cobro ya no está vigente en Fiado.
+        if reference is None:
+            raise ValueError("late-payment necesita un cobro existente: usa --charge o --reference")
+        return [Delivery(simulator.pay(reference), _webhook_id(), secret, "pago tardío")]
+
     if case == "wrong-amount":
         qr = charge()
         paid = simulator.pay(qr, amount_cents=amount_cents + 100)
@@ -215,8 +223,8 @@ def send(delivery: Delivery, url: str, secret_format: SecretFormat = DEFAULT_SEC
     return Sent(delivery.note, delivery.webhook_id, status, text)
 
 
-def charge_target(charge_id: str) -> tuple[str, str, int] | None:
-    """Referencia de pey, tipo de evento y monto de un cobro guardado en la tabla local."""
+def charge_target(charge_id: str) -> tuple[str, str, int, str] | None:
+    """Referencia de pey, tipo de evento, monto y estado de un cobro de la tabla local."""
     import boto3
 
     item = (
@@ -234,7 +242,7 @@ def charge_target(charge_id: str) -> tuple[str, str, int] | None:
     if not item or "peyReference" not in item:
         return None
     event = {"QR": "qr", "PUSH": "pn", "LINK": "link"}[item["channel"]["S"]]
-    return item["peyReference"]["S"], event, int(item["amountCents"]["N"])
+    return item["peyReference"]["S"], event, int(item["amountCents"]["N"]), item["status"]["S"]
 
 
 def main() -> None:
@@ -255,7 +263,12 @@ def main() -> None:
         found = charge_target(arguments.charge)
         if found is None:
             raise SystemExit(f"No existe el cobro {arguments.charge} o aún no tiene referencia.")
-        arguments.reference, arguments.event, arguments.amount_cents = found
+        arguments.reference, arguments.event, arguments.amount_cents, status = found
+        if arguments.case == "late-payment" and status == "PENDING":
+            raise SystemExit(
+                "Ese cobro sigue pendiente. Cancélalo en la aplicación o espera a que venza, "
+                "y vuelve a emitir el pago tardío."
+            )
     port = os.environ.get("LOCAL_API_PORT", "8787")
     url = arguments.url or f"http://localhost:{port}/webhooks/pey"
     simulator = SimulatedPeyGateway(

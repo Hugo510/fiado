@@ -1,14 +1,20 @@
 """La decisión central: qué hacer con un pago que avisa pey.
 
-Un pago solo tiene efecto si corresponde a un cobro pendiente, de este negocio,
-de esta llave y por el monto exacto. Todo lo demás se guarda y va a la bandeja
-de excepciones: el dinero ya está en la cuenta y el dueño decide qué hacer.
+Un pago solo tiene efecto si corresponde a un cobro de este negocio, de esta
+llave y por el monto exacto. Si el cobro sigue pendiente, lo salda. Si ya venció,
+se canceló o ya estaba pagado, el pago se aplica a las notas más viejas del
+cliente cuando su saldo disponible alcanza. Todo lo demás se guarda y va a la
+bandeja de excepciones: el dinero ya está en la cuenta y el dueño decide qué hacer.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from fiado.domain.charges import Charge, ChargeStatus
+from fiado.domain.charges import Allocation, Charge, ChargeStatus, split_oldest_first
+from fiado.domain.customers import Customer
+from fiado.domain.debts import Debt
+from fiado.domain.errors import Conflict
 from fiado.domain.payments import PaymentNotification
 
 
@@ -16,11 +22,13 @@ class ExceptionReason(StrEnum):
     """Motivos por los que algo va a la bandeja de excepciones."""
 
     SECOND_PAYMENT = "SECOND_PAYMENT"
-    """Otro pago para un cobro que ya estaba pagado. Ninguna deuda cambia."""
+    """Otro pago para un cobro ya pagado que no se pudo aplicar a las notas del cliente."""
+    OVERPAYMENT = "OVERPAYMENT"
+    """Pago tardío o adicional mayor a lo que el cliente tiene disponible. No toca notas."""
     AMOUNT_MISMATCH = "AMOUNT_MISMATCH"
     """El monto recibido no es el del cobro. El cobro sigue pendiente."""
     NO_ACTIVE_CHARGE = "NO_ACTIVE_CHARGE"
-    """Pago sin cobro vigente: el cobro no existe, venció o se canceló."""
+    """Pago sin cobro al cual aplicarlo: no existe, o venció y no se pudo aplicar al cliente."""
     FOREIGN_API_KEY = "FOREIGN_API_KEY"
     """El aviso trae un apiKeyId que no es el de la instalación."""
     STORE_MISMATCH = "STORE_MISMATCH"
@@ -31,9 +39,29 @@ class ExceptionReason(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Settle:
-    """El pago salda el cobro: cobro y deudas pasan a PAID y baja el saldo."""
+    """El pago salda el cobro con las notas que el cobro tiene apartadas."""
 
     charge: Charge
+    late: bool = False
+    """Llegó después de la vigencia, pero el cobro aún no se había soltado."""
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyToBalance:
+    """El cobro ya no está pendiente: el pago va a las notas del cliente, si alcanza."""
+
+    charge: Charge
+    additional: bool
+    """Pago adicional (el cobro ya estaba pagado). Si no, pago tardío."""
+
+
+@dataclass(frozen=True, slots=True)
+class BalanceApplication:
+    """Un pago tardío o adicional repartido entre las notas más viejas del cliente."""
+
+    charge: Charge
+    additional: bool
+    allocations: tuple[Allocation, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +81,7 @@ def decide(
     store_id: str,
     api_key_id: str | None,
     now: int,
-) -> Settle | Reject:
+) -> Settle | ApplyToBalance | Reject:
     """Decide el efecto de un pago nuevo. `charge` es el cobro localizado, si existe.
 
     Los pagos repetidos (mismo `transactionId`) no llegan aquí con efecto: la
@@ -76,18 +104,56 @@ def decide(
         return Reject(
             ExceptionReason.NO_ACTIVE_CHARGE, "No existe un cobro para este pago", charge_id
         )
-    if charge.status is ChargeStatus.PAID:
-        return Reject(
-            ExceptionReason.SECOND_PAYMENT, "El cobro ya estaba pagado con otro pago", charge.id
-        )
-    paid_at = payment.date_paid_seconds or now
-    if not charge.accepts_payment(paid_at):
-        state = "venció" if charge.status is not ChargeStatus.CANCELLED else "se canceló"
-        return Reject(ExceptionReason.NO_ACTIVE_CHARGE, f"El cobro ya {state}", charge.id)
     if payment.amount_cents != charge.amount_cents:
+        # Gana sobre el pago tardío: un monto distinto nunca se aplica solo.
         return Reject(
             ExceptionReason.AMOUNT_MISMATCH,
             f"Se esperaban {charge.amount_cents} centavos y llegaron {payment.amount_cents}",
             charge.id,
         )
-    return Settle(charge)
+    if charge.status is ChargeStatus.PAID:
+        return ApplyToBalance(charge, additional=True)
+    if charge.status is ChargeStatus.PENDING:
+        paid_at = payment.date_paid_seconds or now
+        return Settle(charge, late=not charge.accepts_payment(paid_at))
+    return ApplyToBalance(charge, additional=False)
+
+
+def apply_to_balance(
+    decision: ApplyToBalance,
+    payment: PaymentNotification,
+    customer: Customer | None,
+    open_debts: Sequence[Debt],
+) -> BalanceApplication | Reject:
+    """Reparte un pago tardío o adicional entre las notas del cliente, todo o nada.
+
+    Va de la nota más vieja a la más nueva, solo sobre lo disponible: lo que
+    otro cobro vigente tiene apartado no se toca. Si no alcanza, o harían falta
+    más de 20 notas, no se reparte nada y el pago va a «Por revisar».
+    """
+    charge = decision.charge
+    fallback = (
+        ExceptionReason.SECOND_PAYMENT if decision.additional else ExceptionReason.NO_ACTIVE_CHARGE
+    )
+    what = "ya estaba pagado" if decision.additional else "ya no estaba vigente"
+    if customer is None:
+        return Reject(fallback, f"El cobro {what} y no se encontró a su cliente", charge.id)
+    if customer.available_cents < payment.amount_cents:
+        return Reject(
+            ExceptionReason.OVERPAYMENT,
+            f"El cobro {what} y el pago es mayor a lo que el cliente tiene disponible",
+            charge.id,
+        )
+    try:
+        split = split_oldest_first(open_debts, payment.amount_cents)
+    except Conflict:
+        return Reject(
+            ExceptionReason.OVERPAYMENT,
+            f"El cobro {what} y el pago es mayor a lo que el cliente tiene disponible",
+            charge.id,
+        )
+    if split.truncated:
+        return Reject(
+            fallback, f"El cobro {what} y aplicar el pago necesita más de 20 notas", charge.id
+        )
+    return BalanceApplication(charge, decision.additional, split.allocations)

@@ -18,14 +18,23 @@ from fiado.application.ports import (
     ExceptionRecord,
     ExceptionStatus,
     IdempotencyKeyUsed,
-    PaymentRecord,
+    ReceiptPage,
 )
 from fiado.domain.charges import Allocation, Charge, ChargeKind, ChargeOrigin, ChargeStatus
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt, DebtStatus
 from fiado.domain.errors import Conflict, NotFound
+from fiado.domain.ids import id_floor
 from fiado.domain.payments import Channel
+from fiado.domain.receipts import Receipt
 from fiado.infrastructure.dynamodb_payment_inbox import TTL_ATTRIBUTE, _cancellation_codes
+from fiado.infrastructure.dynamodb_receipts import (
+    FOLIO_PREFIX,
+    RECEIPT_PREFIX,
+    receipt_from_item,
+    receipt_range,
+    receipt_sort_key,
+)
 
 IDEMPOTENCY_RETENTION_SECONDS = 24 * 60 * 60
 CLOSED_DEBTS_PAGE = 50
@@ -351,6 +360,8 @@ class DynamoDbLedger:
                 charge_id=item["chargeId"],
                 amount_cents=int(item["amountCents"]),
                 created_at=int(item["createdAt"]),
+                receipt_id=item.get("receiptId"),
+                origin=item.get("origin"),
             )
             for item in items
             if item["SK"] != f"EVT#{after}"
@@ -358,23 +369,59 @@ class DynamoDbLedger:
 
     # --- Corte del dueño ---------------------------------------------------------
 
-    def list_debts(self) -> Sequence[Debt]:
-        return [_debt(item) for item in self._query_prefix("DEBT#")]
-
-    def list_payments(self) -> Sequence[PaymentRecord]:
+    def list_debts_created_between(self, start: int, end: int) -> Sequence[Debt]:
+        # El identificador de una nota empieza con el segundo en que se anotó.
         return [
-            PaymentRecord(
-                transaction_id=item["transactionId"],
-                amount_cents=int(item["amountCents"]),
-                channel=item["channel"],
-                paid_at=int(item.get("paidAt") or item["receivedAt"]),
-                settled=bool(item.get("settled", False)),
-                customer_name=item.get("customerName"),
-                charge_id=item.get("chargeId"),
-                exception_reason=item.get("exceptionReason"),
-            )
-            for item in self._query_prefix("PAY#")
+            _debt(item)
+            for item in self._query_range(f"DEBT#{id_floor(start)}", f"DEBT#{id_floor(end - 1)}~")
         ]
+
+    def list_receipts_issued_between(self, start: int, end: int) -> Sequence[Receipt]:
+        low, high = receipt_range(start, end)
+        return [receipt_from_item(item) for item in self._query_range(low, high)]
+
+    def list_exceptions_created_between(self, start: int, end: int) -> Sequence[ExceptionRecord]:
+        low, high = f"EXC#{_iso(start)}", f"EXC#{_iso(end - 1)}#~"
+        return [_exception(item) for item in self._query_range(low, high)]
+
+    def count_open_exceptions(self) -> int:
+        # La bandeja es corta por naturaleza: lo que entra es lo que salió mal.
+        return sum(1 for record in self.list_exceptions() if record.is_open)
+
+    # --- Comprobantes ------------------------------------------------------------
+
+    def get_receipt(self, receipt_id: str) -> Receipt | None:
+        item = self._get(receipt_sort_key(receipt_id))
+        return receipt_from_item(item) if item else None
+
+    def find_receipt_by_folio(self, folio: str) -> Receipt | None:
+        pointer = self._get(f"{FOLIO_PREFIX}{folio}")
+        return self.get_receipt(pointer["receiptId"]) if pointer else None
+
+    def list_customer_receipts(
+        self, customer_id: str, *, limit: int, cursor: str | None = None
+    ) -> ReceiptPage:
+        values = {
+            ":pk": _s(f"CUST#{customer_id}"),
+            ":low": _s(RECEIPT_PREFIX),
+            # El cursor es la llave del último comprobante visto: sigue lo anterior.
+            ":high": _s(cursor if cursor else f"{RECEIPT_PREFIX}~"),
+            ":store": self._pk,
+        }
+        found = self._query_all(
+            limit=limit + (2 if cursor else 1),
+            IndexName="GSI1",
+            KeyConditionExpression="GSI1PK = :pk AND GSI1SK BETWEEN :low AND :high",
+            FilterExpression="PK = :store",
+            ExpressionAttributeValues=values,
+            ScanIndexForward=False,
+        )
+        found = [item for item in found if item["GSI1SK"] != cursor]
+        page = found[:limit]
+        by_key = {item["SK"]: item for item in self._batch_get([item["SK"] for item in page])}
+        receipts = [receipt_from_item(by_key[item["SK"]]) for item in page if item["SK"] in by_key]
+        more = len(found) > limit
+        return ReceiptPage(receipts, page[-1]["GSI1SK"] if more and page else None)
 
     # --- Barrido de vigencias ----------------------------------------------------
 
@@ -448,6 +495,14 @@ class DynamoDbLedger:
         return self._query_all(
             KeyConditionExpression="PK = :pk AND begins_with(SK, :prefix)",
             ExpressionAttributeValues={":pk": self._pk, ":prefix": _s(prefix)},
+            ConsistentRead=True,
+        )
+
+    def _query_range(self, low: str, high: str) -> list[dict[str, Any]]:
+        """Registros del negocio con llave de orden entre `low` y `high`, ambos incluidos."""
+        return self._query_all(
+            KeyConditionExpression="PK = :pk AND SK BETWEEN :low AND :high",
+            ExpressionAttributeValues={":pk": self._pk, ":low": _s(low), ":high": _s(high)},
             ConsistentRead=True,
         )
 
@@ -626,4 +681,5 @@ def _charge(item: dict[str, Any]) -> Charge:
         link_url=item.get("linkUrl"),
         paid_at=int(paid_at) if paid_at is not None else None,
         transaction_id=item.get("transactionId"),
+        receipt_id=item.get("receiptId"),
     )

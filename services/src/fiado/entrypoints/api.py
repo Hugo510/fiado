@@ -107,7 +107,7 @@ def me() -> Response:
             "user": {"id": actor.user_id, "email": actor.email, "role": actor.role.value},
             "store": {
                 "id": os.environ["STORE_ID"],
-                "name": os.environ.get("STORE_NAME") or "Mi negocio",
+                "name": bootstrap.store_name(),
                 "minPartialCents": bootstrap.min_partial_cents(),
             },
         }
@@ -222,6 +222,36 @@ def cancel_charge(charge_id: str) -> Response:
     charge = bootstrap.charges().cancel(charge_id)
     logger.info("charge_cancelled", extra={"charge_id": charge.id, "by": actor.user_id})
     return _json({"charge": presenters.charge(charge)})
+
+
+@app.get("/api/customers/<customer_id>/receipts")
+def customer_receipts(customer_id: str) -> Response:
+    """Comprobantes del cliente, del más reciente al más antiguo, por páginas."""
+    current_actor()
+    cursor = (app.current_event.query_string_parameters or {}).get("cursor") or None
+    page = bootstrap.receipts().of_customer(customer_id, cursor=cursor)
+    return _json(presenters.receipt_page(page, bootstrap.store_name()))
+
+
+@app.get("/api/receipts")
+def find_receipt() -> Response:
+    """«Buscar comprobante»: por el folio que alguien enseña o dicta."""
+    actor = current_actor()
+    folio = (app.current_event.query_string_parameters or {}).get("folio")
+    try:
+        found = bootstrap.receipts().by_folio(folio)
+    except NotFound:
+        logger.info("receipt_lookup", extra={"found": False, "by": actor.user_id})
+        raise
+    logger.info("receipt_lookup", extra={"found": True, "by": actor.user_id})
+    return _json({"receipt": presenters.receipt(found, bootstrap.store_name())})
+
+
+@app.get("/api/receipts/<receipt_id>")
+def get_receipt(receipt_id: str) -> Response:
+    current_actor()
+    found = bootstrap.receipts().get(receipt_id)
+    return _json({"receipt": presenters.receipt(found, bootstrap.store_name())})
 
 
 @app.get("/api/summary")

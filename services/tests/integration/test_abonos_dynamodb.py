@@ -17,11 +17,12 @@ from fiado.domain.charges import Allocation, ChargeStatus
 from fiado.domain.debts import DebtStatus
 from fiado.domain.errors import Conflict, DomainError
 from fiado.domain.payments import Channel, PaymentNotification
+from fiado.domain.receipts import AppliedAs
 from fiado.domain.roles import Actor, Role
 from fiado.infrastructure.dynamodb_ledger import DynamoDbLedger
 from fiado.infrastructure.dynamodb_payment_inbox import DynamoDbPaymentInbox
 from fiado_local.invariant import violations
-from tests.fakes import FAKE_NOW
+from tests.fakes import FAKE_NOW, Numbers
 
 pytestmark = pytest.mark.integration
 STORE = "tienda-demo"
@@ -56,11 +57,14 @@ class Shop:
         self._ids = count(1)
         self._lock = threading.Lock()
         self.ledger = DynamoDbLedger(client=client, table_name=table, store_id=STORE)
+        self.numbers = Numbers()
         self.recorder = RecordPeyPayments(
             inbox=DynamoDbPaymentInbox(client=client, table_name=table),
             ledger=self.ledger,
             store_id=STORE,
             clock=lambda: self.now,
+            new_receipt_id=self.numbers.receipt_id,
+            new_folio=self.numbers.folio,
         )
         self.customers = Customers(ledger=self.ledger, clock=lambda: self.now, new_id=self._id)
         pey = StubPey()
@@ -199,16 +203,142 @@ def test_soltar_devuelve_lo_apartado_al_vencer_y_al_cancelar(shop: Shop) -> None
     assert shop.state(customer) == (20_000, 0), "soltar dos veces no devuelve dos veces"
 
 
-def test_el_pago_de_un_cobro_ya_suelto_no_toca_notas_y_abre_un_caso(shop: Shop) -> None:
-    customer, (old, _) = shop.customer(8_000, 12_000)
-    charge = shop.partial(customer, 5_000)
+def test_pago_tardio_de_un_cobro_ya_suelto_se_aplica_a_lo_mas_viejo(shop: Shop) -> None:
+    customer, (old, new) = shop.customer(8_000, 12_000)
+    charge = shop.partial(customer, 10_000)
     shop.charges.cancel(charge.id)
 
     shop.pay(charge, "01TXTARDIAFICTICIA0000001")
 
-    assert shop.state(customer) == (20_000, 0) and shop.debt(old).paid_cents == 0
+    assert shop.state(customer) == (10_000, 0)
+    assert (shop.debt(old).status, shop.debt(new).paid_cents) == (DebtStatus.PAID, 2_000)
+    assert shop.ledger.list_exceptions() == []
+    assert shop.ledger.get_charge(charge.id).status is ChargeStatus.CANCELLED
+    [receipt] = shop.ledger.list_customer_receipts(customer.id, limit=20).receipts
+    assert (receipt.applied_as, receipt.late) == (AppliedAs.LATE, True)
+    assert (receipt.amount_cents, receipt.balance_after_cents) == (10_000, 10_000)
+    assert [(line.debt_id, line.cents) for line in receipt.lines] == [
+        (old.id, 8_000),
+        (new.id, 2_000),
+    ]
+    [event] = shop.ledger.list_events(after="")
+    assert (event.type, event.receipt_id) == ("LATE_PAYMENT_APPLIED", receipt.id)
+
+
+def test_pago_adicional_de_un_cobro_ya_pagado_baja_la_siguiente_nota(shop: Shop) -> None:
+    customer, (old, new) = shop.customer(8_000, 12_000)
+    charge = shop.partial(customer, 8_000)
+    shop.pay(charge, "01TXPRIMERAFICTICIA000001")
+
+    shop.pay(charge, "01TXSEGUNDAFICTICIA000001")  # el mismo código, pagado otra vez
+
+    assert shop.state(customer) == (4_000, 0) and shop.debt(new).paid_cents == 8_000
+    receipts = shop.ledger.list_customer_receipts(customer.id, limit=20).receipts
+    assert sorted(r.applied_as for r in receipts) == [AppliedAs.ADDITIONAL, AppliedAs.CHARGE]
+    assert shop.ledger.get_charge(charge.id).transaction_id == "01TXPRIMERAFICTICIA000001"
+
+
+def test_pago_tardio_mayor_a_lo_disponible_es_overpayment_y_no_toca_notas(shop: Shop) -> None:
+    customer, (old, _) = shop.customer(8_000, 12_000)
+    charge = shop.partial(customer, 15_000)
+    shop.charges.cancel(charge.id)
+    shop.partial(customer, 10_000)  # otro cobro vigente aparta $100.00
+
+    shop.pay(charge, "01TXTARDIAFICTICIA0000002")
+
+    assert shop.state(customer) == (20_000, 10_000) and shop.debt(old).paid_cents == 0
     [case] = shop.ledger.list_exceptions()
-    assert (case.reason, case.amount_cents) == ("NO_ACTIVE_CHARGE", 5_000)
+    assert (case.reason, case.amount_cents) == ("OVERPAYMENT", 15_000)
+    assert shop.ledger.list_customer_receipts(customer.id, limit=20).receipts == []
+
+
+def test_cobro_vencido_que_nadie_ha_soltado_se_salda_fuera_de_tiempo(shop: Shop) -> None:
+    customer, (old, _) = shop.customer(8_000, 12_000)
+    charge = shop.partial(customer, 5_000)
+    shop.now = charge.valid_until + 600
+
+    shop.pay(charge, "01TXFUERAFICTICIA00000001")
+
+    assert shop.state(customer) == (15_000, 0) and shop.debt(old).paid_cents == 5_000
+    paid = shop.ledger.get_charge(charge.id)
+    receipt = shop.ledger.get_receipt(paid.receipt_id)
+    assert paid.status is ChargeStatus.PAID
+    assert (receipt.applied_as, receipt.late) == (AppliedAs.CHARGE, True)
+
+
+def test_cobro_vencido_con_monto_distinto_es_amount_mismatch(shop: Shop) -> None:
+    customer, _ = shop.customer(8_000, 12_000)
+    charge = shop.partial(customer, 5_000)
+    shop.charges.cancel(charge.id)
+
+    shop.pay(charge, "01TXDISTINTAFICTICIA00001", amount=4_000)
+
+    [case] = shop.ledger.list_exceptions()
+    assert case.reason == "AMOUNT_MISMATCH" and shop.state(customer) == (20_000, 0)
+
+
+def test_el_comprobante_se_encuentra_por_folio_por_cliente_y_por_dia(shop: Shop) -> None:
+    customer, _ = shop.customer(8_000, 12_000)
+    other, _ = shop.customer(3_000)
+    for number in range(3):
+        shop.pay(shop.partial(customer, 1_000 + number), f"01TXCOMPROBANTEFICTICIA{number}")
+        shop.now += 60
+    shop.pay(shop.partial(other, 3_000), "01TXCOMPROBANTEFICTICIA9")
+
+    page = shop.ledger.list_customer_receipts(customer.id, limit=2)
+    rest = shop.ledger.list_customer_receipts(customer.id, limit=2, cursor=page.next_cursor)
+
+    assert [r.amount_cents for r in page.receipts] == [1_002, 1_001], (
+        "del más reciente al más viejo"
+    )
+    assert [r.amount_cents for r in rest.receipts] == [1_000] and rest.next_cursor is None
+    newest = page.receipts[0]
+    assert shop.ledger.find_receipt_by_folio(newest.folio) == newest
+    assert shop.ledger.get_receipt(newest.id) == newest
+    assert shop.ledger.find_receipt_by_folio("F-2222-2222") is None
+    assert newest.folio.startswith("F-") and len(newest.folio) == 11
+    today = shop.ledger.list_receipts_issued_between(newest.issued_at, newest.issued_at + 1)
+    assert today == [newest], "el rango de llave trae solo ese segundo"
+    everything = shop.ledger.list_receipts_issued_between(0, shop.now + 1)
+    assert sum(r.amount_cents for r in everything) == 6_003
+
+
+def test_un_folio_repetido_no_se_escribe_y_el_pago_se_reintenta_con_otro(shop: Shop) -> None:
+    customer, _ = shop.customer(8_000, 12_000)
+    shop.pay(shop.partial(customer, 1_000), "01TXFOLIOFICTICIA00000001")
+    [first] = shop.ledger.list_customer_receipts(customer.id, limit=20).receipts
+    fresh = shop.numbers.folio
+    folios = iter([first.folio, first.folio])
+    shop.recorder._new_folio = lambda: next(folios, None) or fresh()
+
+    shop.pay(shop.partial(customer, 2_000), "01TXFOLIOFICTICIA00000002")
+
+    receipts = shop.ledger.list_customer_receipts(customer.id, limit=20).receipts
+    assert len({r.folio for r in receipts}) == 2 and shop.state(customer) == (17_000, 0)
+
+
+def test_un_fiado_que_entra_mientras_se_salda_no_deja_un_saldo_viejo_en_el_comprobante(
+    shop: Shop,
+) -> None:
+    customer, _ = shop.customer(8_000)
+    charge = shop.partial(customer, 5_000)
+    original = shop.ledger.get_customer
+    calls = count(1)
+
+    def get_customer_then_note(customer_id: str):
+        found = original(customer_id)
+        if next(calls) == 1:  # entre la lectura y la escritura alguien anota otro fiado
+            shop.customers.record_debt(
+                EMPLOYEE, customer_id=customer_id, concept="Pan", amount_cents=700
+            )
+        return found
+
+    shop.ledger.get_customer = get_customer_then_note
+    shop.pay(charge, "01TXSALDOFICTICIA00000001")
+    shop.ledger.get_customer = original
+
+    [receipt] = shop.ledger.list_customer_receipts(customer.id, limit=20).receipts
+    assert receipt.balance_after_cents == 3_700 and shop.state(customer) == (3_700, 0)
 
 
 def test_el_mismo_pago_dos_veces_aplica_una_sola_vez(shop: Shop) -> None:
@@ -313,10 +443,10 @@ def test_el_pago_que_llega_mientras_el_cobro_vence_tiene_un_solo_resultado(
         assert shop.state(customer) == (15_000, 0) and shop.debt(old).paid_cents == 5_000
         assert shop.ledger.list_exceptions() == []
     else:
+        # El vencimiento ganó y soltó lo apartado: el pago entra como tardío.
         assert status is ChargeStatus.EXPIRED and expired is None
-        assert shop.state(customer) == (20_000, 0) and shop.debt(old).paid_cents == 0
-        [case] = shop.ledger.list_exceptions()
-        assert (case.reason, case.amount_cents) == ("NO_ACTIVE_CHARGE", 5_000)
+        assert shop.state(customer) == (15_000, 0) and shop.debt(old).paid_cents == 5_000
+        assert shop.ledger.list_exceptions() == []
     assert shop.debt(old).reserved_cents == 0
 
 

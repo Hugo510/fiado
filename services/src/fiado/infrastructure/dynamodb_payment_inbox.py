@@ -14,7 +14,9 @@ from fiado.application.ports import (
     Settlement,
     SettlementConflict,
     StoredPayment,
+    counter_event_type,
 )
+from fiado.infrastructure.dynamodb_receipts import folio_item, receipt_item
 
 # `expiresAt` es el TTL de la tabla: solo lo llevan los registros que deben
 # borrarse solos. Los pagos no lo llevan nunca, y la vigencia de un cobro
@@ -116,33 +118,48 @@ class DynamoDbPaymentInbox:
     def _settlement_ops(
         self, stored: StoredPayment, settlement: Settlement, received_at: int
     ) -> list[dict[str, Any]]:
-        """Saldar: cobro a PAID, cada nota recibe lo apartado, saldo del cliente y aviso."""
+        """Saldar: cada nota recibe lo suyo, baja el saldo, nace el comprobante y sale el aviso.
+
+        Si el pago salda su cobro, el cobro pasa a PAID y lo que tenía apartado
+        se convierte en pagado. Un pago tardío o adicional no cambia su cobro:
+        sale de lo disponible de las notas.
+        """
         charge = settlement.charge
+        receipt = settlement.receipt
+        amount = settlement.amount_cents
         key = {"S": f"STORE#{stored.store_id}"}
         paid_at = {"N": str(settlement.paid_at)}
-        ops: list[dict[str, Any]] = [
-            {
-                "Update": {
-                    "TableName": self._table,
-                    "Key": {"PK": key, "SK": {"S": f"CHARGE#{charge.id}"}},
-                    "UpdateExpression": (
-                        "SET #s = :paid, paidAt = :at, transactionId = :tx REMOVE GSI1PK, GSI1SK"
-                    ),
-                    "ConditionExpression": "#s = :pending",
-                    "ExpressionAttributeNames": {"#s": "status"},
-                    "ExpressionAttributeValues": {
-                        ":paid": {"S": "PAID"},
-                        ":pending": {"S": "PENDING"},
-                        ":at": paid_at,
-                        ":tx": {"S": stored.payment.transaction_id},
-                    },
+        ops: list[dict[str, Any]] = []
+        if settlement.settles_charge:
+            ops.append(
+                {
+                    "Update": {
+                        "TableName": self._table,
+                        "Key": {"PK": key, "SK": {"S": f"CHARGE#{charge.id}"}},
+                        "UpdateExpression": (
+                            "SET #s = :paid, paidAt = :at, transactionId = :tx, receiptId = :rc "
+                            "REMOVE GSI1PK, GSI1SK"
+                        ),
+                        "ConditionExpression": "#s = :pending",
+                        "ExpressionAttributeNames": {"#s": "status"},
+                        "ExpressionAttributeValues": {
+                            ":paid": {"S": "PAID"},
+                            ":pending": {"S": "PENDING"},
+                            ":at": paid_at,
+                            ":tx": {"S": stored.payment.transaction_id},
+                            ":rc": {"S": receipt.id},
+                        },
+                    }
                 }
-            }
-        ]
+            )
         for application in settlement.applications:
-            # La nota recibe lo que el cobro le tenía apartado. La condición
-            # sobre lo pagado detecta otra escritura desde que se leyó.
-            update = "SET paidCents = paidCents + :c, reservedCents = reservedCents - :c"
+            # La condición sobre lo pagado detecta otra escritura desde que se leyó.
+            if application.from_reserved:
+                update = "SET paidCents = paidCents + :c, reservedCents = reservedCents - :c"
+                condition = "#s = :open AND paidCents = :before AND reservedCents >= :c"
+            else:
+                update = "SET paidCents = paidCents + :c, availableCents = availableCents - :c"
+                condition = "#s = :open AND paidCents = :before AND availableCents >= :c"
             values: dict[str, Any] = {
                 ":c": {"N": str(application.cents)},
                 ":before": {"N": str(application.paid_before)},
@@ -161,22 +178,46 @@ class DynamoDbPaymentInbox:
                         "TableName": self._table,
                         "Key": {"PK": key, "SK": {"S": f"DEBT#{application.debt_id}"}},
                         "UpdateExpression": update,
-                        "ConditionExpression": (
-                            "#s = :open AND paidCents = :before AND reservedCents >= :c"
-                        ),
+                        "ConditionExpression": condition,
                         "ExpressionAttributeNames": {"#s": "status"},
                         "ExpressionAttributeValues": values,
                     }
                 }
             )
+        # El saldo no debe haber cambiado: el comprobante dice cuánto queda debiendo.
         ops.append(
             {
                 "Update": {
                     "TableName": self._table,
                     "Key": {"PK": key, "SK": {"S": f"CUST#{charge.customer_id}"}},
-                    "UpdateExpression": "ADD balanceCents :paid, reservedCents :paid",
-                    "ConditionExpression": "attribute_exists(PK)",
-                    "ExpressionAttributeValues": {":paid": {"N": str(-charge.amount_cents)}},
+                    "UpdateExpression": (
+                        "ADD balanceCents :paid, reservedCents :paid"
+                        if settlement.settles_charge
+                        else "ADD balanceCents :paid"
+                    ),
+                    "ConditionExpression": "balanceCents = :before",
+                    "ExpressionAttributeValues": {
+                        ":paid": {"N": str(-amount)},
+                        ":before": {"N": str(settlement.balance_before)},
+                    },
+                }
+            }
+        )
+        ops.append(
+            {
+                "Put": {
+                    "TableName": self._table,
+                    "Item": receipt_item(key, receipt),
+                    "ConditionExpression": _NOT_EXISTS,
+                }
+            }
+        )
+        ops.append(
+            {
+                "Put": {
+                    "TableName": self._table,
+                    "Item": folio_item(key, receipt),
+                    "ConditionExpression": _NOT_EXISTS,
                 }
             }
         )
@@ -189,10 +230,12 @@ class DynamoDbPaymentInbox:
                         "PK": key,
                         "SK": {"S": f"EVT#{moment}#{stored.payment.transaction_id}"},
                         "entity": {"S": "CounterEvent"},
-                        "type": {"S": "CHARGE_PAID"},
+                        "type": {"S": counter_event_type(settlement)},
                         "customerName": {"S": settlement.customer_name},
                         "chargeId": {"S": charge.id},
-                        "amountCents": {"N": str(charge.amount_cents)},
+                        "receiptId": {"S": receipt.id},
+                        "origin": {"S": receipt.origin.value},
+                        "amountCents": {"N": str(amount)},
                         "createdAt": {"N": str(received_at)},
                         TTL_ATTRIBUTE: {"N": str(received_at + EVENT_RETENTION_SECONDS)},
                     },
@@ -278,6 +321,8 @@ class DynamoDbPaymentInbox:
         item["settled"] = {"BOOL": stored.settlement is not None}
         if stored.settlement:
             item["paidAt"] = {"N": str(stored.settlement.paid_at)}
+            item["receiptId"] = {"S": stored.settlement.receipt.id}
+            item["folio"] = {"S": stored.settlement.receipt.folio}
             item["chargeId"] = {"S": stored.settlement.charge.id}
             item["customerId"] = {"S": stored.settlement.charge.customer_id}
             if stored.settlement.customer_name:

@@ -80,6 +80,8 @@ class Charge:
     paid_at: int | None = None
     transaction_id: str | None = None
     """El pago que lo saldó."""
+    receipt_id: str | None = None
+    """El comprobante de ese pago."""
 
     @property
     def debt_ids(self) -> tuple[str, ...]:
@@ -99,10 +101,16 @@ class Charge:
     ) -> "Charge":
         return replace(self, pey_reference=reference, qr_string=qr_string, link_url=link_url)
 
-    def paid(self, *, transaction_id: str, at: int) -> "Charge":
+    def paid(self, *, transaction_id: str, at: int, receipt_id: str | None = None) -> "Charge":
         if self.status is not ChargeStatus.PENDING:
             raise Conflict("El cobro ya no está pendiente.", "CHARGE_NOT_PENDING")
-        return replace(self, status=ChargeStatus.PAID, paid_at=at, transaction_id=transaction_id)
+        return replace(
+            self,
+            status=ChargeStatus.PAID,
+            paid_at=at,
+            transaction_id=transaction_id,
+            receipt_id=receipt_id,
+        )
 
     def closed(self, status: ChargeStatus) -> "Charge":
         """Vence o se cancela sin pago. Lo que apartó vuelve a estar disponible."""

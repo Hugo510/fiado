@@ -5,8 +5,18 @@ from dataclasses import replace
 import pytest
 
 from fiado.domain.charges import PAYMENT_GRACE_SECONDS, Allocation, Charge, ChargeStatus
+from fiado.domain.customers import Customer
+from fiado.domain.debts import Debt
 from fiado.domain.payments import Channel, PaymentNotification
-from fiado.domain.settlement import ExceptionReason, Reject, Settle, decide
+from fiado.domain.settlement import (
+    ApplyToBalance,
+    BalanceApplication,
+    ExceptionReason,
+    Reject,
+    Settle,
+    apply_to_balance,
+    decide,
+)
 
 NOW = 1_800_000_000
 STORE = "tienda-demo"
@@ -54,14 +64,10 @@ def test_pago_sin_metadata_tambien_salda_si_el_cobro_se_localizo() -> None:
 # Se prueban en test_fiado_flow.py y test_receive_pey_webhook.py.
 
 
-def test_otro_pago_para_un_cobro_ya_pagado_es_segundo_pago() -> None:
+def test_otro_pago_para_un_cobro_ya_pagado_es_pago_adicional() -> None:
     paid = CHARGE.paid(transaction_id="01TXOTRA", at=NOW - 5)
 
-    decision = _decide(charge=paid)
-
-    assert isinstance(decision, Reject)
-    assert decision.reason is ExceptionReason.SECOND_PAYMENT
-    assert decision.charge_id == "cobro-1"
+    assert _decide(charge=paid) == ApplyToBalance(paid, additional=True)
 
 
 @pytest.mark.parametrize("received", [15_049, 15_051, 1, 30_100])
@@ -82,20 +88,119 @@ def test_cobro_inexistente_es_pago_sin_cobro_vigente() -> None:
 
 
 @pytest.mark.parametrize("status", [ChargeStatus.EXPIRED, ChargeStatus.CANCELLED])
-def test_cobro_vencido_o_cancelado_es_pago_sin_cobro_vigente(status: ChargeStatus) -> None:
-    decision = _decide(charge=CHARGE.closed(status))
+def test_cobro_vencido_o_cancelado_es_pago_tardio(status: ChargeStatus) -> None:
+    closed = CHARGE.closed(status)
+
+    assert _decide(charge=closed) == ApplyToBalance(closed, additional=False)
+
+
+@pytest.mark.parametrize(
+    "charge",
+    [
+        CHARGE.closed(ChargeStatus.EXPIRED),
+        CHARGE.closed(ChargeStatus.CANCELLED),
+        CHARGE.paid(transaction_id="01TXOTRA", at=NOW - 5),
+    ],
+)
+def test_monto_distinto_gana_sobre_el_pago_tardio_y_el_adicional(charge: Charge) -> None:
+    decision = _decide(replace(PAYMENT, amount_cents=15_000), charge=charge)
 
     assert isinstance(decision, Reject)
-    assert decision.reason is ExceptionReason.NO_ACTIVE_CHARGE
+    assert decision.reason is ExceptionReason.AMOUNT_MISMATCH
 
 
-def test_cobro_pendiente_pero_fuera_de_vigencia_es_pago_sin_cobro_vigente() -> None:
+def test_cobro_vencido_que_nadie_ha_soltado_se_salda_fuera_de_tiempo() -> None:
     late = replace(PAYMENT, date_paid=CHARGE.valid_until + PAYMENT_GRACE_SECONDS + 1)
 
-    decision = _decide(late)
+    assert _decide(late) == Settle(CHARGE, late=True)
 
-    assert isinstance(decision, Reject)
-    assert decision.reason is ExceptionReason.NO_ACTIVE_CHARGE
+
+# --- Pago tardío y pago adicional: a las notas más viejas, todo o nada -------------
+
+CUSTOMER = Customer(
+    id="cliente-1",
+    name="Lupita Ficticia",
+    phone="5555550101",
+    consent_at=NOW - 900,
+    created_at=NOW - 900,
+    balance_cents=20_000,
+)
+LATE = ApplyToBalance(CHARGE.closed(ChargeStatus.EXPIRED), additional=False)
+ADDITIONAL = ApplyToBalance(CHARGE.paid(transaction_id="01TXOTRA", at=NOW - 5), additional=True)
+
+
+def _note(number: int, amount: int, reserved: int = 0) -> Debt:
+    return Debt(
+        id=f"deuda-{number}",
+        customer_id="cliente-1",
+        concept=f"Nota {number}",
+        amount_cents=amount,
+        created_by="dev-employee",
+        created_at=NOW - 1_000 + number,
+        reserved_cents=reserved,
+    )
+
+
+def test_el_pago_tardio_se_reparte_de_la_nota_mas_vieja_a_la_mas_nueva() -> None:
+    notes = [_note(2, 12_000), _note(1, 8_000)]
+
+    applied = apply_to_balance(LATE, PAYMENT, CUSTOMER, notes)
+
+    assert applied == BalanceApplication(
+        LATE.charge, False, (Allocation("deuda-1", 8_000), Allocation("deuda-2", 7_050))
+    )
+
+
+def test_el_pago_adicional_no_toca_lo_que_otro_cobro_tiene_apartado() -> None:
+    customer = replace(CUSTOMER, balance_cents=30_000, reserved_cents=8_000)
+    notes = [_note(1, 8_000, reserved=8_000), _note(2, 22_000)]
+
+    applied = apply_to_balance(ADDITIONAL, PAYMENT, customer, notes)
+
+    assert isinstance(applied, BalanceApplication) and applied.additional
+    assert applied.allocations == (Allocation("deuda-2", 15_050),)
+
+
+@pytest.mark.parametrize("decision", [LATE, ADDITIONAL])
+def test_si_el_saldo_disponible_no_alcanza_es_overpayment_y_no_se_reparte_nada(
+    decision: ApplyToBalance,
+) -> None:
+    customer = replace(CUSTOMER, balance_cents=15_049)
+
+    rejected = apply_to_balance(decision, PAYMENT, customer, [_note(1, 15_049)])
+
+    assert isinstance(rejected, Reject)
+    assert rejected.reason is ExceptionReason.OVERPAYMENT
+    assert rejected.charge_id == "cobro-1"
+
+
+def test_lo_apartado_por_un_cobro_vigente_no_cuenta_como_disponible() -> None:
+    customer = replace(CUSTOMER, balance_cents=20_000, reserved_cents=10_000)
+
+    rejected = apply_to_balance(LATE, PAYMENT, customer, [_note(1, 20_000, reserved=10_000)])
+
+    assert isinstance(rejected, Reject) and rejected.reason is ExceptionReason.OVERPAYMENT
+
+
+@pytest.mark.parametrize(
+    ("decision", "reason"),
+    [(LATE, ExceptionReason.NO_ACTIVE_CHARGE), (ADDITIONAL, ExceptionReason.SECOND_PAYMENT)],
+)
+def test_un_pago_que_necesita_mas_de_20_notas_va_a_por_revisar(
+    decision: ApplyToBalance, reason: ExceptionReason
+) -> None:
+    notes = [_note(n, 700) for n in range(1, 23)]  # 22 notas de $7.00: $154.00
+
+    rejected = apply_to_balance(decision, PAYMENT, CUSTOMER, notes)
+
+    assert isinstance(rejected, Reject)
+    assert rejected.reason is reason and "20 notas" in rejected.detail
+
+
+def test_sin_cliente_el_pago_va_a_por_revisar() -> None:
+    rejected = apply_to_balance(LATE, PAYMENT, None, [])
+
+    assert isinstance(rejected, Reject) and rejected.reason is ExceptionReason.NO_ACTIVE_CHARGE
 
 
 def test_pago_autorizado_justo_antes_de_vencer_todavia_salda() -> None:

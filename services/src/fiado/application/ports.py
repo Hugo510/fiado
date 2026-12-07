@@ -9,6 +9,7 @@ from fiado.domain.charges import Charge, ChargeStatus
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt
 from fiado.domain.payments import PaymentNotification
+from fiado.domain.receipts import Receipt
 from fiado.domain.settlement import ExceptionReason
 
 __all__ = ["ExceptionReason"]  # se define en el dominio; aquí solo se reexporta
@@ -54,6 +55,9 @@ class NoteApplication:
     """Pagado de la nota al leerla. La escritura falla si cambió desde entonces."""
     completes: bool
     """Con este pago la nota queda pagada completa."""
+    from_reserved: bool = True
+    """Sale de lo que un cobro pendiente tenía apartado. Un pago tardío o
+    adicional no tenía nada apartado: sale de lo disponible de la nota."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,16 +65,38 @@ class Settlement:
     """Lo que la transacción que salda necesita además del pago."""
 
     charge: Charge
-    """El cobro pendiente tal como se leyó. Pasa a PAID solo si sigue pendiente."""
+    """El cobro del pago tal como se leyó."""
     applications: tuple[NoteApplication, ...]
-    """Una por asignación del cobro."""
+    """Una por nota que recibe dinero."""
     customer_name: str
     """Para el aviso en mostrador."""
     paid_at: int
+    receipt: Receipt
+    """El comprobante nace en la misma transacción, con su folio único."""
+    balance_before: int
+    """Saldo del cliente al leerlo. La escritura falla si cambió: el comprobante
+    dice cuánto queda debiendo y no puede decir un saldo viejo."""
+    settles_charge: bool = True
+    """El cobro pasa de PENDING a PAID y suelta lo apartado. `False` en un pago
+    tardío o adicional, que no cambia su cobro y sale de lo disponible."""
+
+    @property
+    def amount_cents(self) -> int:
+        return self.receipt.amount_cents
+
+
+CHARGE_PAID_EVENT = "CHARGE_PAID"
+LATE_PAYMENT_EVENT = "LATE_PAYMENT_APPLIED"
+
+
+def counter_event_type(settlement: Settlement) -> str:
+    """El aviso de mostrador distingue el pago que no saldó su cobro."""
+    return CHARGE_PAID_EVENT if settlement.settles_charge else LATE_PAYMENT_EVENT
 
 
 class SettlementConflict(Exception):
-    """El cobro o sus deudas cambiaron entre la lectura y la escritura.
+    """El cobro, sus notas o el saldo cambiaron entre la lectura y la escritura,
+    o el folio del comprobante ya existía.
 
     No se escribió nada. Quien decide debe volver a leer el cobro y decidir de nuevo.
     """
@@ -116,10 +142,11 @@ class PaymentInbox(Protocol):
         - Entrega ya vista (`webhook-id`): `duplicate_delivery`, sin ningún efecto.
         - Pago ya visto (`transactionId`): queda en `duplicates`; el original no cambia.
         - `delivery` es `None` en la conciliación, que no llega por webhook.
-        - Un pago con `settlement` pasa el cobro a PAID, aplica a cada nota lo
-          que el cobro le tenía apartado, baja el saldo y lo apartado del
-          cliente y escribe el aviso de mostrador, todo o nada. Si el cobro o
-          sus notas cambiaron lanza `SettlementConflict` sin escribir.
+        - Un pago con `settlement` aplica a cada nota lo suyo, baja el saldo
+          del cliente, guarda el comprobante con su folio y escribe el aviso de
+          mostrador, todo o nada. Si salda su cobro, además lo pasa a PAID y
+          baja lo apartado. Si algo cambió desde que se leyó, o el folio ya
+          existía, lanza `SettlementConflict` sin escribir.
         """
 
 
@@ -238,6 +265,15 @@ class CounterEvent:
     charge_id: str
     amount_cents: int
     created_at: int
+    receipt_id: str | None = None
+    origin: str | None = None
+    """De dónde salió el cobro: mostrador, cliente o día de pago."""
+
+
+@dataclass(frozen=True, slots=True)
+class ReceiptPage:
+    receipts: Sequence[Receipt]
+    next_cursor: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,6 +289,10 @@ class PaymentRecord:
     customer_name: str | None = None
     charge_id: str | None = None
     exception_reason: str | None = None
+    receipt_id: str | None = None
+    folio: str | None = None
+    origin: str | None = None
+    late: bool = False
 
 
 class ExceptionStatus(StrEnum):
@@ -340,11 +380,27 @@ class Ledger(Protocol):
 
     def list_events(self, *, after: str) -> Sequence[CounterEvent]: ...
 
-    def list_debts(self) -> Sequence[Debt]:
-        """Todas las deudas del negocio. A esta escala no hace falta otro índice."""
+    def list_debts_created_between(self, start: int, end: int) -> Sequence[Debt]:
+        """Las notas anotadas en `[start, end)`, por rango de llave."""
 
-    def list_payments(self) -> Sequence[PaymentRecord]:
-        """Todos los pagos recibidos, hayan saldado un cobro o no."""
+    def get_receipt(self, receipt_id: str) -> Receipt | None: ...
+
+    def find_receipt_by_folio(self, folio: str) -> Receipt | None:
+        """`folio` ya normalizado. Dos lecturas por llave."""
+
+    def list_customer_receipts(
+        self, customer_id: str, *, limit: int, cursor: str | None = None
+    ) -> ReceiptPage:
+        """Del más reciente al más antiguo, por páginas."""
+
+    def list_receipts_issued_between(self, start: int, end: int) -> Sequence[Receipt]:
+        """Los comprobantes registrados en `[start, end)`, por rango de llave."""
+
+    def list_exceptions_created_between(self, start: int, end: int) -> Sequence[ExceptionRecord]:
+        """Las excepciones abiertas en `[start, end)`, por rango de llave."""
+
+    def count_open_exceptions(self) -> int:
+        """Casos por revisar, de cualquier día."""
 
     def list_pending_charges(
         self, *, valid_until_at_most: int | None = None, limit: int | None = None

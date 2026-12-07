@@ -24,11 +24,14 @@ from fiado.application.charges import Charges, ChargeSettings
 from fiado.application.customers import Customers
 from fiado.application.exceptions import Exceptions
 from fiado.application.ports import Ledger, PeyGateway
+from fiado.application.receipts import Receipts
 from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
-from fiado.application.summary import DEFAULT_UTC_OFFSET_MINUTES, Summaries
+from fiado.application.summary import Summaries, business_zone
 from fiado.application.verify_payment import VerifyPeyPayment
 from fiado.domain.charges import DEFAULT_MIN_PARTIAL_CENTS
+from fiado.domain.ids import time_ordered_id
+from fiado.domain.receipts import new_folio
 
 PAYMENTS_MODE_VARIABLE = "FIADO_PAYMENTS_MODE"
 
@@ -101,8 +104,26 @@ def pey_gateway() -> PeyGateway:
 
 
 def _new_id() -> str:
-    """Identificador propio: ordenable por fecha de creación y difícil de adivinar."""
-    return f"{int(time.time()):010x}{secrets.token_hex(6)}"
+    """Identificador propio: ordenable por fecha de creación y difícil de adivinar.
+
+    Tras el segundo lleva el milisegundo: dos notas anotadas en el mismo
+    segundo conservan su orden, que decide cuál se paga primero.
+    """
+    now = time.time()
+    return time_ordered_id(int(now), f"{int(now * 1000) % 1000:03x}{secrets.token_hex(5)}")
+
+
+def _new_receipt_id(issued_at: int) -> str:
+    """Empieza con el momento en que se registró el pago: el corte lee por rango."""
+    return time_ordered_id(issued_at, secrets.token_hex(6))
+
+
+def _new_folio() -> str:
+    return new_folio(secrets.choice)
+
+
+def store_name() -> str:
+    return os.environ.get("STORE_NAME") or "Mi negocio"
 
 
 def api_key_id() -> str | None:
@@ -146,6 +167,8 @@ def payment_recorder() -> RecordPeyPayments:
         ledger=ledger(),
         store_id=os.environ["STORE_ID"],
         clock=_clock,
+        new_receipt_id=_new_receipt_id,
+        new_folio=_new_folio,
         api_key_id=api_key_id,
     )
 
@@ -157,12 +180,14 @@ def customers() -> Customers:
 
 @cache
 def summaries() -> Summaries:
-    offset = os.environ.get("STORE_UTC_OFFSET_MINUTES", "").strip()
-    return Summaries(
-        ledger=ledger(),
-        clock=_clock,
-        utc_offset_minutes=int(offset) if offset else DEFAULT_UTC_OFFSET_MINUTES,
-    )
+    # Zona horaria del negocio (nombre IANA). Decide qué día cuenta cada pago.
+    zone = business_zone(os.environ.get("STORE_TIMEZONE", "").strip() or None)
+    return Summaries(ledger=ledger(), clock=_clock, zone=zone)
+
+
+@cache
+def receipts() -> Receipts:
+    return Receipts(ledger=ledger())
 
 
 @cache
@@ -231,6 +256,7 @@ def reset() -> None:
         customers,
         charges,
         summaries,
+        receipts,
         exceptions,
     ):
         factory.cache_clear()

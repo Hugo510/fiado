@@ -256,31 +256,78 @@ def test_un_cobro_pagado_o_vencido_ya_no_se_cancela(world: World) -> None:
         assert error.value.code == "CHARGE_NOT_PENDING"
 
 
-def test_el_pago_de_un_cobro_cancelado_o_vencido_sigue_yendo_a_por_revisar(world: World) -> None:
-    """El pago tardío se aplica a partir del PR de comprobantes; aquí no toca notas."""
+def test_el_pago_de_un_cobro_cancelado_o_vencido_se_aplica_a_lo_mas_viejo(world: World) -> None:
+    """Pago tardío: el cobro ya soltó lo apartado, así que va a las notas más viejas."""
     customer, debts = _customer_with_aged_debts(world, 8_000, 12_000)
     cancelled = _partial(world, customer, 5_000)
     world.charges.cancel(cancelled.id)
     expired = _partial(world, customer, 6_000)
     world.now = expired.valid_until + 121
+    assert world.charges.get(expired.id).status is ChargeStatus.EXPIRED
 
     world.deliver(world.pey.pay(cancelled.pey_reference))
     world.deliver(world.pey.pay(expired.pey_reference))
 
-    assert world.inbox.reasons() == [ExceptionReason.NO_ACTIVE_CHARGE.value] * 2
-    assert world.balance(customer) == 20_000
-    assert [world.ledger.debts[d.id].paid_cents for d in debts] == [0, 0]
+    assert world.inbox.reasons() == []
+    assert world.balance(customer) == 9_000
+    assert [world.ledger.debts[d.id].paid_cents for d in debts] == [8_000, 3_000]
+    first, second = sorted(world.ledger.receipts.values(), key=lambda r: r.id)
+    assert [(line.concept, line.cents) for line in first.lines] == [("Nota 1", 5_000)]
+    assert [(line.concept, line.cents) for line in second.lines] == [
+        ("Nota 1", 3_000),
+        ("Nota 2", 3_000),
+    ]
+    assert (first.late, first.applied_as.value, first.balance_after_cents) == (True, "LATE", 15_000)
+    assert second.balance_after_cents == 9_000 and first.folio != second.folio
 
 
-def test_un_segundo_pago_de_un_abono_va_a_por_revisar_sin_tocar_notas(world: World) -> None:
-    customer, _ = _customer_with_aged_debts(world, 8_000, 12_000)
+def test_un_segundo_pago_de_un_abono_se_aplica_como_pago_adicional(world: World) -> None:
+    customer, debts = _customer_with_aged_debts(world, 8_000, 12_000)
     charge = _partial(world, customer, 5_000)
 
     world.deliver(world.pey.pay(charge.pey_reference))
     world.deliver(world.pey.pay(charge.pey_reference))
 
-    assert world.inbox.reasons() == [ExceptionReason.SECOND_PAYMENT.value]
-    assert world.balance(customer) == 15_000
+    assert world.inbox.reasons() == []
+    assert world.balance(customer) == 10_000
+    assert [world.ledger.debts[d.id].paid_cents for d in debts] == [8_000, 2_000]
+    kinds = sorted(r.applied_as.value for r in world.ledger.receipts.values())
+    assert kinds == ["ADDITIONAL", "CHARGE"]
+    assert not any(r.late for r in world.ledger.receipts.values())
+
+
+def test_un_pago_tardio_mayor_a_lo_disponible_va_a_por_revisar_completo(world: World) -> None:
+    """Todo o nada: no se reparte una parte a notas y otra a excepción."""
+    customer, debts = _customer_with_aged_debts(world, 8_000, 12_000)
+    cancelled = _partial(world, customer, 15_000)
+    world.charges.cancel(cancelled.id)
+    held = _partial(world, customer, 10_000)  # otro cobro vigente aparta $100.00
+
+    world.deliver(world.pey.pay(cancelled.pey_reference))
+
+    assert world.inbox.reasons() == [ExceptionReason.OVERPAYMENT.value]
+    assert world.balance(customer) == 20_000 and world.ledger.receipts == {}
+    assert [world.ledger.debts[d.id].paid_cents for d in debts] == [0, 0]
+    assert world.charges.get(held.id).status is ChargeStatus.PENDING
+
+
+def test_cada_pago_saldado_deja_un_comprobante_con_folio_y_sus_notas(world: World) -> None:
+    customer, _ = _customer_with_aged_debts(world, 8_000, 12_000)
+    charge = _partial(world, customer, 10_000)
+
+    world.deliver(world.pey.pay(charge.pey_reference))
+
+    [receipt] = world.ledger.receipts.values()
+    assert world.charges.get(charge.id).receipt_id == receipt.id
+    assert (receipt.amount_cents, receipt.balance_after_cents) == (10_000, 10_000)
+    assert (receipt.customer_first_name, receipt.kind.value) == ("Lupita", "PARTIAL")
+    assert (receipt.origin.value, receipt.channel.value, receipt.late) == ("COUNTER", "QR", False)
+    assert [(line.concept, line.cents) for line in receipt.lines] == [
+        ("Nota 1", 8_000),
+        ("Nota 2", 2_000),
+    ]
+    event = world.ledger.events[-1]
+    assert (event.type, event.receipt_id, event.origin) == ("CHARGE_PAID", receipt.id, "COUNTER")
 
 
 def test_los_cobros_en_curso_de_un_cliente_no_incluyen_los_vencidos(world: World) -> None:

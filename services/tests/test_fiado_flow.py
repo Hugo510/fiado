@@ -199,7 +199,7 @@ def test_caso_1_mismo_webhook_id_o_mismo_transaction_id_no_tienen_efecto(world: 
 # --- Caso 2: otro transactionId para un cobro ya pagado ----------------------------
 
 
-def test_caso_2_segundo_pago_se_guarda_abre_excepcion_y_ninguna_deuda_cambia(
+def test_caso_2_segundo_pago_mayor_a_lo_disponible_abre_excepcion_y_ninguna_deuda_cambia(
     world: World,
 ) -> None:
     customer, debts = world.customer_with_debts(5_000)
@@ -214,7 +214,7 @@ def test_caso_2_segundo_pago_se_guarda_abre_excepcion_y_ninguna_deuda_cambia(
     assert second.status is WebhookStatus.RECORDED, "el dinero llegó: el pago se guarda"
     assert len(world.inbox.payments) == 2
     [(_, subject, note)] = world.inbox.exceptions
-    assert note.reason.value == "SECOND_PAYMENT"
+    assert note.reason.value == "OVERPAYMENT", "debe $7.00 y llegaron otros $50.00"
     assert (subject, note.charge_id) == (second.recorded[0], charge.id)
     assert world.statuses([*debts, other_customer_debt]) == [DebtStatus.PAID, DebtStatus.OPEN]
     assert world.balance(customer) == 700
@@ -231,8 +231,27 @@ def test_caso_2_dos_pagos_del_mismo_cobro_en_un_solo_aviso(world: World) -> None
     result = world.deliver(event)
 
     assert len(result.recorded) == 2
-    assert world.inbox.reasons() == ["SECOND_PAYMENT"]
+    assert world.inbox.reasons() == ["OVERPAYMENT"], "el segundo ya no tiene a qué aplicarse"
     assert world.balance(customer) == 0
+    assert len(world.ledger.receipts) == 1
+
+
+def test_caso_2_dos_pagos_del_mismo_cobro_en_un_solo_aviso_y_el_segundo_alcanza(
+    world: World,
+) -> None:
+    """Cada pago del aviso se decide sobre lo que dejó el anterior."""
+    customer, debts = world.customer_with_debts(5_000, 6_000)
+    charge = world.charge(debts[:1], "LINK")
+    world.pey.pay(charge.pey_reference)
+    event = world.pey.pay(charge.pey_reference)
+
+    result = world.deliver(event)
+
+    assert len(result.recorded) == 2 and world.inbox.reasons() == []
+    assert world.balance(customer) == 1_000
+    first, second = sorted(world.ledger.receipts.values(), key=lambda r: r.id)
+    assert (first.applied_as.value, second.applied_as.value) == ("CHARGE", "ADDITIONAL")
+    assert world.ledger.violations() == []
 
 
 # --- Caso 3: monto distinto al esperado --------------------------------------------
@@ -302,20 +321,30 @@ def test_caso_4_cobro_vencido(world: World) -> None:
     result = world.deliver(world.pey.pay(charge.pey_reference))
 
     assert result.status is WebhookStatus.RECORDED
-    assert world.inbox.reasons() == ["NO_ACTIVE_CHARGE"]
-    assert world.statuses(debts) == [DebtStatus.OPEN]
-    assert world.balance(customer) == 5_000
+    assert world.inbox.reasons() == [], "pago tardío: su saldo alcanza y se aplica"
+    assert world.statuses(debts) == [DebtStatus.PAID]
+    assert world.balance(customer) == 0
+    [receipt] = world.ledger.receipts.values()
+    assert (receipt.applied_as.value, receipt.late) == ("LATE", True)
+    assert world.charges.get(charge.id).status is ChargeStatus.EXPIRED, "su cobro no cambia"
+    assert world.ledger.events[-1].type == "LATE_PAYMENT_APPLIED"
 
 
-def test_caso_4_pago_tardio_de_un_cobro_que_nadie_ha_marcado_como_vencido(world: World) -> None:
+def test_caso_4_pago_de_un_cobro_vencido_que_nadie_ha_soltado_lo_salda_fuera_de_tiempo(
+    world: World,
+) -> None:
     customer, debts = world.customer_with_debts(5_000)
     charge = world.charge(debts)
     world.now = charge.valid_until + 121
 
     world.deliver(world.pey.pay(charge.pey_reference))
 
-    assert world.inbox.reasons() == ["NO_ACTIVE_CHARGE"]
-    assert world.balance(customer) == 5_000
+    assert world.inbox.reasons() == []
+    assert world.balance(customer) == 0
+    assert world.ledger.charges[charge.id].status is ChargeStatus.PAID
+    [receipt] = world.ledger.receipts.values()
+    assert (receipt.applied_as.value, receipt.late) == ("CHARGE", True)
+    assert world.ledger.violations() == []
 
 
 def test_caso_4_cobro_cancelado_porque_pey_fallo_al_crearlo(world: World) -> None:
@@ -502,19 +531,25 @@ def test_corte_del_dia_separa_lo_cobrado_lo_anotado_y_lo_que_espera_en_excepcion
     world.customers.cancel_debt(OWNER, debts[2].id)
     charge = world.charge(debts[:1])
     world.deliver(world.pey.pay(charge.pey_reference))
-    world.deliver(world.pey.pay(charge.pey_reference))  # segundo pago: va a excepciones
+    world.deliver(world.pey.pay(charge.pey_reference))  # pago adicional: baja la otra nota
+    stray = world.pey.pay(charge.pey_reference)
+    world.deliver(stray | {"amount": "1.00"})  # monto distinto: va a excepciones
 
     day = _summaries(world).day(OWNER)
 
     assert day.is_today
-    assert (day.collected_cents, day.collected_count) == (4_550, 1)
-    assert (day.exception_cents, day.exception_count) == (4_550, 1)
+    assert (day.collected_cents, day.collected_count) == (9_100, 2)
+    assert day.collected_cents == sum(r.amount_cents for r in world.ledger.receipts.values())
+    assert day.collected_by_origin == {"COUNTER": 9_100, "CUSTOMER": 0, "PAYDAY": 0}
+    assert day.partial_count == 2, "ninguno de los dos cubrió todo lo disponible"
+    assert (day.exception_cents, day.exception_count) == (100, 1)
     assert (day.noted_cents, day.noted_count) == (15_050, 2), "lo cancelado no cuenta"
-    assert (day.outstanding_cents, day.owing_customers) == (10_500, 1)
+    assert (day.outstanding_cents, day.owing_customers) == (5_950, 1)
     assert {(p.settled, p.customer_name, p.exception_reason) for p in day.payments} == {
-        (True, "Lupita Ficticia", None),
-        (False, None, "SECOND_PAYMENT"),
+        (True, "Lupita", None),
+        (False, None, "AMOUNT_MISMATCH"),
     }
+    assert all(p.folio and p.receipt_id for p in day.payments if p.settled)
 
 
 def test_el_historial_muestra_otro_dia_y_el_corte_respeta_la_hora_local(world: World) -> None:
@@ -560,12 +595,12 @@ def test_la_bandeja_muestra_lo_pendiente_y_resolver_lo_cierra_con_nota(world: Wo
     customer, debts = world.customer_with_debts(4_550)
     charge = world.charge(debts)
     world.deliver(world.pey.pay(charge.pey_reference))
-    world.deliver(world.pey.pay(charge.pey_reference))  # segundo pago
+    world.deliver(world.pey.pay(charge.pey_reference))  # segundo pago: ya no debe nada
 
     tray = _tray(world).tray(OWNER)
     [case] = tray.open
     assert (case.record.reason, case.record.amount_cents, case.customer_name) == (
-        "SECOND_PAYMENT",
+        "OVERPAYMENT",
         4_550,
         "Lupita Ficticia",
     )

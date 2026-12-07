@@ -12,7 +12,7 @@ from fiado.domain.payments import Channel, payment_from_transaction, payments_fr
 from fiado.infrastructure.dynamodb_ledger import DynamoDbLedger
 from fiado.infrastructure.dynamodb_payment_inbox import DynamoDbPaymentInbox
 from fiado_local.table import ensure_table, load_schema
-from tests.fakes import FAKE_NOW, LINK_EVENT, QR_EVENT, fixture
+from tests.fakes import FAKE_NOW, LINK_EVENT, QR_EVENT, Numbers, fixture
 
 pytestmark = pytest.mark.integration
 QR_TX = "01TXQRFICTICIA000000000001"
@@ -35,6 +35,9 @@ def _items(client, table: str) -> dict[tuple[str, str], dict]:
     return {(item["PK"]["S"], item["SK"]["S"]): item for item in scanned}
 
 
+_NUMBERS = Numbers()
+
+
 def _recorder(inbox, dynamodb_table) -> RecordPeyPayments:
     client, table = dynamodb_table
     return RecordPeyPayments(
@@ -42,6 +45,8 @@ def _recorder(inbox, dynamodb_table) -> RecordPeyPayments:
         ledger=DynamoDbLedger(client=client, table_name=table, store_id="tienda-demo"),
         store_id="tienda-demo",
         clock=lambda: FAKE_NOW,
+        new_receipt_id=_NUMBERS.receipt_id,
+        new_folio=_NUMBERS.folio,
     )
 
 

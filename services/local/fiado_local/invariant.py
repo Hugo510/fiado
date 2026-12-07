@@ -14,6 +14,7 @@ import boto3
 
 from fiado.domain.invariants import balance_violations
 from fiado.infrastructure.dynamodb_ledger import _charge, _customer, _debt, _plain
+from fiado.infrastructure.dynamodb_receipts import receipt_from_item
 from fiado_local.env import load_env, require_local
 
 
@@ -44,11 +45,21 @@ def violations(client: Any, table_name: str, store_id: str) -> list[str]:
     """Reglas rotas en la tabla, incluida la copia de lo disponible de cada nota."""
     require_local()
     raw_debts = _partition(client, table_name, store_id, "DEBT#")
+    receipts = [
+        receipt_from_item(item) for item in _partition(client, table_name, store_id, "RCPT#")
+    ]
     problems = balance_violations(
         (_customer(item) for item in _partition(client, table_name, store_id, "CUST#")),
         (_debt(item) for item in raw_debts),
         (_charge(item) for item in _partition(client, table_name, store_id, "CHARGE#")),
+        receipts,
     )
+    pointers = {
+        item["SK"].removeprefix("FOLIO#"): item["receiptId"]
+        for item in _partition(client, table_name, store_id, "FOLIO#")
+    }
+    if pointers != {receipt.folio: receipt.id for receipt in receipts}:
+        problems.append("los folios guardados no corresponden uno a uno con los comprobantes")
     for item in raw_debts:
         debt = _debt(item)
         # `availableCents` es la condición de "apartar": debe seguir a la nota.

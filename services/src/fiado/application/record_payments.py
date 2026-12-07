@@ -21,13 +21,22 @@ from fiado.application.ports import (
     SettlementConflict,
     StoredPayment,
 )
-from fiado.domain.charges import Allocation, Charge
+from fiado.domain.charges import Allocation, Charge, ChargeKind
+from fiado.domain.customers import Customer
 from fiado.domain.errors import Conflict
 from fiado.domain.payments import Channel, PaymentNotification
-from fiado.domain.settlement import Reject, Settle, decide
+from fiado.domain.receipts import AppliedAs, Receipt, ReceiptLine
+from fiado.domain.settlement import (
+    ApplyToBalance,
+    BalanceApplication,
+    Reject,
+    apply_to_balance,
+    decide,
+)
 
 MAX_ATTEMPTS = 3
-"""Vueltas ante un cobro que cambió mientras se escribía (dos pagos a la vez)."""
+"""Vueltas ante algo que cambió mientras se escribía (dos pagos a la vez, un
+fiado nuevo del mismo cliente o un folio que ya existía)."""
 
 
 class RecordPeyPayments:
@@ -38,12 +47,16 @@ class RecordPeyPayments:
         ledger: Ledger,
         store_id: str,
         clock: Callable[[], int],
+        new_receipt_id: Callable[[int], str],
+        new_folio: Callable[[], str],
         api_key_id: Callable[[], str | None] = lambda: None,
     ) -> None:
         self._inbox = inbox
         self._ledger = ledger
         self._store_id = store_id
         self._clock = clock
+        self._new_receipt_id = new_receipt_id
+        self._new_folio = new_folio
         self._api_key_id = api_key_id
 
     def execute(
@@ -57,23 +70,22 @@ class RecordPeyPayments:
             return InboxResult()
         # Un mismo transactionId repetido en la entrada cuenta una sola vez.
         unique = {payment.transaction_id: payment for payment in reversed(payments)}
-        ordered = list(reversed(unique.values()))
-        for attempt in range(MAX_ATTEMPTS):
-            now = self._clock()
-            try:
-                return self._inbox.record(
-                    delivery=delivery,
-                    payments=self._decide_all(ordered, now),
-                    source=source,
-                    received_at=now,
-                    store_id=self._store_id,
-                )
-            except SettlementConflict:
-                # Otro pago saldó el cobro entre la lectura y la escritura. Se
-                # vuelve a leer: ahora este será un segundo pago o un duplicado.
-                if attempt == MAX_ATTEMPTS - 1:
-                    raise
-        raise AssertionError("inalcanzable")  # pragma: no cover
+        remaining = list(reversed(unique.values()))
+        recorded: list[str] = []
+        duplicates: list[str] = []
+        # Cada transacción mueve a lo más un pago por cliente: así cada pago se
+        # decide sobre lo que dejó el anterior (el segundo pago de un mismo
+        # cobro ya lo encuentra pagado). La entrega se escribe en la última:
+        # si el proceso se cae a la mitad, pey reintenta, los pagos ya escritos
+        # salen como repetidos y los demás se registran.
+        while True:
+            result, remaining = self._record_next(remaining, source, delivery)
+            if result.duplicate_delivery:
+                return result
+            recorded += result.recorded
+            duplicates += result.duplicates
+            if not remaining:
+                return InboxResult(recorded=tuple(recorded), duplicates=tuple(duplicates))
 
     def record_malformed(self, delivery: Delivery, detail: str) -> InboxResult:
         """Guarda una entrega firmada que no se pudo interpretar y abre su excepción.
@@ -90,25 +102,113 @@ class RecordPeyPayments:
             delivery_exception=ExceptionNote(ExceptionReason.MALFORMED_EVENT, detail),
         )
 
-    def _decide_all(self, payments: Sequence[PaymentNotification], now: int) -> list[StoredPayment]:
-        stored: list[StoredPayment] = []
-        settled_here: set[str] = set()
-        for payment in payments:
-            charge = self._locate(payment)
-            decision = decide(
-                payment, charge, store_id=self._store_id, api_key_id=self._api_key_id(), now=now
-            )
-            if isinstance(decision, Settle) and decision.charge.id in settled_here:
-                # Dos pagos del mismo cobro en un mismo aviso: solo el primero salda.
-                decision = Reject(
-                    ExceptionReason.SECOND_PAYMENT,
-                    "El cobro ya estaba pagado con otro pago",
-                    decision.charge.id,
+    def _record_next(
+        self,
+        payments: Sequence[PaymentNotification],
+        source: PaymentSource,
+        delivery: Delivery | None,
+    ) -> tuple[InboxResult, list[PaymentNotification]]:
+        """Escribe los pagos que caben en una transacción y devuelve los que faltan."""
+        for attempt in range(MAX_ATTEMPTS):
+            now = self._clock()
+            try:
+                batch, rest = self._decide_batch(payments, now)
+                result = self._inbox.record(
+                    delivery=None if rest else delivery,
+                    payments=batch,
+                    source=source,
+                    received_at=now,
+                    store_id=self._store_id,
                 )
-            stored.append(self._stored(payment, decision, now))
-            if isinstance(decision, Settle):
-                settled_here.add(decision.charge.id)
-        return stored
+                return result, rest
+            except SettlementConflict:
+                # Algo cambió entre la lectura y la escritura. Se vuelve a leer
+                # y a decidir: el pago puede ser ahora adicional o repetido.
+                if attempt == MAX_ATTEMPTS - 1:
+                    raise
+        raise AssertionError("inalcanzable")  # pragma: no cover
+
+    def _decide_batch(
+        self, payments: Sequence[PaymentNotification], now: int
+    ) -> tuple[list[StoredPayment], list[PaymentNotification]]:
+        batch: list[StoredPayment] = []
+        touched: set[str] = set()
+        for position, payment in enumerate(payments):
+            stored = self._decide(payment, now)
+            if stored.settlement:
+                customer_id = stored.settlement.charge.customer_id
+                if customer_id in touched:
+                    # Otro pago de este cliente va antes: este se decide después.
+                    return batch, list(payments[position:])
+                touched.add(customer_id)
+            batch.append(stored)
+        return batch, []
+
+    def _decide(self, payment: PaymentNotification, now: int) -> StoredPayment:
+        # Una instalación atiende un solo negocio. La llave del pago es siempre
+        # la del negocio configurado: así el mismo transactionId cae en el mismo
+        # registro llegue con metadata, sin ella o con una metadata ajena.
+        decision = decide(
+            payment,
+            self._locate(payment),
+            store_id=self._store_id,
+            api_key_id=self._api_key_id(),
+            now=now,
+        )
+        customer: Customer | None = None
+        if isinstance(decision, ApplyToBalance):
+            customer = self._ledger.get_customer(decision.charge.customer_id)
+            open_debts = self._ledger.list_open_debts(customer.id) if customer else ()
+            decision = apply_to_balance(decision, payment, customer, open_debts)
+        if isinstance(decision, Reject):
+            note = ExceptionNote(decision.reason, decision.detail, decision.charge_id)
+            return StoredPayment(self._store_id, payment, exception=note)
+
+        charge = decision.charge
+        customer = customer or self._ledger.get_customer(charge.customer_id)
+        if customer is None:
+            raise SettlementConflict()
+        paid_at = payment.date_paid_seconds or now
+        if isinstance(decision, BalanceApplication):
+            allocations = decision.allocations
+            applied_as = AppliedAs.ADDITIONAL if decision.additional else AppliedAs.LATE
+            # Un pago adicional llega dentro de la vigencia del código; el tardío no.
+            late = not decision.additional
+            covers_all = payment.amount_cents >= customer.available_cents
+            kind = ChargeKind.FULL if covers_all else ChargeKind.PARTIAL
+        else:
+            allocations = charge.allocations
+            applied_as, late, kind = AppliedAs.CHARGE, decision.late, charge.kind
+        from_reserved = applied_as is AppliedAs.CHARGE
+        applied = [self._apply(a, paid_at, from_reserved=from_reserved) for a in allocations]
+        receipt = Receipt(
+            id=self._new_receipt_id(now),
+            folio=self._new_folio(),
+            customer_id=customer.id,
+            customer_first_name=customer.first_name,
+            amount_cents=payment.amount_cents,
+            issued_at=now,
+            paid_at=paid_at,
+            channel=payment.channel,
+            origin=charge.origin,
+            kind=kind,
+            applied_as=applied_as,
+            late=late,
+            lines=tuple(line for _, line in applied),
+            balance_after_cents=customer.balance_cents - payment.amount_cents,
+            transaction_id=payment.transaction_id,
+            charge_id=charge.id,
+        )
+        settlement = Settlement(
+            charge=charge,
+            applications=tuple(application for application, _ in applied),
+            customer_name=customer.name,
+            paid_at=paid_at,
+            receipt=receipt,
+            balance_before=customer.balance_cents,
+            settles_charge=from_reserved,
+        )
+        return StoredPayment(self._store_id, payment, settlement=settlement)
 
     def _locate(self, payment: PaymentNotification) -> Charge | None:
         """El cobro se confirma siempre contra la referencia de pey (índice 2).
@@ -130,44 +230,28 @@ class RecordPeyPayments:
             return None
         return charge
 
-    def _stored(
-        self, payment: PaymentNotification, decision: Settle | Reject, now: int
-    ) -> StoredPayment:
-        # Una instalación atiende un solo negocio. La llave del pago es siempre
-        # la del negocio configurado: así el mismo transactionId cae en el mismo
-        # registro llegue con metadata, sin ella o con una metadata ajena.
-        if isinstance(decision, Reject):
-            note = ExceptionNote(decision.reason, decision.detail, decision.charge_id)
-            return StoredPayment(self._store_id, payment, exception=note)
-        charge = decision.charge
-        paid_at = payment.date_paid_seconds or now
-        customer = self._ledger.get_customer(charge.customer_id)
-        settlement = Settlement(
-            charge=charge,
-            applications=tuple(
-                self._application(allocation, paid_at) for allocation in charge.allocations
-            ),
-            customer_name=customer.name if customer else "",
-            paid_at=paid_at,
-        )
-        return StoredPayment(self._store_id, payment, settlement=settlement)
-
-    def _application(self, allocation: Allocation, paid_at: int) -> NoteApplication:
+    def _apply(
+        self, allocation: Allocation, paid_at: int, *, from_reserved: bool
+    ) -> tuple[NoteApplication, ReceiptLine]:
         """Lo que el pago aplica a una nota, sobre la nota como está ahora.
 
-        Un cobro pendiente siempre tiene apartado lo que asigna. Si la nota ya
-        no lo tiene, cambió mientras se leía: se vuelve a leer y a decidir.
+        Un cobro pendiente siempre tiene apartado lo que asigna, y un pago
+        tardío se reparte sobre lo disponible. Si la nota ya no lo tiene,
+        cambió mientras se leía: se vuelve a leer y a decidir.
         """
         debt = self._ledger.get_debt(allocation.debt_id)
         if debt is None:
             raise SettlementConflict()
         try:
-            after = debt.pay(allocation.cents, paid_at)
+            held = debt if from_reserved else debt.reserve(allocation.cents)
+            after = held.pay(allocation.cents, paid_at)
         except Conflict:
             raise SettlementConflict() from None
-        return NoteApplication(
+        application = NoteApplication(
             debt_id=debt.id,
             cents=allocation.cents,
             paid_before=debt.paid_cents,
             completes=not after.counts_in_balance,
+            from_reserved=from_reserved,
         )
+        return application, ReceiptLine(debt.id, debt.concept, allocation.cents)

@@ -2,6 +2,7 @@
 
 import base64
 import copy
+import itertools
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -20,11 +21,12 @@ from fiado.application.ports import (
     IdempotencyKeyUsed,
     InboxResult,
     PaymentLinkStatus,
-    PaymentRecord,
     PaymentSource,
+    ReceiptPage,
     SettlementConflict,
     StoredPayment,
     TransactionPage,
+    counter_event_type,
 )
 from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
@@ -33,6 +35,7 @@ from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt
 from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.invariants import balance_violations
+from fiado.domain.receipts import FOLIO_ALPHABET, Receipt, new_folio
 from fiado.infrastructure.webhook_verifier import (
     DEFAULT_SECRET_FORMAT,
     SecretFormat,
@@ -68,7 +71,7 @@ class InMemoryLedger:
         self.charges: dict[str, Charge] = {}
         self.idempotency: dict[str, str] = {}
         self.events: list[CounterEvent] = []
-        self.payment_records: list[PaymentRecord] = []
+        self.receipts: dict[str, Receipt] = {}
         self.exception_records: dict[str, ExceptionRecord] = {}
 
     def list_pending_charges(
@@ -85,7 +88,10 @@ class InMemoryLedger:
     def violations(self) -> list[str]:
         """El invariante de saldos sobre lo que hay en memoria."""
         return balance_violations(
-            self.customers.values(), self.debts.values(), self.charges.values()
+            self.customers.values(),
+            self.debts.values(),
+            self.charges.values(),
+            self.receipts.values(),
         )
 
     def list_exceptions(self) -> Sequence[ExceptionRecord]:
@@ -106,11 +112,37 @@ class InMemoryLedger:
             resolution_note=note,
         )
 
-    def list_debts(self) -> Sequence[Debt]:
-        return list(self.debts.values())
+    def list_debts_created_between(self, start: int, end: int) -> Sequence[Debt]:
+        return [debt for debt in self.debts.values() if start <= debt.created_at < end]
 
-    def list_payments(self) -> Sequence[PaymentRecord]:
-        return list(self.payment_records)
+    def list_exceptions_created_between(self, start: int, end: int) -> Sequence[ExceptionRecord]:
+        return [record for record in self.list_exceptions() if start <= record.created_at < end]
+
+    def count_open_exceptions(self) -> int:
+        return sum(1 for record in self.exception_records.values() if record.is_open)
+
+    def get_receipt(self, receipt_id: str) -> Receipt | None:
+        return self.receipts.get(receipt_id)
+
+    def find_receipt_by_folio(self, folio: str) -> Receipt | None:
+        return next((r for r in self.receipts.values() if r.folio == folio), None)
+
+    def list_customer_receipts(
+        self, customer_id: str, *, limit: int, cursor: str | None = None
+    ) -> ReceiptPage:
+        own = sorted(
+            (r for r in self.receipts.values() if r.customer_id == customer_id),
+            key=lambda r: (r.issued_at, r.id),
+            reverse=True,
+        )
+        keys = [f"RCPT#{iso(r.issued_at)}#{r.id}" for r in own]
+        start = keys.index(cursor) + 1 if cursor in keys else 0
+        page = own[start : start + limit]
+        more = start + limit < len(own)
+        return ReceiptPage(page, keys[start + limit - 1] if more else None)
+
+    def list_receipts_issued_between(self, start: int, end: int) -> Sequence[Receipt]:
+        return [r for r in self.receipts.values() if start <= r.issued_at < end]
 
     def add_customer(self, customer: Customer) -> None:
         self.customers[customer.id] = customer
@@ -188,11 +220,19 @@ class InMemoryLedger:
         return [event for event in self.events if event.cursor > after]
 
     def settle(self, stored: StoredPayment, received_at: int) -> None:
-        """Lo que hace la transacción que salda. Falla entera si el cobro cambió."""
+        """Lo que hace la transacción que salda. Falla entera si algo cambió."""
         settlement = stored.settlement
         assert settlement is not None
+        receipt = settlement.receipt
         current = self.charges.get(settlement.charge.id)
-        if current is None or current.status is not ChargeStatus.PENDING:
+        customer = self.customers.get(settlement.charge.customer_id)
+        if current is None or customer is None:
+            raise SettlementConflict()
+        if settlement.settles_charge and current.status is not ChargeStatus.PENDING:
+            raise SettlementConflict()
+        if customer.balance_cents != settlement.balance_before:
+            raise SettlementConflict()
+        if receipt.id in self.receipts or self.find_receipt_by_folio(receipt.folio):
             raise SettlementConflict()
         paid: dict[str, Debt] = {}
         for application in settlement.applications:
@@ -200,24 +240,34 @@ class InMemoryLedger:
             if debt is None or debt.paid_cents != application.paid_before:
                 raise SettlementConflict()
             try:
-                paid[debt.id] = debt.pay(application.cents, settlement.paid_at)
+                held = debt if application.from_reserved else debt.reserve(application.cents)
+                paid[debt.id] = held.pay(application.cents, settlement.paid_at)
             except Conflict:
                 raise SettlementConflict() from None
-        self.charges[current.id] = current.paid(
-            transaction_id=stored.payment.transaction_id, at=settlement.paid_at
-        )
+        amount = settlement.amount_cents
+        if settlement.settles_charge:
+            self.charges[current.id] = current.paid(
+                transaction_id=stored.payment.transaction_id,
+                at=settlement.paid_at,
+                receipt_id=receipt.id,
+            )
         self.debts.update(paid)
         self._add(
-            current.customer_id, balance=-current.amount_cents, reserved=-current.amount_cents
+            current.customer_id,
+            balance=-amount,
+            reserved=-amount if settlement.settles_charge else 0,
         )
+        self.receipts[receipt.id] = receipt
         self.events.append(
             CounterEvent(
                 cursor=f"{iso(received_at)}#{stored.payment.transaction_id}",
-                type="CHARGE_PAID",
+                type=counter_event_type(settlement),
                 customer_name=settlement.customer_name,
                 charge_id=current.id,
-                amount_cents=current.amount_cents,
+                amount_cents=amount,
                 created_at=received_at,
+                receipt_id=receipt.id,
+                origin=receipt.origin.value,
             )
         )
 
@@ -274,19 +324,6 @@ class InMemoryPaymentInbox:
         for stored in new:
             self.payments[(stored.store_id, stored.payment.transaction_id)] = stored
             self.sources[stored.payment.transaction_id] = source
-            settlement = stored.settlement
-            self.ledger.payment_records.append(
-                PaymentRecord(
-                    transaction_id=stored.payment.transaction_id,
-                    amount_cents=stored.payment.amount_cents,
-                    channel=stored.payment.channel.value,
-                    paid_at=settlement.paid_at if settlement else received_at,
-                    settled=settlement is not None,
-                    customer_name=settlement.customer_name if settlement else None,
-                    charge_id=settlement.charge.id if settlement else stored.payment.charge_id,
-                    exception_reason=stored.exception.reason.value if stored.exception else None,
-                )
-            )
             if stored.exception:
                 self._open_exception(
                     stored.store_id,
@@ -334,12 +371,38 @@ class InMemoryPaymentInbox:
 FAKE_API_KEY_ID = "01LLAVEFICTICIA00000000001"
 
 
-def recorder(inbox: InMemoryPaymentInbox, api_key_id: str | None = None) -> RecordPeyPayments:
+class Numbers:
+    """Identificadores y folios previsibles para las pruebas."""
+
+    def __init__(self) -> None:
+        self._ids = itertools.count(1)
+        self._folios = itertools.count(1)
+
+    def receipt_id(self, issued_at: int) -> str:
+        return f"{issued_at:010x}{next(self._ids):012x}"
+
+    def folio(self) -> str:
+        """Un folio válido y distinto cada vez."""
+        number, picks = next(self._folios), []
+        for _ in range(8):
+            number, digit = divmod(number, len(FOLIO_ALPHABET))
+            picks.append(FOLIO_ALPHABET[digit])
+        return new_folio(lambda _alphabet: picks.pop())
+
+
+def recorder(
+    inbox: InMemoryPaymentInbox,
+    api_key_id: str | None = None,
+    clock=lambda: FAKE_NOW,
+) -> RecordPeyPayments:
+    numbers = Numbers()
     return RecordPeyPayments(
         inbox=inbox,
         ledger=inbox.ledger,
         store_id=DEFAULT_STORE,
-        clock=lambda: FAKE_NOW,
+        clock=clock,
+        new_receipt_id=numbers.receipt_id,
+        new_folio=numbers.folio,
         api_key_id=lambda: api_key_id,
     )
 

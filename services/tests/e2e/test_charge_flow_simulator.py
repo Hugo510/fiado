@@ -235,6 +235,7 @@ def test_el_emisor_cubre_todos_los_casos_pedidos() -> None:
         "normal",
         "duplicate",
         "second-payment",
+        "late-payment",
         "wrong-amount",
         "unknown-charge",
         "foreign-api-key",

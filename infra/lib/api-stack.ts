@@ -48,6 +48,9 @@ export const API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = 
   [apigwv2.HttpMethod.GET, "/api/charges/{id}"],
   [apigwv2.HttpMethod.POST, "/api/charges/{id}/verify"],
   [apigwv2.HttpMethod.POST, "/api/charges/{id}/cancel"],
+  [apigwv2.HttpMethod.GET, "/api/customers/{id}/receipts"],
+  [apigwv2.HttpMethod.GET, "/api/receipts"],
+  [apigwv2.HttpMethod.GET, "/api/receipts/{id}"],
   [apigwv2.HttpMethod.GET, "/api/summary"],
   [apigwv2.HttpMethod.GET, "/api/exceptions"],
   [apigwv2.HttpMethod.POST, "/api/exceptions/{id}/resolve"],
@@ -124,11 +127,14 @@ export class ApiStack extends Stack {
     });
     peyWebhookSecret.grantRead(webhookFn);
     // Localiza el cobro (lectura e índice 2) y lo salda en una transacción.
+    // Un pago tardío se reparte entre las notas abiertas del cliente, que se
+    // leen por el índice 1 y después, en consistente, por lotes.
     props.table.grant(
       webhookFn,
       "dynamodb:PutItem",
       "dynamodb:UpdateItem",
       "dynamodb:GetItem",
+      "dynamodb:BatchGetItem",
       "dynamodb:Query",
     );
 

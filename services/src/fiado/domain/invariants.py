@@ -10,10 +10,14 @@ from collections.abc import Iterable
 from fiado.domain.charges import Charge, ChargeStatus
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt, DebtStatus
+from fiado.domain.receipts import Receipt
 
 
 def balance_violations(
-    customers: Iterable[Customer], debts: Iterable[Debt], charges: Iterable[Charge]
+    customers: Iterable[Customer],
+    debts: Iterable[Debt],
+    charges: Iterable[Charge],
+    receipts: Iterable[Receipt] = (),
 ) -> list[str]:
     """Devuelve una frase por cada regla rota. Lista vacía: todo cuadra.
 
@@ -22,12 +26,15 @@ def balance_violations(
       la suma de sus cobros pendientes.
     - Lo apartado de cada nota es la suma de lo que le asignan los cobros pendientes.
     - Ninguna nota tiene pagado, apartado o perdonado fuera de sus límites.
+    - Lo pagado de cada nota es la suma de lo que le aplican los comprobantes:
+      no hay pago sin comprobante ni comprobante sin pago. Ningún folio se repite.
     """
     problems: list[str] = []
     remaining: dict[str, int] = defaultdict(int)
     reserved: dict[str, int] = defaultdict(int)
     reserved_by_debt: dict[str, int] = {}
     known_debts: set[str] = set()
+    paid_by_debt: dict[str, int] = {}
 
     for debt in debts:
         known_debts.add(debt.id)
@@ -52,6 +59,7 @@ def balance_violations(
             problems.append(f"{label}: tiene perdonado sin estar perdonada")
         if debt.status is not DebtStatus.OPEN and debt.reserved_cents:
             problems.append(f"{label}: está cerrada y tiene algo apartado")
+        paid_by_debt[debt.id] = debt.paid_cents
         remaining[debt.customer_id] += debt.remaining_cents
         reserved[debt.customer_id] += debt.reserved_cents
         reserved_by_debt[debt.id] = debt.reserved_cents
@@ -75,6 +83,21 @@ def balance_violations(
             problems.append(
                 f"nota {debt_id}: tiene apartado {reserved_by_debt.get(debt_id, 0)} y sus "
                 f"cobros pendientes le asignan {allocated_by_debt.get(debt_id, 0)}"
+            )
+
+    receipted_by_debt: dict[str, int] = defaultdict(int)
+    folios: set[str] = set()
+    for receipt in receipts:
+        if receipt.folio in folios:
+            problems.append(f"comprobante {receipt.id}: su folio está repetido")
+        folios.add(receipt.folio)
+        for line in receipt.lines:
+            receipted_by_debt[line.debt_id] += line.cents
+    for debt_id in known_debts | set(receipted_by_debt):
+        if paid_by_debt.get(debt_id, 0) != receipted_by_debt.get(debt_id, 0):
+            problems.append(
+                f"nota {debt_id}: tiene pagado {paid_by_debt.get(debt_id, 0)} y sus "
+                f"comprobantes le aplican {receipted_by_debt.get(debt_id, 0)}"
             )
 
     seen: set[str] = set()
