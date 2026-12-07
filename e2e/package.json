@@ -1,0 +1,15 @@
+{
+  "name": "fiado-e2e",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Recorridos de punta a punta con dos navegadores, contra el entorno local y el simulador de pey.",
+  "scripts": {
+    "test": "playwright test",
+    "test:ui": "playwright test --ui"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^20",
+    "typescript": "^5"
+  }
+}

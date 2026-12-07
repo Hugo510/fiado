@@ -10,6 +10,7 @@
     "check:saldos": "node scripts/py.mjs -m fiado_local.invariant",
     "emit": "node scripts/py.mjs -m fiado_local.emit",
     "invoke": "node scripts/py.mjs -m fiado_local.invoke",
-    "test:services": "node scripts/py.mjs -m pytest"
+    "test:services": "node scripts/py.mjs -m pytest",
+    "test:e2e": "npm --prefix e2e test"
   }
 }
