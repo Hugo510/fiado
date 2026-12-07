@@ -121,6 +121,11 @@ def _clock() -> int:
     return simulated() if simulated is not None else int(time.time())
 
 
+def now() -> int:
+    """La hora de la aplicación, en segundos Unix: la misma que ven los casos de uso."""
+    return _clock()
+
+
 @cache
 def pey_gateway() -> PeyGateway:
     if payments_mode() is PaymentsMode.SIMULATOR:

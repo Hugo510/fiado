@@ -389,7 +389,9 @@ def events() -> Response:
     current_actor()
     since = (app.current_event.query_string_parameters or {}).get("since")
     if not since:
-        now = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        # La misma hora que usan los avisos: en local puede ser la del reloj simulado.
+        moment = datetime.fromtimestamp(bootstrap.now(), tz=UTC)
+        now = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
         return _json({"events": [], "cursor": now})
     if len(since) > 120 or any(character in since for character in "\n\r\x00"):
         raise ValidationError("El cursor no es válido.", "INVALID_CURSOR")

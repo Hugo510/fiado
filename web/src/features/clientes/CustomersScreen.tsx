@@ -13,6 +13,7 @@ import { Filtro } from "@/components/ui/Filtro";
 import { Money } from "@/components/ui/Money";
 import { TarjetaPorCobrar } from "@/components/ui/TarjetaPorCobrar";
 import { useToast } from "@/components/ui/Toasts";
+import { TodaySection } from "@/features/diadepago/TodaySection";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { formatCents, parsePesos } from "@/lib/money";
@@ -198,6 +199,10 @@ function Customers({
       </div>
 
       <div className="grid gap-3">
+        <TodaySection />
+        {all && all.length > 0 && (
+          <h2 className="pt-1 text-etiqueta text-tinta-suave">Todos los clientes</h2>
+        )}
         {customers.loading && <ListSkeleton />}
         {customers.error && !all && (
           <LoadError error={customers.error} onRetry={() => void customers.reload()} />

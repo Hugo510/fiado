@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { BotonSecundario } from "@/components/ui/botones";
 import { ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
-import { Field } from "@/components/ui/Field";
+import { Field, INPUT_CLASS } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toasts";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { formatCents, parsePesos, sanitizePesosInput } from "@/lib/money";
+import { PAYDAY_HOURS, hourLabel } from "@/lib/payday";
 import type { StoreSettings } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
@@ -18,7 +19,10 @@ export function StoreSettingsSection() {
   const [saved, setSaved] = useState<StoreSettings | null>(null);
   const [minimum, setMinimum] = useState<string | null>(null);
   const [pendingAccount, setPendingAccount] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState<"account" | "minimum" | null>(null);
+  const [hours, setHours] = useState<{ first: number; retry: number } | null>(null);
+  const firstId = useId();
+  const retryId = useId();
+  const [busy, setBusy] = useState<"account" | "minimum" | "hours" | null>(null);
   const [error, setError] = useState<unknown>(null);
 
   const settings = saved ?? loaded.data?.settings;
@@ -26,7 +30,7 @@ export function StoreSettingsSection() {
   const cents = parsePesos(typed);
   const invalid = cents === null || cents < 100 || cents > 100_000;
 
-  const save = async (kind: "account" | "minimum", body: Partial<StoreSettings>) => {
+  const save = async (kind: "account" | "minimum" | "hours", body: Partial<StoreSettings>) => {
     if (busy) return false;
     setBusy(kind);
     setError(null);
@@ -61,6 +65,20 @@ export function StoreSettingsSection() {
       toast(`Abono mínimo: ${formatCents(cents)}`);
       // La sesión guarda el mínimo que usa «Solo una parte».
       void refresh();
+    }
+  };
+
+  const first = hours?.first ?? settings?.paydayHour ?? 10;
+  const retry = hours?.retry ?? settings?.paydayRetryHour ?? 18;
+  const hoursInvalid = retry <= first;
+  const hoursChanged =
+    settings !== undefined && (first !== settings.paydayHour || retry !== settings.paydayRetryHour);
+  const saveHours = async (event: FormEvent) => {
+    event.preventDefault();
+    if (hoursInvalid || !hoursChanged) return;
+    if (await save("hours", { paydayHour: first, paydayRetryHour: retry })) {
+      setHours(null);
+      toast(`Día de pago: cobros a las ${hourLabel(first)} y a las ${hourLabel(retry)}`);
     }
   };
 
@@ -117,6 +135,74 @@ export function StoreSettingsSection() {
               {invalid || cents === null
                 ? "Guardar el abono mínimo"
                 : `Guardar abono mínimo de ${formatCents(cents)}`}
+            </BotonSecundario>
+          </form>
+
+          <form
+            onSubmit={saveHours}
+            noValidate
+            className="grid gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3"
+          >
+            <div className="grid gap-1">
+              <p className="text-nombre">Cobro automático del día de pago</p>
+              <p className="text-nota text-tinta-suave">
+                A qué hora sale el cobro al celular de quien lo autorizó, y a qué hora se repite si
+                no pagó. Nunca sale de 9 de la noche a 8 de la mañana.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-2">
+                <label htmlFor={firstId} className="text-etiqueta text-tinta">
+                  Primer cobro
+                </label>
+                <select
+                  id={firstId}
+                  value={first}
+                  onChange={(event) => setHours({ first: Number(event.target.value), retry })}
+                  className={INPUT_CLASS}
+                >
+                  {PAYDAY_HOURS.map((hour) => (
+                    <option key={hour} value={hour}>
+                      {hourLabel(hour)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid gap-2">
+                <label htmlFor={retryId} className="text-etiqueta text-tinta">
+                  Segundo cobro
+                </label>
+                <select
+                  id={retryId}
+                  value={retry}
+                  aria-invalid={hoursInvalid || undefined}
+                  onChange={(event) => setHours({ first, retry: Number(event.target.value) })}
+                  className={INPUT_CLASS}
+                >
+                  {PAYDAY_HOURS.map((hour) => (
+                    <option key={hour} value={hour}>
+                      {hourLabel(hour)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {hoursInvalid && (
+              <p
+                role="alert"
+                className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta"
+              >
+                El segundo cobro va después del primero.
+              </p>
+            )}
+            <BotonSecundario
+              type="submit"
+              busy={busy === "hours"}
+              disabled={hoursInvalid || !hoursChanged}
+            >
+              {hoursInvalid
+                ? "Guardar las horas"
+                : `Guardar: ${hourLabel(first)} y ${hourLabel(retry)}`}
             </BotonSecundario>
           </form>
           <ErrorNote error={error} />

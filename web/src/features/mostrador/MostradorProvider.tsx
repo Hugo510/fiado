@@ -107,6 +107,7 @@ export function MostradorProvider({ children }: { children: ReactNode }) {
                 {notice.customerName || "Un cliente"} pagó{" "}
                 <Money cents={notice.amountCents} className="text-cuerpo font-black" />
                 {notice.origin === "CUSTOMER" && " desde su celular"}
+                {notice.origin === "PAYDAY" && " en su día de pago"}
                 {notice.type === "LATE_PAYMENT_APPLIED" && " con un cobro que ya no estaba vigente"}
               </span>
               {notice.receiptId && (

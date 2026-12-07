@@ -1,5 +1,7 @@
 /** Formas de la API de Fiado. Los montos son centavos enteros. */
 
+import type { Frequency, PaydayDay, TodayStatus } from "./payday";
+
 export type Role = "owner" | "employee";
 
 export interface Me {
@@ -23,9 +25,36 @@ export interface Customer {
   readonly reservedCents: number;
   /** Lo que se le puede cobrar ahora: saldo menos lo apartado. */
   readonly availableCents: number;
+  readonly payday: Payday | null;
   /** Solo para el dueño. */
   readonly phone?: string;
   readonly createdAt?: number;
+}
+
+/** El día de pago de un cliente y su cobro automático. */
+export interface Payday {
+  readonly frequency: Frequency;
+  readonly day: PaydayDay;
+  /** `AAAA-MM-DD`, en la zona del negocio. */
+  readonly nextDueDate: string | null;
+  readonly autoPush: boolean;
+  /** Cuándo se autorizó el cobro automático. */
+  readonly autoPushConsentAt: number | null;
+}
+
+/** Un cliente en «Hoy cobran». */
+export interface TodayEntry {
+  readonly customer: Customer;
+  readonly status: TodayStatus;
+  /** Hora del siguiente intento automático, si queda alguno. */
+  readonly scheduledHour: number | null;
+  /** Su cobro de día de pago en curso. */
+  readonly charge: Charge | null;
+}
+
+export interface TodayList {
+  readonly date: string;
+  readonly entries: readonly TodayEntry[];
 }
 
 export type DebtStatus = "OPEN" | "PAID" | "CANCELLED" | "FORGIVEN";
@@ -141,6 +170,10 @@ export interface StoreSettings {
   readonly publicAccountEnabled: boolean;
   readonly minPartialCents: number;
   readonly linkIdleDays: number;
+  /** Hora del primer intento automático del día de pago, y del segundo. */
+  readonly paydayHour: number;
+  readonly paydayRetryHour: number;
+  readonly paydayPushValiditySeconds: number;
 }
 
 /** Mi cuenta: lo que el cliente ve con su enlace. */
@@ -152,6 +185,7 @@ export interface PublicAccount {
     readonly balanceCents: number;
     readonly reservedCents: number;
     readonly availableCents: number;
+    readonly payday: Payday | null;
   };
   readonly debts: readonly {
     readonly id: string;

@@ -12,6 +12,7 @@ import { CLASE_FILA } from "@/components/ui/FilaCliente";
 import { Money } from "@/components/ui/Money";
 import { PastillaEstado } from "@/components/ui/PastillaEstado";
 import { TarjetaComprobante } from "@/components/ui/TarjetaComprobante";
+import { PaydaySheet, PaydaySummary, type PaydayBody } from "@/features/diadepago/PaydaySheet";
 import { ApiError, apiFetch } from "@/lib/api";
 import { formatCents } from "@/lib/money";
 import { receiptUrl } from "@/lib/links";
@@ -36,6 +37,8 @@ function Account({ token }: { token: string }) {
   const [revision, setRevision] = useState(0);
   const [receiptId, setReceiptId] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
+  const [settingPayday, setSettingPayday] = useState(false);
+  const [paydayNotice, setPaydayNotice] = useState("");
   const [invalid, setInvalid] = useState(false);
   const account = useResource(
     `mi-cuenta:${token}`,
@@ -92,6 +95,23 @@ function Account({ token }: { token: string }) {
 
   const { store, customer, debts, pendingCharges, receipts, ownChargeId } = account.data;
   const ownCharge = pendingCharges.find((charge) => charge.id === ownChargeId);
+  const savePayday = async (body: PaydayBody) => {
+    try {
+      const saved = await apiFetch<{ payday: PublicAccount["customer"]["payday"] }>(
+        "/public/payday",
+        { method: "PUT", body, token },
+      );
+      setSettingPayday(false);
+      setPaydayNotice(saved.payday ? "Tu día de pago quedó guardado." : "Quitaste tu día de pago.");
+      await account.reload();
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.code === "LINK_INVALID") {
+        setInvalid(true);
+        return;
+      }
+      throw failure;
+    }
+  };
   return (
     <div className="grid animate-rise gap-5 pb-5">
       <header className="grid gap-1 pt-3">
@@ -135,11 +155,31 @@ function Account({ token }: { token: string }) {
       ) : (
         customer.balanceCents > 0 && (
           <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
-            La tienda ya tiene un cobro en curso por todo lo que debes. Págalo ahí, o espera a que
-            venza para pagar desde aquí.
+            {pendingCharges.some((charge) => charge.origin === "PAYDAY")
+              ? "Hoy es tu día de pago: el cobro ya llegó a tu celular. Acéptalo en la app de tu banco."
+              : "La tienda ya tiene un cobro en curso por todo lo que debes. Págalo ahí, o espera a que venza para pagar desde aquí."}
           </p>
         )
       )}
+
+      <section aria-labelledby="tu-dia-de-pago" className="grid gap-2">
+        <h2 id="tu-dia-de-pago" className="text-etiqueta text-tinta-suave">
+          Día de pago
+        </h2>
+        {customer.payday ? (
+          <PaydaySummary own payday={customer.payday} />
+        ) : (
+          <p className="text-tinta-suave">
+            Elige el día en que acostumbras pagar. La tienda lo verá ese día.
+          </p>
+        )}
+        <p role="status" className="text-nota text-tinta-suave empty:hidden">
+          {paydayNotice}
+        </p>
+        <BotonSecundario onClick={() => setSettingPayday(true)}>
+          {customer.payday ? "Cambiar mi día de pago" : "Elegir mi día de pago"}
+        </BotonSecundario>
+      </section>
 
       {pendingCharges.length > 0 && (
         <section aria-labelledby="cobros-en-curso">
@@ -150,17 +190,21 @@ function Account({ token }: { token: string }) {
             {pendingCharges.map((charge) => (
               <li
                 key={charge.id}
-                className="flex flex-wrap items-center gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3"
+                className="grid justify-items-start gap-2 rounded-radio border-(length:--borde-ancho) border-borde p-3"
               >
-                <span className="grid min-w-32 flex-1 justify-items-start gap-1">
-                  <span className="text-nombre">
-                    {charge.kind === "PARTIAL" ? "Abono" : "Pago de tu cuenta"}
+                <span className="flex w-full flex-wrap items-center gap-x-3">
+                  <span className="min-w-32 flex-1 text-nombre">
+                    {charge.origin === "PAYDAY"
+                      ? "Cobro de tu día de pago"
+                      : charge.kind === "PARTIAL"
+                        ? "Abono"
+                        : "Pago de tu cuenta"}
                   </span>
-                  <PastillaEstado tono="espera">
-                    Esperando tu pago hasta las {clockTime(charge.validUntil)}
-                  </PastillaEstado>
+                  <Money cents={charge.amountCents} />
                 </span>
-                <Money cents={charge.amountCents} />
+                <PastillaEstado tono="espera">
+                  Esperando tu pago hasta las {clockTime(charge.validUntil)}
+                </PastillaEstado>
               </li>
             ))}
           </ul>
@@ -229,6 +273,16 @@ function Account({ token }: { token: string }) {
           </ul>
         )}
       </section>
+
+      <PaydaySheet
+        open={settingPayday}
+        payday={customer.payday}
+        who="customer"
+        firstName={customer.firstName}
+        phoneHint={`terminado en ${customer.phoneLast4}`}
+        onSave={savePayday}
+        onClose={() => setSettingPayday(false)}
+      />
 
       <footer className="grid gap-1 text-nota text-tinta-suave">
         <p>Solo quien tiene tu enlace ve esta página. Si lo compartiste por error, pide en la tienda que lo anulen.</p>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronRight, Plus, Smartphone } from "lucide-react";
+import { CalendarDays, Check, ChevronRight, Plus, Smartphone } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -16,6 +16,7 @@ import { useToast } from "@/components/ui/Toasts";
 import { ChargeSheet } from "@/features/cobros/ChargeSheet";
 import { PartialAmountSheet } from "@/features/cobros/PartialAmountSheet";
 import { CustomerReceipts } from "@/features/comprobantes/CustomerReceipts";
+import { PaydaySheet, PaydaySummary, type PaydayBody } from "@/features/diadepago/PaydaySheet";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { cx } from "@/lib/cx";
@@ -62,6 +63,7 @@ function CustomerAccount({ id }: { id: string }) {
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const [noting, setNoting] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [settingPayday, setSettingPayday] = useState(false);
   const [charging, setCharging] = useState(false);
   const [askingPart, setAskingPart] = useState(false);
   const [partCents, setPartCents] = useState<number | null>(null);
@@ -82,6 +84,16 @@ function CustomerAccount({ id }: { id: string }) {
   }
   const { customer, pendingCharges } = account.data;
   const available = customer.availableCents;
+
+  const savePayday = async (body: PaydayBody) => {
+    const saved = await api<{ customer: Customer }>(
+      `/api/customers/${encodeURIComponent(id)}/payday`,
+      { method: "PUT", body },
+    );
+    setSettingPayday(false);
+    toast(saved.customer.payday ? "Día de pago guardado" : "Día de pago quitado");
+    void account.reload();
+  };
 
   const toggle = (debtId: string) =>
     setExcluded((current) => {
@@ -284,6 +296,25 @@ function CustomerAccount({ id }: { id: string }) {
         </BotonSecundario>
       </section>
 
+      <section className="grid gap-2 pt-5" aria-labelledby="dia-de-pago">
+        <h3 id="dia-de-pago" className="text-etiqueta text-tinta-suave">
+          Día de pago
+        </h3>
+        {customer.payday ? (
+          <PaydaySummary payday={customer.payday} />
+        ) : (
+          <p className="text-tinta-suave">
+            Sin día de pago. Fíjalo para verlo en «Hoy cobran» cuando le toque.
+          </p>
+        )}
+        <BotonSecundario
+          onClick={() => setSettingPayday(true)}
+          icon={<CalendarDays className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
+        >
+          {customer.payday ? "Cambiar su día de pago" : "Fijar su día de pago"}
+        </BotonSecundario>
+      </section>
+
       <CustomerReceipts customerId={id} />
 
       {available > 0 && (
@@ -305,6 +336,15 @@ function CustomerAccount({ id }: { id: string }) {
       )}
 
       <ShareAccountSheet open={sharing} customer={customer} onClose={() => setSharing(false)} />
+      <PaydaySheet
+        open={settingPayday}
+        payday={customer.payday}
+        who="store"
+        firstName={customer.name.split(" ")[0]}
+        phoneHint={customer.phoneMasked}
+        onSave={savePayday}
+        onClose={() => setSettingPayday(false)}
+      />
       <NewDebtSheet
         open={noting}
         customer={customer}

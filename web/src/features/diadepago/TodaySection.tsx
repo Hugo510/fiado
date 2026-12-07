@@ -1,0 +1,291 @@
+"use client";
+
+import { ChevronRight, QrCode as QrIcon, Share2, Smartphone } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useRef, useState } from "react";
+import { Avatar } from "@/components/ui/Avatar";
+import { BotonPrincipal, BotonSecundario, CLASE_ENLACE, TRAZO } from "@/components/ui/botones";
+import { ErrorNote } from "@/components/ui/Feedback";
+import { CLASE_FILA } from "@/components/ui/FilaCliente";
+import { Money } from "@/components/ui/Money";
+import { PastillaEstado } from "@/components/ui/PastillaEstado";
+import { Sheet } from "@/components/ui/Sheet";
+import { useToast } from "@/components/ui/Toasts";
+import { useMostrador } from "@/features/mostrador/MostradorProvider";
+import { useSession } from "@/features/sesion/SessionProvider";
+import { accountUrl } from "@/lib/links";
+import { formatCents } from "@/lib/money";
+import { dueDateLabel, todayStatusLabel, type TodayStatus } from "@/lib/payday";
+import type { AccountLink, Charge, TodayEntry, TodayList } from "@/lib/types";
+import { useResource } from "@/lib/useResource";
+
+const TONE: Record<TodayStatus, "corriente" | "espera" | "neutral"> = {
+  PAID: "corriente",
+  SENT: "espera",
+  SCHEDULED: "espera",
+  NOT_PAID: "neutral",
+  FAILED: "neutral",
+  NO_AUTO: "neutral",
+};
+
+/**
+ * «Hoy cobran»: a quién le toca pagar hoy y qué pasó con su cobro. Si a nadie
+ * le toca, la sección no aparece.
+ */
+export function TodaySection() {
+  const { api } = useSession();
+  const { revision } = useMostrador();
+  const today = useResource("paydays-today", () => api<TodayList>("/api/paydays/today"), revision);
+  const [chosen, setChosen] = useState<string | null>(null);
+
+  if (today.loading && !today.data) return null;
+  if (!today.data) {
+    return (
+      <section aria-labelledby="hoy-cobran" className="grid gap-2">
+        <h2 id="hoy-cobran" className="text-etiqueta text-tinta-suave">
+          Hoy cobran
+        </h2>
+        <ErrorNote error={today.error} />
+        <button
+          type="button"
+          className={`${CLASE_ENLACE} justify-self-start`}
+          onClick={() => void today.reload()}
+        >
+          Volver a intentar
+        </button>
+      </section>
+    );
+  }
+  const { date, entries } = today.data;
+  if (entries.length === 0) return null;
+  const entry = entries.find((each) => each.customer.id === chosen) ?? null;
+
+  return (
+    <section aria-labelledby="hoy-cobran" className="grid gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h2 id="hoy-cobran" className="text-etiqueta text-tinta">
+          Hoy cobran
+        </h2>
+        <p className="text-nota text-tinta-suave">
+          {dueDateLabel(date)} · {entries.length === 1 ? "1 cliente" : `${entries.length} clientes`}
+        </p>
+      </div>
+      <ul className="grid gap-2">
+        {entries.map((each) => (
+          <li key={each.customer.id}>
+            <button
+              type="button"
+              className={`${CLASE_FILA} flex-wrap`}
+              onClick={() => setChosen(each.customer.id)}
+            >
+              <Avatar name={each.customer.name} />
+              <span className="grid min-w-32 flex-1 justify-items-start gap-1">
+                <span className="text-nombre break-words">{each.customer.name}</span>
+                <PastillaEstado tono={TONE[each.status]}>
+                  {todayStatusLabel(each.status, each.scheduledHour)}
+                </PastillaEstado>
+              </span>
+              {each.customer.balanceCents > 0 && <Money cents={each.customer.balanceCents} />}
+              <ChevronRight className="size-5 shrink-0 text-tinta" strokeWidth={TRAZO} aria-hidden />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <TodaySheet
+        entry={entry}
+        onClose={() => setChosen(null)}
+        onChanged={() => void today.reload()}
+      />
+    </section>
+  );
+}
+
+function newIdempotencyKey(): string {
+  return crypto.randomUUID().replaceAll("-", "");
+}
+
+function TodaySheet({
+  entry,
+  onClose,
+  onChanged,
+}: {
+  entry: TodayEntry | null;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  return (
+    <Sheet
+      open={entry !== null}
+      onClose={onClose}
+      title={entry ? `Hoy cobra ${entry.customer.name.split(" ")[0]}` : "Hoy cobran"}
+      description={entry ? todayStatusLabel(entry.status, entry.scheduledHour) : undefined}
+    >
+      {entry && (
+        <TodayActions
+          key={entry.customer.id}
+          entry={entry}
+          onClose={onClose}
+          onChanged={onChanged}
+        />
+      )}
+    </Sheet>
+  );
+}
+
+function TodayActions({
+  entry,
+  onClose,
+  onChanged,
+}: {
+  entry: TodayEntry;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const { api, me } = useSession();
+  const router = useRouter();
+  const toast = useToast();
+  const [busy, setBusy] = useState<"push" | "qr" | "share" | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [reminder, setReminder] = useState<string | null>(null);
+  const key = useRef(newIdempotencyKey());
+  const { customer, charge } = entry;
+  const first = customer.name.split(" ")[0];
+  const available = customer.availableCents;
+  const path = `/api/customers/${encodeURIComponent(customer.id)}`;
+
+  const run = async (kind: "push" | "qr" | "share", action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(kind);
+    setError(null);
+    try {
+      await action();
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const pushNow = () =>
+    run("push", async () => {
+      await api<{ charge: Charge }>(`${path}/payday/push`, { method: "POST", body: {} });
+      toast(`Cobro enviado al celular de ${first}`);
+      onChanged();
+      onClose();
+    });
+  const chargeHere = () =>
+    run("qr", async () => {
+      const created = await api<{ charge: Charge }>("/api/charges", {
+        method: "POST",
+        body: { customerId: customer.id, amountCents: available, channel: "QR" },
+        idempotencyKey: `${key.current}QR`.slice(0, 64),
+      });
+      router.push(`/cobro/?id=${encodeURIComponent(created.charge.id)}`);
+    });
+  const share = () =>
+    run("share", async () => {
+      const { link } = await api<{ link: AccountLink }>(`${path}/link`);
+      if (!link.enabled || !link.publicAccountEnabled) {
+        throw new Error(`El enlace de ${first} está desactivado. Actívalo desde su cuenta.`);
+      }
+      const url = accountUrl(window.location.origin, link.token);
+      const text =
+        `${first}, hoy es tu día de pago en ${me?.store.name ?? "la tienda"}. ` +
+        `Debes ${formatCents(customer.balanceCents)}. Aquí puedes ver tu cuenta y pagar:`;
+      if (typeof navigator.share === "function") {
+        try {
+          await navigator.share({ text, url });
+        } catch {
+          // La persona cerró la hoja de compartir: no es un error.
+        }
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        toast("Recordatorio copiado. Pégalo en tu mensaje.");
+      } catch {
+        // Sin permiso para el portapapeles: se muestra para copiarlo a mano.
+        setReminder(`${text} ${url}`);
+      }
+    });
+
+  return (
+    <div className="grid gap-3 pb-5">
+      <p className="flex flex-wrap items-center gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3">
+        <span className="min-w-32 flex-1 text-nombre break-words">{customer.name}</span>
+        {customer.balanceCents > 0 ? (
+          <Money acento cents={customer.balanceCents} />
+        ) : (
+          <PastillaEstado tono="corriente">Al corriente</PastillaEstado>
+        )}
+      </p>
+      <ErrorNote error={error} />
+
+      {charge ? (
+        <Link
+          href={`/cobro/?id=${encodeURIComponent(charge.id)}`}
+          className={`${CLASE_FILA} pl-3`}
+        >
+          <span className="grid min-w-0 flex-1 justify-items-start gap-1">
+            <span className="text-nombre">Cobro enviado a su celular</span>
+            <PastillaEstado tono="espera">Esperando que lo acepte</PastillaEstado>
+          </span>
+          <Money cents={charge.amountCents} />
+          <ChevronRight className="size-5 shrink-0 text-tinta" strokeWidth={TRAZO} aria-hidden />
+        </Link>
+      ) : (
+        available > 0 && (
+          <>
+            <BotonPrincipal
+              busy={busy === "push"}
+              disabled={busy !== null}
+              onClick={() => void pushNow()}
+              icon={<Smartphone className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
+            >
+              Mandar el cobro de {formatCents(available)} ahora
+            </BotonPrincipal>
+            <p className="text-center text-nota text-tinta-suave">
+              Le llega a su banco, al {customer.phoneMasked}.
+            </p>
+            <BotonSecundario
+              busy={busy === "qr"}
+              disabled={busy !== null}
+              onClick={() => void chargeHere()}
+              icon={<QrIcon className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
+            >
+              Cobrar aquí con código
+            </BotonSecundario>
+          </>
+        )
+      )}
+      {customer.balanceCents > 0 && (
+        <BotonSecundario
+          busy={busy === "share"}
+          disabled={busy !== null}
+          onClick={() => void share()}
+          icon={<Share2 className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
+        >
+          Compartir recordatorio
+        </BotonSecundario>
+      )}
+      {reminder && (
+        <label className="grid gap-2">
+          <span className="text-etiqueta">Copia este recordatorio</span>
+          <textarea
+            readOnly
+            rows={4}
+            value={reminder}
+            onFocus={(event) => event.target.select()}
+            className="w-full rounded-radio border-(length:--borde-ancho) border-borde-fuerte bg-fondo p-3 text-nota break-all"
+          />
+        </label>
+      )}
+      <Link
+        href={`/cliente/?id=${encodeURIComponent(customer.id)}`}
+        className={`${CLASE_ENLACE} justify-self-start`}
+      >
+        Ver la cuenta de {first}
+      </Link>
+    </div>
+  );
+}
