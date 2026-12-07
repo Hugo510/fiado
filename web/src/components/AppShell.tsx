@@ -1,36 +1,40 @@
 "use client";
 
-import { ArrowLeft, ReceiptText, UserRound, UsersRound } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { Logo } from "@/components/Logo";
+import { BarraInferior } from "@/components/ui/BarraInferior";
+import { CLASE_CUADRADO } from "@/components/ui/botones";
 import { LoadError } from "@/components/ui/Feedback";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { cx } from "@/lib/cx";
 
 interface AppShellProps {
+  /** Título de una pantalla con regreso; va centrado entre el botón y el margen. */
   readonly title?: string;
-  /** Ruta a la que vuelve la flecha. Sin ella se muestran las pestañas. */
+  /** Ruta a la que vuelve el botón cuadrado. Sin ella se muestran el logo y las pestañas. */
   readonly back?: string;
-  readonly action?: ReactNode;
-  /** Acción principal de una pantalla con pestañas: queda abajo, al alcance del pulgar. */
-  readonly footer?: ReactNode;
+  /** A dónde vuelve, dicho con palabras: «Volver a la libreta». */
+  readonly backLabel?: string;
+  /** Botón flotante de la pantalla: queda sobre la lista, abajo a la derecha. */
+  readonly floating?: ReactNode;
   readonly ownerOnly?: boolean;
   readonly children: ReactNode;
 }
 
-const TABS = [
-  { href: "/", label: "Clientes", icon: UsersRound, ownerOnly: false },
-  { href: "/corte/", label: "Corte", icon: ReceiptText, ownerOnly: true },
-  { href: "/cuenta/", label: "Cuenta", icon: UserRound, ownerOnly: false },
-] as const;
-
-/** Marco de las pantallas con sesión: guarda de acceso, barra superior y pestañas. */
-export function AppShell({ title, back, action, footer, ownerOnly = false, children }: AppShellProps) {
-  const { status, isOwner, refresh } = useSession();
+/** Marco de las pantallas con sesión: guarda de acceso, encabezado y pestañas. */
+export function AppShell({
+  title,
+  back,
+  backLabel = "Volver",
+  floating,
+  ownerOnly = false,
+  children,
+}: AppShellProps) {
+  const { status, isOwner, me, refresh } = useSession();
   const router = useRouter();
-  const pathname = usePathname();
   const forbidden = status === "signedIn" && ownerOnly && !isOwner;
 
   useEffect(() => {
@@ -40,7 +44,7 @@ export function AppShell({ title, back, action, footer, ownerOnly = false, child
 
   if (status === "unavailable") {
     return (
-      <main className="grid min-h-dvh place-items-center">
+      <main className="mx-auto grid min-h-dvh max-w-xl content-center px-5">
         <LoadError
           error={new Error("Revisa tu conexión a internet y vuelve a intentarlo.")}
           onRetry={() => void refresh()}
@@ -52,57 +56,42 @@ export function AppShell({ title, back, action, footer, ownerOnly = false, child
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-xl flex-col">
-      <header className="pt-safe sticky top-0 z-20 flex min-h-toque items-center justify-between gap-4 bg-papel px-4 pb-2">
-        <Logo className="h-7" />
-        {action}
+      <header className="pt-safe sticky top-0 z-20 flex min-h-toque items-center justify-between gap-3 bg-fondo px-5 pb-2">
+        {back ? (
+          <>
+            <Link href={back} aria-label={backLabel} className={CLASE_CUADRADO}>
+              <ChevronLeft className="size-5" strokeWidth={3.2} aria-hidden />
+            </Link>
+            <h1 className="min-w-0 flex-1 text-center text-subtitulo break-words">{title}</h1>
+            <span aria-hidden className="w-cuadrado shrink-0" />
+          </>
+        ) : (
+          <>
+            <Logo className="h-7 shrink-0" />
+            {me?.store.name && (
+              <p className="inline-flex min-h-8 min-w-0 items-center rounded-total border-(length:--borde-ancho) border-borde px-3 text-nota font-extrabold text-tinta-suave">
+                <span className="truncate">{me.store.name}</span>
+              </p>
+            )}
+          </>
+        )}
       </header>
 
-      <main className={cx("flex-1 px-4", back ? "pb-6" : footer ? "pb-44" : "pb-24")}>
-        {back && (
-          <Link
-            href={back}
-            className="-ml-2 inline-flex min-h-toque items-center gap-2 px-2 text-etiqueta text-paprika"
-          >
-            <ArrowLeft className="size-5" aria-hidden />
-            Atrás
-          </Link>
-        )}
-        {title && <h1 className="pb-4 text-titular">{title}</h1>}
+      <main className={cx("flex flex-1 flex-col px-5 pt-1", back ? "pb-5" : floating ? "pb-44" : "pb-28")}>
         {children}
       </main>
 
       {!back && (
-        <nav
-          aria-label="Secciones"
-          className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-renglon bg-superficie"
-        >
-          {footer && (
-            <div className="mx-auto max-w-xl border-b border-renglon bg-papel px-4 py-2">{footer}</div>
+        <>
+          {floating && (
+            <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--alto-barra)+env(safe-area-inset-bottom)+var(--espacio-5))] z-30">
+              <div className="mx-auto flex max-w-xl justify-end px-5">
+                <div className="pointer-events-auto">{floating}</div>
+              </div>
+            </div>
           )}
-          <ul className="mx-auto flex max-w-xl justify-around px-2">
-            {TABS.filter((tab) => !tab.ownerOnly || isOwner).map((tab) => {
-              const active = pathname === tab.href || pathname === tab.href.replace(/\/$/, "");
-              const Icon = tab.icon;
-              return (
-                <li key={tab.href} className="flex-1">
-                  <Link
-                    href={tab.href}
-                    aria-current={active ? "page" : undefined}
-                    className={cx(
-                      "flex min-h-14 w-full flex-col items-center justify-center border-t-3 text-nota",
-                      active
-                        ? "border-tinta font-bold text-tinta"
-                        : "border-transparent text-tinta-suave",
-                    )}
-                  >
-                    <Icon className="size-5" aria-hidden />
-                    {tab.label}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
+          <BarraInferior isOwner={isOwner} />
+        </>
       )}
     </div>
   );

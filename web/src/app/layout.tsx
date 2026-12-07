@@ -4,14 +4,14 @@ import { ServiceWorker } from "@/components/ServiceWorker";
 import { ToastProvider } from "@/components/ui/Toasts";
 import { MostradorProvider } from "@/features/mostrador/MostradorProvider";
 import { SessionProvider } from "@/features/sesion/SessionProvider";
-import { THEME_BOOT_SCRIPT } from "@/lib/preferences";
 import "./globals.css";
 
 // Las fuentes viven en public/fonts y se declaran con @font-face en tokens.css.
+// Se precargan los tres pesos de Nunito: toda la interfaz usa 700, 800 y 900.
 const FONTS = [
-  "atkinson-hyperlegible-next-latin-400-normal.woff2",
-  "atkinson-hyperlegible-next-latin-700-normal.woff2",
-  "atkinson-hyperlegible-mono-latin-700-normal.woff2",
+  "nunito-latin-700-normal.woff2",
+  "nunito-latin-800-normal.woff2",
+  "nunito-latin-900-normal.woff2",
 ];
 const OG_IMAGE = "/fiado-og-1200x630.png";
 
@@ -48,17 +48,15 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#fbf5ec" },
-    { media: "(prefers-color-scheme: dark)", color: "#1a1310" },
-  ],
+  // Solo tema claro. El color de la barra del sistema es el mismo del manifiesto.
+  colorScheme: "light",
+  themeColor: "#d2440d",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="es-MX" suppressHydrationWarning>
+    <html lang="es-MX">
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
         {FONTS.map((font) => (
           <link
             key={font}

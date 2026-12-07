@@ -3,8 +3,8 @@ import { useMemo } from "react";
 
 /**
  * Dibuja el QR en el navegador a partir del texto que entrega pey, sin pedir la
- * imagen. Siempre negro sobre blanco, también en modo oscuro: así lo leen las
- * cámaras de las apps bancarias.
+ * imagen. Tinta sobre blanco, con su margen claro: así lo leen las cámaras de
+ * las apps bancarias.
  */
 export function QrCode({ value, label }: { value: string; label: string }) {
   const { size, path } = useMemo(() => {
@@ -25,10 +25,9 @@ export function QrCode({ value, label }: { value: string; label: string }) {
       aria-label={label}
       viewBox={`${-quiet} ${-quiet} ${size + quiet * 2} ${size + quiet * 2}`}
       shapeRendering="crispEdges"
-      className="aspect-square w-full rounded-radio"
-      style={{ background: "white" }}
+      className="aspect-square w-full bg-fondo"
     >
-      <path d={path} fill="black" />
+      <path d={path} className="fill-tinta" />
     </svg>
   );
 }

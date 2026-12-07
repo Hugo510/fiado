@@ -124,11 +124,12 @@ el motivo (sin el cuerpo del aviso). Las excepciones viven en la tabla bajo
 
 ### Pantallas de la app
 
-La web es móvil primero y aplica la identidad de marca de Fiado (paleta
-Paprika). Los valores viven en `web/src/app/tokens.css`, copia literal del
-paquete de marca: papel crema, tinta café, un solo color de acción y tema
-oscuro según el sistema. Las fuentes (Atkinson Hyperlegible Next y Mono) están
-en `web/public/fonts/` y se declaran con `@font-face`. Para que las imágenes al
+La web es móvil primero y aplica la identidad de bloques de Fiado: fondo
+blanco, bordes gruesos, piezas con canto que se hunden al tocarlas y un solo
+tema, claro. Los valores viven en `web/src/app/tokens.css`, copia literal del
+paquete de marca, y las piezas compartidas (botones, fila de cliente, teclado
+de montos, tarjeta del código) en `web/src/components/ui/`. La fuente es Nunito
+700, 800 y 900, en `web/public/fonts/` y declarada con `@font-face`. Para que las imágenes al
 compartir lleven dirección completa, define `NEXT_PUBLIC_SITE_URL` al compilar.
 
 | Ruta | Pantalla | Quién |
@@ -139,7 +140,7 @@ compartir lleven dirección completa, define `NEXT_PUBLIC_SITE_URL` al compilar.
 | `/cobro/?id=` | Cobro en curso: QR, solicitud al celular o link, y el resultado | Dueño y empleado |
 | `/corte/` | Corte del día: cobrado, fiado y por cobrar | Solo dueño |
 | `/excepciones/` | Bandeja "Por revisar": pagos que no saldaron ninguna nota. Se cierran con una nota | Solo dueño |
-| `/cuenta/` | Sesión, tema y sonido del aviso | Dueño y empleado |
+| `/cuenta/` | Sesión y sonido del aviso | Dueño y empleado |
 
 En el buscador de la libreta también se puede anotar de prisa: al escribir a
 quién, cuánto y qué («lupita 45 pan») aparece un botón que anota ese fiado con

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Splash } from "@/components/AppShell";
 import { Logo } from "@/components/Logo";
-import { Button } from "@/components/ui/Button";
+import { BotonPrincipal, BotonSecundario, CLASE_ENLACE, CLASE_PRINCIPAL, CLASE_SECUNDARIO, TRAZO } from "@/components/ui/botones";
 import { ErrorNote } from "@/components/ui/Feedback";
 import { Field } from "@/components/ui/Field";
 import { cx } from "@/lib/cx";
@@ -25,9 +25,9 @@ export function SignInScreen() {
   if (status === "loading" || status === "signedIn") return <Splash />;
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-4">
-      <div className="pt-safe flex flex-1 flex-col justify-center gap-6 py-6">
-        <header className="grid animate-rise gap-4">
+    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-5">
+      <div className="pt-safe flex flex-1 flex-col justify-center gap-5 py-5">
+        <header className="grid animate-rise gap-3">
           <h1>
             <Logo className="h-12" />
           </h1>
@@ -37,9 +37,7 @@ export function SignInScreen() {
         {status === "unavailable" ? (
           <div className="grid gap-2">
             <ErrorNote error={new Error("No pudimos conectar con el servicio. Revisa tu internet.")} />
-            <Button variant="secondary" onClick={() => void refresh()}>
-              Reintentar
-            </Button>
+            <BotonSecundario onClick={() => void refresh()}>Reintentar</BotonSecundario>
           </div>
         ) : authMode === "dev" ? (
           <DevSignIn />
@@ -50,7 +48,7 @@ export function SignInScreen() {
       <p className="pb-safe text-center text-nota text-tinta-suave">
         <Link
           href="/privacidad/"
-          className="inline-flex min-h-toque items-center text-etiqueta text-paprika"
+          className={CLASE_ENLACE}
         >
           Aviso de privacidad
         </Link>
@@ -76,7 +74,7 @@ function DevSignIn() {
   };
 
   return (
-    <section className="grid animate-rise gap-2" style={{ animationDelay: "80ms" }}>
+    <section className="grid animate-rise gap-3" style={{ animationDelay: "80ms" }}>
       <p className="text-nota text-tinta-suave">
         Entorno local. Elige con quién entrar; las dos cuentas son ficticias.
       </p>
@@ -87,17 +85,15 @@ function DevSignIn() {
           disabled={busy !== null}
           onClick={() => void enter(user.token)}
           className={cx(
-            "flex min-h-toque items-center gap-4 rounded-radio p-4 text-left disabled:opacity-50",
-            user.token === "dev-owner"
-              ? "bg-paprika text-sobre-paprika"
-              : "border border-renglon-fuerte bg-superficie text-tinta",
+            user.token === "dev-owner" ? CLASE_PRINCIPAL : CLASE_SECUNDARIO,
+            "justify-between text-left",
           )}
         >
-          <span className="min-w-0 flex-1">
-            <span className="block text-etiqueta">Entrar como {user.label.toLowerCase()}</span>
-            <span className="block text-nota">{user.hint}</span>
+          <span className="grid min-w-0 flex-1">
+            <span>Entrar como {user.label.toLowerCase()}</span>
+            <span className="text-nota">{user.hint}</span>
           </span>
-          <ArrowRight className="size-5 shrink-0" aria-hidden />
+          <ArrowRight className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />
         </button>
       ))}
       <ErrorNote error={error} />
@@ -140,7 +136,7 @@ function PasswordSignIn() {
   return (
     <form
       onSubmit={submit}
-      className="grid animate-rise gap-4"
+      className="grid animate-rise gap-3"
       style={{ animationDelay: "80ms" }}
       noValidate
     >
@@ -180,14 +176,13 @@ function PasswordSignIn() {
         </>
       )}
       <ErrorNote error={error} />
-      <Button
+      <BotonPrincipal
         type="submit"
-        block
         busy={busy}
         disabled={challenge ? newPassword.length < 10 : !email.includes("@") || password === ""}
       >
         {challenge ? "Guardar y entrar" : "Entrar"}
-      </Button>
+      </BotonPrincipal>
       {!challenge && (
         <p className="text-center text-nota text-tinta-suave">
           ¿No tienes cuenta? El dueño del negocio te invita con tu correo.

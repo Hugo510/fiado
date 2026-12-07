@@ -42,15 +42,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-0 top-16 z-40 grid justify-items-center gap-2 px-4"
+        className="pointer-events-none fixed inset-x-0 top-16 z-40 grid justify-items-center gap-2 px-5"
       >
         {toasts.map((toast) => (
           <p
             key={toast.id}
-            className="flex animate-rise items-center gap-2 rounded-radio border border-renglon-fuerte bg-superficie px-4 py-2 text-etiqueta text-tinta"
+            className="flex animate-rise items-center gap-2 rounded-radio border-(length:--borde-ancho) border-tinta bg-fondo px-4 py-2 text-etiqueta text-tinta"
           >
             {toast.tone === "ok" && (
-              <Check className="size-4 shrink-0 text-paprika" strokeWidth={3} aria-hidden />
+              <Check className="size-4 shrink-0 text-verde" strokeWidth={4} aria-hidden />
             )}
             {toast.text}
           </p>

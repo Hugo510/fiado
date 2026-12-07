@@ -1,24 +1,26 @@
 "use client";
 
-import { ChevronRight, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { Button } from "@/components/ui/Button";
+import { BotonPrincipal, BotonSecundario, CLASE_ENLACE, TRAZO } from "@/components/ui/botones";
+import { Buscador } from "@/components/ui/Buscador";
 import { EmptyState, ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
-import { INPUT_CLASS } from "@/components/ui/Field";
+import { CLASE_FILA, FilaCliente } from "@/components/ui/FilaCliente";
+import { Filtro } from "@/components/ui/Filtro";
 import { Money } from "@/components/ui/Money";
-import { Status } from "@/components/ui/Status";
+import { TarjetaPorCobrar } from "@/components/ui/TarjetaPorCobrar";
 import { useToast } from "@/components/ui/Toasts";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
-import { cx } from "@/lib/cx";
 import { formatCents, parsePesos } from "@/lib/money";
 import { normalizeText, parseQuickDebt } from "@/lib/quick";
 import type { Customer, Debt } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 import { NewCustomerSheet } from "./NewCustomerSheet";
+import { NewDebtSheet } from "./NewDebtSheet";
 
 type Filter = "all" | "owing" | "clear";
 const FILTERS: ReadonlyArray<readonly [Filter, string]> = [
@@ -27,39 +29,40 @@ const FILTERS: ReadonlyArray<readonly [Filter, string]> = [
   ["clear", "Al corriente"],
 ];
 
-/** Pantalla principal: quién debe y quién está al corriente. */
+/** Libreta: quién debe y quién está al corriente. Su acción es anotar un fiado. */
 export function CustomersScreen() {
-  const [adding, setAdding] = useState(false);
+  const [noting, setNoting] = useState(false);
   return (
     <AppShell
-      footer={
-        <Button
-          block
-          onClick={() => setAdding(true)}
-          icon={<Plus className="size-5" aria-hidden />}
+      floating={
+        <BotonPrincipal
+          flotante
+          onClick={() => setNoting(true)}
+          icon={<Plus className="size-5 shrink-0" strokeWidth={3.6} aria-hidden />}
         >
-          Agregar cliente
-        </Button>
+          Anotar fiado
+        </BotonPrincipal>
       }
     >
-      <Customers adding={adding} setAdding={setAdding} />
+      <Customers noting={noting} setNoting={setNoting} />
     </AppShell>
   );
 }
 
 function Customers({
-  adding,
-  setAdding,
+  noting,
+  setNoting,
 }: {
-  adding: boolean;
-  setAdding: (adding: boolean) => void;
+  noting: boolean;
+  setNoting: (noting: boolean) => void;
 }) {
-  const { api, me, isOwner } = useSession();
+  const { api, isOwner } = useSession();
   const { revision } = useMostrador();
   const router = useRouter();
   const toast = useToast();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [adding, setAdding] = useState(false);
 
   const customers = useResource(
     "customers",
@@ -73,7 +76,7 @@ function Customers({
   const [quickBusy, setQuickBusy] = useState<string | null>(null);
   const [quickError, setQuickError] = useState<unknown>(null);
 
-  // Mismo alta de fiado que el formulario; aquí los datos salen de lo escrito.
+  // Mismo alta de fiado que la hoja; aquí los datos salen de lo escrito.
   const noteQuick = async (customer: Customer) => {
     if (!quick || quickCents === null || quickBusy) return;
     setQuickBusy(customer.id);
@@ -105,103 +108,83 @@ function Customers({
     );
   }, [all, query, filter, quick?.name]);
 
-  return (
-    <>
-      <header className="grid gap-2 pb-4">
-        <p className="text-nota text-tinta-suave">{me?.store.name}</p>
-        <h1 className="text-titular">Libreta</h1>
-      </header>
+  // Acción secundaria: va al final de la lista, a la izquierda, donde el botón
+  // flotante no la tapa.
+  const addCustomer = (
+    <button type="button" onClick={() => setAdding(true)} className={CLASE_ENLACE}>
+      <Plus className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />
+      Agregar cliente
+    </button>
+  );
 
-      <section aria-label="Resumen" className="animate-rise pb-4">
+  return (
+    <div className="grid gap-3">
+      <h1 className="sr-only">Libreta</h1>
+
+      <div className="animate-rise pb-1.5">
         {isOwner ? (
-          <>
-            <p className="text-etiqueta text-tinta-suave">Por cobrar</p>
+          <TarjetaPorCobrar
+            etiqueta="Por cobrar"
+            resumen={all ? `${owing.length} de ${all.length} clientes deben` : "Cargando la libreta…"}
+          >
             {all ? (
               <Money
-                size="xl"
+                size="grande"
                 cents={owing.reduce((sum, customer) => sum + (customer.balanceCents ?? 0), 0)}
-                className="block"
               />
             ) : (
-              <p className="font-money text-monto-xl text-tinta-suave">–</p>
+              <span className="text-cifra-grande">–</span>
             )}
-          </>
+          </TarjetaPorCobrar>
         ) : (
-          <>
-            <p className="text-etiqueta text-tinta-suave">Clientes que deben</p>
-            <p className="font-money text-monto-xl">{all ? owing.length : "–"}</p>
-          </>
+          <TarjetaPorCobrar
+            etiqueta="Clientes que deben"
+            resumen={all ? `de ${all.length} en la libreta` : "Cargando la libreta…"}
+          >
+            <span className="text-cifra-grande">{all ? owing.length : "–"}</span>
+          </TarjetaPorCobrar>
         )}
-        <p className="text-nota text-tinta-suave">
-          {all
-            ? isOwner
-              ? `${owing.length} de ${all.length} clientes deben`
-              : `de ${all.length} en la libreta`
-            : "Cargando la libreta…"}
-        </p>
-      </section>
+      </div>
 
-      <div className="grid gap-2 py-4">
-        <label className="grid gap-2">
-          <span className="text-etiqueta">Buscar cliente</span>
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Nombre, o «lupita 45 pan»"
-            className={INPUT_CLASS}
-            enterKeyHint="search"
-          />
-        </label>
-        <p className="text-nota text-tinta-suave">
-          Para anotar de prisa escribe a quién, cuánto y qué: «lupita 45 pan».
-        </p>
-        {quick && quickCents !== null && all && (
-          <div className="grid animate-fade gap-2" aria-live="polite">
-            {quick.concept === "" ? (
-              <p className="text-etiqueta text-tinta">
-                Falta decir qué se lleva. Por ejemplo: «{quick.name} {quick.amountText} pan».
-              </p>
-            ) : visible.length === 0 ? (
-              <p className="text-etiqueta text-tinta">
-                Nadie en la libreta se llama «{quick.name}». Revisa el nombre.
-              </p>
-            ) : (
-              visible.slice(0, 3).map((customer) => (
-                <Button
-                  key={customer.id}
-                  variant="secondary"
-                  block
-                  busy={quickBusy === customer.id}
-                  disabled={quickBusy !== null}
-                  onClick={() => void noteQuick(customer)}
-                  className="justify-start py-2 text-left"
-                >
-                  Anotar {formatCents(quickCents)} de {quick.concept} a {customer.name}
-                </Button>
-              ))
-            )}
-            <ErrorNote error={quickError} />
-          </div>
-        )}
-        <div role="group" aria-label="Filtrar clientes" className="flex flex-wrap gap-2">
-          {FILTERS.map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={filter === value}
-              onClick={() => setFilter(value)}
-              className={cx(
-                "min-h-toque flex-1 rounded-radio border px-2 text-etiqueta",
-                filter === value
-                  ? "border-tinta border-2 text-tinta"
-                  : "border-renglon-fuerte font-normal text-tinta-suave",
-              )}
-            >
-              {label}
-            </button>
-          ))}
+      <Buscador
+        label="Buscar cliente o anotar de prisa"
+        placeholder="Busca o anota: lupita 45 pan"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+
+      {quick && quickCents !== null && all && (
+        <div className="grid animate-fade gap-2" aria-live="polite">
+          {quick.concept === "" ? (
+            <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
+              Falta decir qué se lleva. Por ejemplo: «{quick.name} {quick.amountText} pan».
+            </p>
+          ) : visible.length === 0 ? (
+            <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
+              Nadie en la libreta se llama «{quick.name}». Revisa el nombre.
+            </p>
+          ) : (
+            visible.slice(0, 3).map((customer) => (
+              <BotonSecundario
+                key={customer.id}
+                busy={quickBusy === customer.id}
+                disabled={quickBusy !== null}
+                onClick={() => void noteQuick(customer)}
+              >
+                Anotar {formatCents(quickCents)} de {quick.concept} a {customer.name}
+              </BotonSecundario>
+            ))
+          )}
+          <ErrorNote error={quickError} />
         </div>
+      )}
+
+      <div role="group" aria-label="Filtrar clientes" className="flex flex-wrap gap-2 pb-1">
+        {FILTERS.map(([value, label]) => (
+          <Filtro key={value} selected={filter === value} onClick={() => setFilter(value)}>
+            {label}
+          </Filtro>
+        ))}
       </div>
 
       {customers.loading && <ListSkeleton />}
@@ -214,7 +197,9 @@ function Customers({
         </EmptyState>
       )}
       {all && all.length > 0 && visible.length === 0 && (
-        <EmptyState title="Sin resultados">Nadie coincide con esa búsqueda o filtro.</EmptyState>
+        <EmptyState title="Sin resultados">
+          Nadie coincide con esa búsqueda o filtro. Si es nuevo, agrégalo a la libreta.
+        </EmptyState>
       )}
 
       <ul className="grid gap-2">
@@ -224,30 +209,32 @@ function Customers({
             className="animate-rise"
             style={{ animationDelay: `${Math.min(index, 8) * 35}ms` }}
           >
-            <Link
-              href={`/cliente/?id=${encodeURIComponent(customer.id)}`}
-              className="flex min-h-toque flex-wrap items-center gap-x-4 gap-y-2 rounded-radio border border-renglon bg-superficie p-4"
-            >
-              <span className="min-w-32 flex-1">
-                <span className="block break-words font-bold">{customer.name}</span>
-                <span className="block text-nota text-tinta-suave">{customer.phoneMasked}</span>
-              </span>
-              {customer.owes ? (
-                <span className="grid justify-items-end">
-                  <Status tone="debe">Debe</Status>
-                  {isOwner && customer.balanceCents !== undefined && (
-                    <Money cents={customer.balanceCents} />
-                  )}
-                </span>
-              ) : (
-                <Status tone="pagado">Al corriente</Status>
-              )}
-              <ChevronRight className="size-5 shrink-0 text-tinta" aria-hidden />
+            <Link href={`/cliente/?id=${encodeURIComponent(customer.id)}`} className={CLASE_FILA}>
+              <FilaCliente
+                name={customer.name}
+                note={customer.phoneMasked}
+                owes={customer.owes}
+                balanceCents={isOwner ? customer.balanceCents : undefined}
+              />
             </Link>
           </li>
         ))}
       </ul>
 
+      {all && <div>{addCustomer}</div>}
+
+      <NewDebtSheet
+        open={noting}
+        customer={null}
+        customers={all}
+        onClose={() => setNoting(false)}
+        onAddCustomer={() => setAdding(true)}
+        onRecorded={(debt, customer) => {
+          setNoting(false);
+          toast(`Fiado anotado: ${formatCents(debt.amountCents)} a ${customer.name}`);
+          void customers.reload();
+        }}
+      />
       <NewCustomerSheet
         open={adding}
         onClose={() => setAdding(false)}
@@ -257,6 +244,6 @@ function Customers({
           router.push(`/cliente/?id=${encodeURIComponent(customer.id)}`);
         }}
       />
-    </>
+    </div>
   );
 }

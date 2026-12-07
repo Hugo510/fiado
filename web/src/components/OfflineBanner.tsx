@@ -11,7 +11,7 @@ export function OfflineBanner() {
     <div
       role="status"
       aria-live="polite"
-      className="pt-safe sticky top-0 z-40 animate-fade border-b border-renglon bg-papel px-4 pb-2 text-nota text-tinta"
+      className="pt-safe sticky top-0 z-40 animate-fade border-b-(length:--borde-ancho) border-amarillo bg-amarillo-tenue px-5 pb-2 text-nota text-tinta"
     >
       <p>
         <strong>Sin conexión.</strong> Puedes ver la pantalla, pero no anotar fiados ni cobrar hasta

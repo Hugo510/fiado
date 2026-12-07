@@ -4,9 +4,10 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
+import { BotonCuadrado, CLASE_ENLACE, TRAZO } from "@/components/ui/botones";
 import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
-import { Status } from "@/components/ui/Status";
+import { PastillaEstado } from "@/components/ui/PastillaEstado";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { clockTime, isoDay, longDay, shiftIsoDay } from "@/lib/time";
@@ -14,7 +15,7 @@ import type { Channel, DaySummary } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
 const CHANNEL_LABEL: Record<Channel, string> = {
-  QR: "QR en mostrador",
+  QR: "Código en mostrador",
   PUSH: "Solicitud al celular",
   LINK: "Link de pago",
 };
@@ -42,29 +43,22 @@ function Summary() {
 
   return (
     <>
-      <h1 className="pb-4 text-titular">Corte</h1>
+      <h1 className="pb-3 text-titular">Corte</h1>
 
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => setDay(shiftIsoDay(shown, -1))}
-          className="inline-flex min-h-toque items-center gap-2 text-etiqueta text-paprika"
-        >
-          <ChevronLeft className="size-5" aria-hidden />
-          Antes
-        </button>
-        <p className="text-center font-bold first-letter:uppercase" aria-live="polite">
+      <div className="flex items-center justify-between gap-3">
+        <BotonCuadrado label="Ver el día anterior" onClick={() => setDay(shiftIsoDay(shown, -1))}>
+          <ChevronLeft className="size-5" strokeWidth={3.2} aria-hidden />
+        </BotonCuadrado>
+        <p className="text-center text-subtitulo first-letter:uppercase" aria-live="polite">
           {data?.isToday ? "Hoy" : longDay(shown)}
         </p>
-        <button
-          type="button"
+        <BotonCuadrado
+          label="Ver el día siguiente"
           onClick={() => setDay(shiftIsoDay(shown, 1))}
           disabled={!data || data.isToday}
-          className="inline-flex min-h-toque items-center gap-2 text-etiqueta text-paprika disabled:text-tinta-suave disabled:opacity-50"
         >
-          Después
-          <ChevronRight className="size-5" aria-hidden />
-        </button>
+          <ChevronRight className="size-5" strokeWidth={3.2} aria-hidden />
+        </BotonCuadrado>
       </div>
 
       {summary.loading && (
@@ -77,12 +71,12 @@ function Summary() {
       )}
 
       {data && (
-        <div key={data.date} className="grid animate-rise gap-4 pt-4">
+        <div key={data.date} className="grid animate-rise gap-3 pt-5">
           <section className="grid">
             <p className="text-etiqueta text-tinta-suave">
               {data.isToday ? "Cobrado hoy" : "Cobrado ese día"}
             </p>
-            <Money size="xl" cents={data.collectedCents} />
+            <Money size="grande" acento cents={data.collectedCents} />
             <p className="text-nota text-tinta-suave">
               {data.collectedCount === 1 ? "1 pago" : `${data.collectedCount} pagos`}
             </p>
@@ -104,12 +98,12 @@ function Summary() {
           </div>
 
           {(data.exceptionCount > 0 || data.openExceptions > 0) && (
-            <div className="grid gap-2 rounded-radio border border-renglon-fuerte bg-superficie p-4">
-              <p className="flex flex-wrap items-baseline gap-2">
+            <div className="grid justify-items-start gap-2 rounded-radio border-(length:--borde-ancho) border-amarillo bg-amarillo-tenue p-3">
+              <p className="flex flex-wrap items-center gap-2">
                 {data.openExceptions > 0 ? (
-                  <Status tone="pendiente">Por revisar</Status>
+                  <span className="text-etiqueta font-black">Por revisar</span>
                 ) : (
-                  <Status tone="pagado">Revisado</Status>
+                  <PastillaEstado tono="corriente">Revisado</PastillaEstado>
                 )}
                 {data.exceptionCount > 0 && <Money cents={data.exceptionCents} />}
               </p>
@@ -121,16 +115,13 @@ function Summary() {
                   El dinero ya está en tu cuenta.
                 </p>
               )}
-              <Link
-                href="/excepciones/"
-                className="inline-flex min-h-toque items-center gap-2 text-etiqueta text-paprika"
-              >
+              <Link href="/excepciones/" className={`${CLASE_ENLACE} text-tinta underline`}>
                 {data.openExceptions === 0
                   ? "Ver casos resueltos"
                   : data.openExceptions === 1
                     ? "Revisar 1 caso"
                     : `Revisar ${data.openExceptions} casos`}
-                <ChevronRight className="size-5" aria-hidden />
+                <ChevronRight className="size-5" strokeWidth={TRAZO} aria-hidden />
               </Link>
             </div>
           )}
@@ -144,20 +135,20 @@ function Summary() {
                 Cuando un cliente pague, aparecerá aquí con su hora.
               </EmptyState>
             ) : (
-              <ul className="divide-y divide-renglon rounded-radio border border-renglon bg-superficie">
+              <ul className="divide-y-(length:--borde-ancho) divide-borde rounded-radio border-(length:--borde-ancho) border-borde">
                 {data.payments.map((payment) => (
-                  <li key={payment.transactionId} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4">
-                    <span className="min-w-32 flex-1">
-                      <span className="block break-words font-bold">
+                  <li key={payment.transactionId} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
+                    <span className="grid min-w-32 flex-1">
+                      <span className="text-nombre break-words">
                         {payment.customerName ?? "Pago sin nota"}
                       </span>
-                      <span className="block text-nota text-tinta-suave">
+                      <span className="text-nota text-tinta-suave">
                         {clockTime(payment.paidAt)} · {CHANNEL_LABEL[payment.channel]}
                       </span>
                     </span>
-                    <span className="grid justify-items-end">
+                    <span className="grid justify-items-end gap-1">
                       <Money cents={payment.amountCents} />
-                      {!payment.settled && <Status tone="neutral">No saldó nota</Status>}
+                      {!payment.settled && <PastillaEstado tono="espera">No saldó nota</PastillaEstado>}
                     </span>
                   </li>
                 ))}
@@ -172,9 +163,9 @@ function Summary() {
 
 function Tile({ label, cents, note }: { label: string; cents: number; note: string }) {
   return (
-    <section className="grid min-w-32 flex-1 rounded-radio border border-renglon bg-superficie p-4">
+    <section className="grid min-w-32 flex-1 rounded-radio border-(length:--borde-ancho) border-borde p-3">
       <p className="text-etiqueta text-tinta-suave">{label}</p>
-      <Money cents={cents} />
+      <Money cents={cents} className="text-titular" />
       <p className="text-nota text-tinta-suave">{note}</p>
     </section>
   );
