@@ -106,14 +106,38 @@ npm run emit -- malformed                 # firmado pero sin codiQrId: responde 
 npm run emit -- invalid-signature         # firmado con otro secreto: responde 401
 ```
 
-Para reproducir un caso sobre un cobro creado desde la API, pasa su referencia
-de pey (el atributo `peyReference` del cobro en la tabla):
-`npm run emit -- second-payment --reference <peyReference>`.
+Para reproducir un caso sobre un cobro creado desde la aplicación, pasa su id
+(el que aparece en la dirección de la pantalla de cobro, `/cobro/?id=<id>`):
+
+```bash
+npm run emit -- normal --charge <id>            # el cliente paga: la pantalla pasa a "¡Pagado!"
+npm run emit -- second-payment --charge <id>    # paga dos veces el mismo cobro
+npm run emit -- wrong-amount --charge <id>      # paga un peso de más
+```
 
 Un evento con firma válida que no se puede interpretar responde 200, porque
 reintentarlo no lo arreglaría: se guarda la entrega y se abre una excepción con
 el motivo (sin el cuerpo del aviso). Las excepciones viven en la tabla bajo
 `PK = STORE#<STORE_ID>` y `SK` que empieza con `EXC#`.
+
+### Pantallas de la app
+
+La web es móvil primero y sigue la dirección visual "Libreta cálida" (papel
+claro, verde azulado, acento ámbar, modo claro y oscuro).
+
+| Ruta | Pantalla | Quién |
+| --- | --- | --- |
+| `/entrar/` | Inicio de sesión. En local se elige entre dos usuarios ficticios; en AWS pide correo y contraseña de Cognito | Público |
+| `/` | Libreta: clientes, búsqueda y filtros | Dueño y empleado |
+| `/cliente/?id=` | Cuenta del cliente: anotar fiado, elegir notas y cobrar | Dueño y empleado; solo el dueño cancela notas |
+| `/cobro/?id=` | Cobro en curso: QR, solicitud al celular o link, y el resultado | Dueño y empleado |
+| `/corte/` | Corte del día: cobrado, fiado y por cobrar | Solo dueño |
+| `/cuenta/` | Sesión, tema y sonido del aviso | Dueño y empleado |
+
+El empleado no ve saldos ni montos acumulados; la API tampoco se los envía.
+Con la sesión abierta, cualquier pantalla muestra el aviso de mostrador cuando
+entra un pago. El inicio de sesión con Cognito se probará al desplegar; en
+local se usa la identidad de desarrollo.
 
 ### API del fiado
 

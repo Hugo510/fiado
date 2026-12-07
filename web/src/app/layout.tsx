@@ -1,6 +1,12 @@
 import type { Metadata, Viewport } from "next";
+import "@fontsource-variable/plus-jakarta-sans";
+import "@fontsource-variable/fraunces";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { ServiceWorker } from "@/components/ServiceWorker";
+import { ToastProvider } from "@/components/ui/Toasts";
+import { MostradorProvider } from "@/features/mostrador/MostradorProvider";
+import { SessionProvider } from "@/features/sesion/SessionProvider";
+import { THEME_BOOT_SCRIPT } from "@/lib/preferences";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -19,15 +25,27 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#0f766e",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#fbf7ef" },
+    { media: "(prefers-color-scheme: dark)", color: "#0f1715" },
+  ],
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="es-MX">
+    <html lang="es-MX" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+      </head>
       <body>
-        <OfflineBanner />
-        {children}
+        <SessionProvider>
+          <ToastProvider>
+            <MostradorProvider>
+              <OfflineBanner />
+              {children}
+            </MostradorProvider>
+          </ToastProvider>
+        </SessionProvider>
         <ServiceWorker />
       </body>
     </html>

@@ -215,17 +215,47 @@ def send(delivery: Delivery, url: str, secret_format: SecretFormat = DEFAULT_SEC
     return Sent(delivery.note, delivery.webhook_id, status, text)
 
 
+def charge_target(charge_id: str) -> tuple[str, str, int] | None:
+    """Referencia de pey, tipo de evento y monto de un cobro guardado en la tabla local."""
+    import boto3
+
+    item = (
+        boto3.client("dynamodb")
+        .get_item(
+            TableName=os.environ["TABLE_NAME"],
+            Key={
+                "PK": {"S": f"STORE#{os.environ['STORE_ID']}"},
+                "SK": {"S": f"CHARGE#{charge_id}"},
+            },
+            ConsistentRead=True,
+        )
+        .get("Item")
+    )
+    if not item or "peyReference" not in item:
+        return None
+    event = {"QR": "qr", "PUSH": "pn", "LINK": "link"}[item["channel"]["S"]]
+    return item["peyReference"]["S"], event, int(item["amountCents"]["N"])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Emite webhooks firmados contra la API local.")
     parser.add_argument("case", choices=CASES)
     parser.add_argument("--event", choices=EVENTS, default="qr")
     parser.add_argument("--reference", help="Cobro existente en el simulador")
+    parser.add_argument(
+        "--charge", help="Id de un cobro creado desde la aplicación: usa su referencia y monto"
+    )
     parser.add_argument("--amount-cents", type=int, default=DEFAULT_AMOUNT_CENTS)
     parser.add_argument("--url", help="Por defecto, la API local")
     arguments = parser.parse_args()
 
     load_env()
     require_local()
+    if arguments.charge:
+        found = charge_target(arguments.charge)
+        if found is None:
+            raise SystemExit(f"No existe el cobro {arguments.charge} o aún no tiene referencia.")
+        arguments.reference, arguments.event, arguments.amount_cents = found
     port = os.environ.get("LOCAL_API_PORT", "8787")
     url = arguments.url or f"http://localhost:{port}/webhooks/pey"
     simulator = SimulatedPeyGateway(

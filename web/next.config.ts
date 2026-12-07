@@ -10,7 +10,14 @@ const nextConfig: NextConfig = {
   output: "export",
   trailingSlash: true,
   images: { unoptimized: true },
+  devIndicators: false,
   env: { NEXT_PUBLIC_BUILD_ID: buildId },
+  // Tailwind 4 con el cargador de Turbopack, como indica la guía de Next.js.
+  turbopack: {
+    rules: {
+      "*.css": { loaders: ["@tailwindcss/turbopack"] },
+    },
+  },
 };
 
 export default nextConfig;
