@@ -23,15 +23,21 @@ from pathlib import Path
 from fiado.application.charges import Charges, ChargeSettings
 from fiado.application.customers import Customers
 from fiado.application.exceptions import Exceptions
+from fiado.application.links import Links
 from fiado.application.ports import Ledger, PeyGateway
+from fiado.application.public_account import PublicAccess
+from fiado.application.rate_limits import RateLimiter
 from fiado.application.receipts import Receipts
 from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
-from fiado.application.summary import Summaries, business_zone
+from fiado.application.settings import Settings
+from fiado.application.summary import DEFAULT_TIMEZONE, Summaries, business_zone
 from fiado.application.verify_payment import VerifyPeyPayment
 from fiado.domain.charges import DEFAULT_MIN_PARTIAL_CENTS
 from fiado.domain.ids import time_ordered_id
+from fiado.domain.links import LinkSigner
 from fiado.domain.receipts import new_folio
+from fiado.domain.settings import StoreSettings
 
 PAYMENTS_MODE_VARIABLE = "FIADO_PAYMENTS_MODE"
 
@@ -126,6 +132,52 @@ def store_name() -> str:
     return os.environ.get("STORE_NAME") or "Mi negocio"
 
 
+def link_key() -> Callable[[], str]:
+    """Llave con la que se firman los enlaces de Mi cuenta y de comprobantes."""
+    return _secret("LINK_KEY_SECRET_ID", "LINK_SIGNING_KEY")
+
+
+@cache
+def _link_key() -> Callable[[], str]:
+    return link_key()
+
+
+def link_signer() -> LinkSigner:
+    # La llave se lee al usarla (con su propia caché): si aún no se cargó, la
+    # ruta responde "no está listo" en vez de romper el arranque.
+    return LinkSigner(key=_link_key()(), store_id=os.environ["STORE_ID"])
+
+
+def _default_settings() -> StoreSettings:
+    """Valores de la instalación; lo guardado en Ajustes manda sobre ellos."""
+    return StoreSettings(
+        store_name=store_name(),
+        timezone=os.environ.get("STORE_TIMEZONE", "").strip() or DEFAULT_TIMEZONE,
+        min_partial_cents=min_partial_cents(),
+    )
+
+
+@cache
+def settings() -> Settings:
+    return Settings(ledger=ledger(), defaults=_default_settings)
+
+
+@cache
+def links() -> Links:
+    return Links(ledger=ledger(), signer=link_signer, settings=settings(), clock=_clock)
+
+
+@cache
+def public_access() -> PublicAccess:
+    return PublicAccess(
+        ledger=ledger(),
+        signer=link_signer,
+        settings=settings(),
+        limiter=RateLimiter(ledger=ledger(), clock=_clock),
+        clock=_clock,
+    )
+
+
 def api_key_id() -> str | None:
     """Identificador (no secreto) de la llave de pey de esta instalación.
 
@@ -196,7 +248,10 @@ def exceptions() -> Exceptions:
 
 
 def min_partial_cents() -> int:
-    """Abono mínimo en centavos. `MIN_PARTIAL_CENTS`; por defecto $10.00."""
+    """Abono mínimo de la instalación. `MIN_PARTIAL_CENTS`; por defecto $10.00.
+
+    El dueño puede cambiarlo en Ajustes; el vigente sale de `settings()`.
+    """
     configured = os.environ.get("MIN_PARTIAL_CENTS", "").strip()
     if not configured:
         return DEFAULT_MIN_PARTIAL_CENTS
@@ -216,7 +271,7 @@ def charges() -> Charges:
             store_id=os.environ["STORE_ID"],
             bank_account_id=bank_account_id(),
             web_url=os.environ.get("WEB_URL") or None,
-            min_partial_cents=min_partial_cents(),
+            min_partial_cents=settings().min_partial_cents,
         ),
         clock=_clock,
         new_id=_new_id,
@@ -258,5 +313,9 @@ def reset() -> None:
         summaries,
         receipts,
         exceptions,
+        settings,
+        links,
+        public_access,
+        _link_key,
     ):
         factory.cache_clear()

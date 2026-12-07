@@ -16,6 +16,7 @@ from aws_lambda_powertools.event_handler import APIGatewayHttpResolver, Response
 
 from fiado.application.ports import PaymentGatewayError
 from fiado.domain.errors import Conflict, DomainError, Forbidden, NotFound, ValidationError
+from fiado.domain.receipts import Receipt
 from fiado.domain.roles import Actor, Role
 from fiado.entrypoints import bootstrap, presenters
 from fiado.infrastructure.secrets import SecretNotConfigured
@@ -108,7 +109,7 @@ def me() -> Response:
             "store": {
                 "id": os.environ["STORE_ID"],
                 "name": bootstrap.store_name(),
-                "minPartialCents": bootstrap.min_partial_cents(),
+                "minPartialCents": bootstrap.settings().min_partial_cents(),
             },
         }
     )
@@ -244,14 +245,74 @@ def find_receipt() -> Response:
         logger.info("receipt_lookup", extra={"found": False, "by": actor.user_id})
         raise
     logger.info("receipt_lookup", extra={"found": True, "by": actor.user_id})
-    return _json({"receipt": presenters.receipt(found, bootstrap.store_name())})
+    return _json({"receipt": _shareable(found)})
 
 
 @app.get("/api/receipts/<receipt_id>")
 def get_receipt(receipt_id: str) -> Response:
     current_actor()
-    found = bootstrap.receipts().get(receipt_id)
-    return _json({"receipt": presenters.receipt(found, bootstrap.store_name())})
+    return _json({"receipt": _shareable(bootstrap.receipts().get(receipt_id))})
+
+
+def _shareable(found: Receipt) -> dict[str, Any]:
+    """El comprobante con el token de su enlace público, para compartirlo."""
+    token = bootstrap.links().receipt_token(found.id)
+    return presenters.receipt(found, bootstrap.store_name(), token)
+
+
+@app.get("/api/customers/<customer_id>/link")
+def share_link(customer_id: str) -> Response:
+    """El enlace de Mi cuenta del cliente, para compartirlo. Nunca se registra."""
+    actor = current_actor()
+    link = bootstrap.links().share(customer_id)
+    logger.info("link_shared", extra={"customer_id": link.customer.id, "by": actor.user_id})
+    return _json({"link": presenters.account_link(link)})
+
+
+@app.post("/api/customers/<customer_id>/link/rotate")
+def rotate_link(customer_id: str) -> Response:
+    actor = current_actor()
+    link = bootstrap.links().rotate(customer_id)
+    logger.info("link_rotated", extra={"customer_id": link.customer.id, "by": actor.user_id})
+    return _json({"link": presenters.account_link(link)})
+
+
+@app.put("/api/customers/<customer_id>/link")
+def set_link_state(customer_id: str) -> Response:
+    actor = current_actor()
+    link = bootstrap.links().set_enabled(customer_id, _body().get("enabled"))
+    logger.info(
+        "link_state_changed",
+        extra={"customer_id": link.customer.id, "enabled": link.enabled, "by": actor.user_id},
+    )
+    return _json({"link": presenters.account_link(link)})
+
+
+@app.get("/api/settings")
+def get_settings() -> Response:
+    """Ajustes del negocio. Solo del dueño."""
+    actor = current_actor()
+    return _json({"settings": presenters.settings(bootstrap.settings().view(actor))})
+
+
+@app.put("/api/settings")
+def put_settings() -> Response:
+    actor = current_actor()
+    body = _body()
+    updated = bootstrap.settings().update(
+        actor,
+        public_account_enabled=body.get("publicAccountEnabled"),
+        min_partial_cents=body.get("minPartialCents"),
+    )
+    logger.info(
+        "settings_changed",
+        extra={
+            "public_account_enabled": updated.public_account_enabled,
+            "min_partial_cents": updated.min_partial_cents,
+            "by": actor.user_id,
+        },
+    )
+    return _json({"settings": presenters.settings(updated)})
 
 
 @app.get("/api/summary")

@@ -20,6 +20,13 @@ class Customer:
     """Suma de lo que falta de sus notas. Cambia en la misma transacción que ellas."""
     reserved_cents: int = 0
     """Suma de lo apartado por sus cobros pendientes."""
+    link_version: int = 1
+    """Versión de su enlace de Mi cuenta. Subirla anula los enlaces anteriores."""
+    link_enabled: bool = True
+    link_shared_at: int | None = None
+    """Última vez que la tienda pidió el enlace para compartirlo."""
+    link_last_seen_day: str | None = None
+    """Último día (ISO, zona del negocio) en que el enlace se abrió."""
 
     @property
     def owes(self) -> bool:

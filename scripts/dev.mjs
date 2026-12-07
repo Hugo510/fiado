@@ -8,7 +8,14 @@
 //
 // Opciones: --no-web (solo API), --no-docker (DynamoDB Local ya está en marcha).
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { ROOT, SERVICES, findPython, pythonEnv } from "./python.mjs";
@@ -60,7 +67,15 @@ if (!existsSync(ENV_FILE)) {
   copyFileSync(path.join(ROOT, ".env.example"), ENV_FILE);
   log("Creé .env.local a partir de .env.example (modo simulador).");
 }
-const env = readEnv(ENV_FILE);
+let env = readEnv(ENV_FILE);
+// Un .env.local anterior a Mi cuenta no trae la llave de enlaces: se agrega la
+// ficticia de .env.example, que solo sirve en local.
+if (!env.LINK_SIGNING_KEY) {
+  const example = readEnv(path.join(ROOT, ".env.example")).LINK_SIGNING_KEY;
+  appendFileSync(ENV_FILE, `\n# Llave ficticia para firmar enlaces en local.\nLINK_SIGNING_KEY=${example}\n`);
+  log("Agregué LINK_SIGNING_KEY (valor ficticio) a .env.local.");
+  env = readEnv(ENV_FILE);
+}
 if (env.FIADO_ENV !== "local") fail("FIADO_ENV debe ser 'local' en .env.local.");
 const apiPort = Number(env.LOCAL_API_PORT || 8787);
 const webPort = Number(env.LOCAL_WEB_PORT || 3000);

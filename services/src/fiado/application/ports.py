@@ -10,6 +10,7 @@ from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt
 from fiado.domain.payments import PaymentNotification
 from fiado.domain.receipts import Receipt
+from fiado.domain.settings import StoreSettings
 from fiado.domain.settlement import ExceptionReason
 
 __all__ = ["ExceptionReason"]  # se define en el dominio; aquí solo se reexporta
@@ -331,7 +332,29 @@ class Ledger(Protocol):
     condicional. Si la condición no se cumple lanza `fiado.domain.errors.Conflict`.
     """
 
+    def get_settings(self, defaults: StoreSettings) -> StoreSettings:
+        """La configuración guardada sobre los valores de la instalación."""
+
+    def put_settings(self, settings: StoreSettings) -> None: ...
+
     def add_customer(self, customer: Customer) -> None: ...
+
+    def rotate_link(self, customer_id: str, *, at: int) -> Customer:
+        """Sube la versión del enlace: los anteriores dejan de servir. Cuenta como compartir."""
+
+    def set_link_enabled(self, customer_id: str, enabled: bool) -> Customer: ...
+
+    def mark_link_shared(self, customer_id: str, *, at: int) -> None:
+        """La tienda pidió el enlace para compartirlo: revive uno caducado por desuso."""
+
+    def mark_link_seen(self, customer_id: str, *, day: str) -> None:
+        """El enlace se abrió hoy. Escribe como mucho una vez al día."""
+
+    def count_hit(self, subject: str, action: str, *, window_start: int, expires_at: int) -> int:
+        """Suma una llamada al contador de esa ventana y devuelve cuántas van.
+
+        El contador caduca solo cuando la ventana se cierra.
+        """
 
     def get_customer(self, customer_id: str) -> Customer | None: ...
 

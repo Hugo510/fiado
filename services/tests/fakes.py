@@ -36,6 +36,7 @@ from fiado.domain.debts import Debt
 from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.invariants import balance_violations
 from fiado.domain.receipts import FOLIO_ALPHABET, Receipt, new_folio
+from fiado.domain.settings import StoreSettings
 from fiado.infrastructure.webhook_verifier import (
     DEFAULT_SECRET_FORMAT,
     SecretFormat,
@@ -73,6 +74,10 @@ class InMemoryLedger:
         self.events: list[CounterEvent] = []
         self.receipts: dict[str, Receipt] = {}
         self.exception_records: dict[str, ExceptionRecord] = {}
+        self.settings: StoreSettings | None = None
+        self.hits: dict[tuple[str, str, int], int] = {}
+        self.link_seen_writes = 0
+        self.reads = 0
 
     def list_pending_charges(
         self, *, valid_until_at_most: int | None = None, limit: int | None = None
@@ -147,7 +152,40 @@ class InMemoryLedger:
     def add_customer(self, customer: Customer) -> None:
         self.customers[customer.id] = customer
 
+    def get_settings(self, defaults: StoreSettings) -> StoreSettings:
+        return self.settings or defaults
+
+    def put_settings(self, settings: StoreSettings) -> None:
+        self.settings = settings
+
+    def _change_customer(self, customer_id: str, **changes: Any) -> Customer:
+        if customer_id not in self.customers:
+            raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND")
+        self.customers[customer_id] = replace(self.customers[customer_id], **changes)
+        return self.customers[customer_id]
+
+    def rotate_link(self, customer_id: str, *, at: int) -> Customer:
+        current = self.customers.get(customer_id)
+        version = (current.link_version if current else 0) + 1
+        return self._change_customer(customer_id, link_version=version, link_shared_at=at)
+
+    def set_link_enabled(self, customer_id: str, enabled: bool) -> Customer:
+        return self._change_customer(customer_id, link_enabled=enabled)
+
+    def mark_link_shared(self, customer_id: str, *, at: int) -> None:
+        self._change_customer(customer_id, link_shared_at=at)
+
+    def mark_link_seen(self, customer_id: str, *, day: str) -> None:
+        self.link_seen_writes += 1
+        self._change_customer(customer_id, link_last_seen_day=day)
+
+    def count_hit(self, subject: str, action: str, *, window_start: int, expires_at: int) -> int:
+        key = (subject, action, window_start)
+        self.hits[key] = self.hits.get(key, 0) + 1
+        return self.hits[key]
+
     def get_customer(self, customer_id: str) -> Customer | None:
+        self.reads += 1
         return self.customers.get(customer_id)
 
     def list_customers(self) -> Sequence[Customer]:
@@ -461,3 +499,8 @@ class FakePeyGateway:
     def get_payment_link(self, payment_link_id: str):
         self.calls.append(("link", payment_link_id, None))
         return self._links[payment_link_id]
+
+
+def tampered(token: str) -> str:
+    """El mismo token con la firma alterada en su último carácter."""
+    return token[:-1] + ("B" if token.endswith("A") else "A")

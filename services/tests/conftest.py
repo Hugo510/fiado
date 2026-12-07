@@ -35,6 +35,7 @@ def local_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> dict[str, str]:
         "AWS_ACCESS_KEY_ID": "local",
         "AWS_SECRET_ACCESS_KEY": "local",
         "PEY_WEBHOOK_SECRET": FAKE_WEBHOOK_SECRET,
+        "LINK_SIGNING_KEY": "llave-ficticia-de-enlaces-para-las-pruebas-0001",
         "PEY_SIMULATOR_STATE": str(tmp_path / "pey-simulator.json"),
     }
     for name, value in values.items():

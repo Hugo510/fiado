@@ -43,8 +43,8 @@ class ChargeSettings:
     bank_account_id: Callable[[], str | None]
     web_url: str | None = None
     """Dirección HTTPS del sitio, a donde vuelve el cliente tras pagar un link."""
-    min_partial_cents: int = DEFAULT_MIN_PARTIAL_CENTS
-    """Abono mínimo. Cobrar todo lo disponible no tiene mínimo."""
+    min_partial_cents: Callable[[], int] = lambda: DEFAULT_MIN_PARTIAL_CENTS
+    """Abono mínimo vigente. Cobrar todo lo disponible no tiene mínimo."""
 
 
 class Charges:
@@ -221,7 +221,7 @@ class Charges:
             amount_cents,
             customer=customer,
             channel=channel,
-            min_partial_cents=self._settings.min_partial_cents,
+            min_partial_cents=self._settings.min_partial_cents(),
         )
         debts = self._ledger.list_open_debts(customer.id)
         return customer, debts, split_oldest_first(debts, amount)

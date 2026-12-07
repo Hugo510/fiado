@@ -16,8 +16,16 @@
   "GET /api/customers/{id}/receipts": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/receipts": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/receipts/{id}": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "GET /api/customers/{id}/link": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "POST /api/customers/{id}/link/rotate": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "PUT /api/customers/{id}/link": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "GET /api/settings": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "PUT /api/settings": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/summary": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/exceptions": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "POST /api/exceptions/{id}/resolve": { "handler": "fiado.entrypoints.api.handler", "auth": true },
-  "GET /api/events": { "handler": "fiado.entrypoints.api.handler", "auth": true }
+  "GET /api/events": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "GET /public/account": { "handler": "fiado.entrypoints.public.handler", "auth": false },
+  "GET /public/receipts/{id}": { "handler": "fiado.entrypoints.public.handler", "auth": false },
+  "GET /public/receipt": { "handler": "fiado.entrypoints.public.handler", "auth": false }
 }

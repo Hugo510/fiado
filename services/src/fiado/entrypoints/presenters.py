@@ -9,13 +9,16 @@ from typing import Any
 
 from fiado.application.customers import CustomerDebts
 from fiado.application.exceptions import ExceptionTray, ExceptionView
+from fiado.application.links import AccountLink
 from fiado.application.ports import CounterEvent, ReceiptPage
+from fiado.application.public_account import OwnReceipt, PublicAccount, VerifiedReceipt
 from fiado.application.summary import DaySummary
 from fiado.domain.charges import Charge
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt
 from fiado.domain.receipts import Receipt
 from fiado.domain.roles import Actor
+from fiado.domain.settings import StoreSettings
 
 
 def customer(item: Customer, actor: Actor) -> dict[str, Any]:
@@ -95,9 +98,10 @@ def event(item: CounterEvent) -> dict[str, Any]:
     }
 
 
-def receipt(item: Receipt, store_name: str) -> dict[str, Any]:
+def receipt(item: Receipt, store_name: str, share_token: str | None = None) -> dict[str, Any]:
     """El comprobante como lo ve la tienda: con las notas y el saldo que queda."""
     return {
+        "shareToken": share_token,
         "id": item.id,
         "folio": item.folio,
         "storeName": store_name,
@@ -125,6 +129,107 @@ def receipt_page(item: ReceiptPage, store_name: str) -> dict[str, Any]:
     return {
         "receipts": [receipt(each, store_name) for each in item.receipts],
         "nextCursor": item.next_cursor,
+    }
+
+
+def account_link(item: AccountLink) -> dict[str, Any]:
+    """El enlace de Mi cuenta para compartir. El sitio arma la dirección completa."""
+    return {
+        "token": item.token,
+        "path": f"/mi-cuenta/#t={item.token}",
+        "enabled": item.enabled,
+        "publicAccountEnabled": item.public_account_enabled,
+    }
+
+
+def settings(item: StoreSettings) -> dict[str, Any]:
+    return {
+        "storeName": item.store_name,
+        "timezone": item.timezone,
+        "publicAccountEnabled": item.public_account_enabled,
+        "minPartialCents": item.min_partial_cents,
+        "linkIdleDays": item.link_idle_days,
+    }
+
+
+def public_account(item: PublicAccount) -> dict[str, Any]:
+    """Mi cuenta: solo lo del cliente. Sin celular completo, sin quién anotó, sin ids ajenos."""
+    return {
+        "store": {"name": item.store_name},
+        "customer": {
+            "firstName": item.customer.first_name,
+            "phoneLast4": item.customer.phone[-4:],
+            "balanceCents": item.customer.balance_cents,
+            "reservedCents": item.customer.reserved_cents,
+            "availableCents": item.customer.available_cents,
+        },
+        "debts": [
+            {
+                "id": each.id,
+                "concept": each.concept,
+                "createdAt": each.created_at,
+                "amountCents": each.amount_cents,
+                "remainingCents": each.remaining_cents,
+            }
+            for each in item.debts
+        ],
+        "pendingCharges": [
+            {
+                "id": each.id,
+                "amountCents": each.amount_cents,
+                "channel": each.channel.value,
+                "kind": each.kind.value,
+                "validUntil": each.valid_until,
+            }
+            for each in item.pending_charges
+        ],
+        "receipts": [
+            {
+                "id": each.id,
+                "folio": each.folio,
+                "amountCents": each.amount_cents,
+                "issuedAt": each.issued_at,
+                "kind": each.kind.value,
+                "origin": each.origin.value,
+                "late": each.late,
+            }
+            for each in item.receipts
+        ],
+    }
+
+
+def own_receipt(item: OwnReceipt) -> dict[str, Any]:
+    """El comprobante completo, como lo ve su cliente en Mi cuenta."""
+    found = item.receipt
+    return {
+        "id": found.id,
+        "folio": found.folio,
+        "storeName": item.store_name,
+        "customerFirstName": found.customer_first_name,
+        "amountCents": found.amount_cents,
+        "issuedAt": found.issued_at,
+        "channel": found.channel.value,
+        "origin": found.origin.value,
+        "kind": found.kind.value,
+        "late": found.late,
+        "lines": [{"concept": line.concept, "cents": line.cents} for line in found.lines],
+        "balanceAfterCents": found.balance_after_cents,
+        "trackingKey": found.tracking_key,
+        "shareToken": item.share_token,
+    }
+
+
+def verified_receipt(item: VerifiedReceipt) -> dict[str, Any]:
+    """Comprobación pública: lo mínimo. Nunca las notas ni el saldo."""
+    found = item.receipt
+    return {
+        "folio": found.folio,
+        "issuedAt": found.issued_at,
+        "amountCents": found.amount_cents,
+        "storeName": item.store_name,
+        "customerFirstName": found.customer_first_name,
+        "channel": found.channel.value,
+        "late": found.late,
     }
 
 

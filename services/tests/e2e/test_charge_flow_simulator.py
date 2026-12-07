@@ -72,7 +72,14 @@ def test_las_rutas_locales_responden_y_las_protegidas_piden_usuario(api) -> None
     assert _get(f"{api}/no-existe")[0] == 404
     routes = load_routes()
     public = {key for key, route in routes.items() if not route["auth"]}
-    assert public == {"GET /health", "POST /webhooks/pey"}, "todo lo demás exige usuario"
+    # Sin usuario solo van la salud, el webhook (firma) y /public (token del enlace).
+    assert {key for key in public if "/public/" not in key} == {"GET /health", "POST /webhooks/pey"}
+    for key, route in routes.items():
+        path = key.split(" ")[1]
+        if path.startswith("/public/"):
+            assert key in public and route["handler"] == "fiado.entrypoints.public.handler"
+        else:
+            assert route["handler"] != "fiado.entrypoints.public.handler", key
     assert all(key.split(" ")[1].startswith("/api/") for key in set(routes) - public)
 
 

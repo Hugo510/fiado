@@ -7,6 +7,7 @@ en una transacción con condiciones, de modo que nada cambia de estado dos veces
 import base64
 import binascii
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -27,6 +28,7 @@ from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.ids import id_floor
 from fiado.domain.payments import Channel
 from fiado.domain.receipts import Receipt
+from fiado.domain.settings import StoreSettings
 from fiado.infrastructure.dynamodb_payment_inbox import TTL_ATTRIBUTE, _cancellation_codes
 from fiado.infrastructure.dynamodb_receipts import (
     FOLIO_PREFIX,
@@ -43,6 +45,7 @@ PENDING_INDEX_KEY = "PENDING"
 """Partición del índice 1 con los cobros pendientes, ordenados por vigencia."""
 OPEN_DEBT_PREFIX = "DEBT#"
 CLOSED_DEBT_PREFIX = "DEBTX#"
+SETTINGS_KEY = "SETTINGS"
 _BATCH_GET_SIZE = 100
 # Motivos por los que una transacción no se escribió y vale volver a leer: una
 # condición que ya no se cumple u otra transacción tocando los mismos registros.
@@ -98,6 +101,102 @@ class DynamoDbLedger:
     def get_customer(self, customer_id: str) -> Customer | None:
         item = self._get(f"CUST#{customer_id}")
         return _customer(item) if item else None
+
+    # --- Enlace de Mi cuenta -------------------------------------------------------
+
+    def rotate_link(self, customer_id: str, *, at: int) -> Customer:
+        return self._update_customer(
+            customer_id,
+            "SET linkVersion = if_not_exists(linkVersion, :one) + :one, linkSharedAt = :at",
+            {":one": _n(1), ":at": _n(at)},
+        )
+
+    def set_link_enabled(self, customer_id: str, enabled: bool) -> Customer:
+        return self._update_customer(
+            customer_id, "SET linkEnabled = :enabled", {":enabled": {"BOOL": enabled}}
+        )
+
+    def mark_link_shared(self, customer_id: str, *, at: int) -> None:
+        self._update_customer(customer_id, "SET linkSharedAt = :at", {":at": _n(at)})
+
+    def mark_link_seen(self, customer_id: str, *, day: str) -> None:
+        try:
+            self._client.update_item(
+                TableName=self._table,
+                Key={"PK": self._pk, "SK": _s(f"CUST#{customer_id}")},
+                UpdateExpression="SET linkLastSeenDay = :day",
+                ConditionExpression=(
+                    f"{_EXISTS} AND (attribute_not_exists(linkLastSeenDay) "
+                    "OR linkLastSeenDay < :day)"
+                ),
+                ExpressionAttributeValues={":day": _s(day)},
+            )
+        except ClientError as error:
+            # Otra apertura del mismo día ya lo escribió.
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+
+    def _update_customer(
+        self, customer_id: str, expression: str, values: dict[str, Any]
+    ) -> Customer:
+        try:
+            response = self._client.update_item(
+                TableName=self._table,
+                Key={"PK": self._pk, "SK": _s(f"CUST#{customer_id}")},
+                UpdateExpression=expression,
+                ConditionExpression=_EXISTS,
+                ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND") from None
+        return _customer(_plain(response["Attributes"]))
+
+    # --- Límites de llamadas ---------------------------------------------------------
+
+    def count_hit(self, subject: str, action: str, *, window_start: int, expires_at: int) -> int:
+        response = self._client.update_item(
+            TableName=self._table,
+            Key={"PK": self._pk, "SK": _s(f"RATE#{subject}#{action}#{window_start}")},
+            UpdateExpression="ADD hits :one SET entity = :entity, expiresAt = :expires",
+            ExpressionAttributeValues={
+                ":one": _n(1),
+                ":entity": _s("RateCounter"),
+                ":expires": _n(expires_at),
+            },
+            ReturnValues="UPDATED_NEW",
+        )
+        return int(response["Attributes"]["hits"]["N"])
+
+    # --- Configuración ---------------------------------------------------------------
+
+    def get_settings(self, defaults: StoreSettings) -> StoreSettings:
+        item = self._get(SETTINGS_KEY)
+        if not item:
+            return defaults
+        return replace(
+            defaults,
+            public_account_enabled=bool(
+                item.get("publicAccountEnabled", defaults.public_account_enabled)
+            ),
+            min_partial_cents=int(item.get("minPartialCents", defaults.min_partial_cents)),
+            link_idle_days=int(item.get("linkIdleDays", defaults.link_idle_days)),
+        )
+
+    def put_settings(self, settings: StoreSettings) -> None:
+        self._client.put_item(
+            TableName=self._table,
+            Item={
+                "PK": self._pk,
+                "SK": _s(SETTINGS_KEY),
+                "entity": _s("Settings"),
+                "publicAccountEnabled": {"BOOL": settings.public_account_enabled},
+                "minPartialCents": _n(settings.min_partial_cents),
+                "linkIdleDays": _n(settings.link_idle_days),
+            },
+        )
 
     def list_customers(self) -> Sequence[Customer]:
         return [_customer(item) for item in self._query_prefix("CUST#")]
@@ -638,6 +737,10 @@ def _customer(item: dict[str, Any]) -> Customer:
         created_at=int(item["createdAt"]),
         balance_cents=int(item.get("balanceCents", 0)),
         reserved_cents=int(item.get("reservedCents", 0)),
+        link_version=int(item.get("linkVersion", 1)),
+        link_enabled=bool(item.get("linkEnabled", True)),
+        link_shared_at=int(item["linkSharedAt"]) if "linkSharedAt" in item else None,
+        link_last_seen_day=item.get("linkLastSeenDay"),
     )
 
 

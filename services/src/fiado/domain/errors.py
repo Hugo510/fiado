@@ -30,3 +30,13 @@ class Conflict(DomainError):
     """El estado actual no permite la operación (por ejemplo, la deuda ya se está cobrando)."""
 
     code = "CONFLICT"
+
+
+class TooManyRequests(DomainError):
+    """Se pasó un límite de llamadas. `retry_after` son los segundos que faltan."""
+
+    code = "RATE_LIMITED"
+
+    def __init__(self, message: str, *, retry_after: int) -> None:
+        super().__init__(message)
+        self.retry_after = max(1, retry_after)
