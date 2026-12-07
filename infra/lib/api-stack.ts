@@ -85,6 +85,10 @@ export const API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = 
  */
 export const PUBLIC_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = [
   [apigwv2.HttpMethod.GET, "/public/account"],
+  [apigwv2.HttpMethod.POST, "/public/charges"],
+  [apigwv2.HttpMethod.GET, "/public/charges/{id}"],
+  [apigwv2.HttpMethod.POST, "/public/charges/{id}/verify"],
+  [apigwv2.HttpMethod.POST, "/public/charges/{id}/cancel"],
   [apigwv2.HttpMethod.GET, "/public/receipts/{id}"],
   [apigwv2.HttpMethod.GET, "/public/receipt"],
 ];
@@ -213,33 +217,44 @@ export class ApiStack extends Stack {
       "dynamodb:Query",
     );
 
-    // Mi cuenta: lo que el cliente ve con su enlace. Función aparte, con su
-    // propia concurrencia y permisos mínimos: no conoce ningún secreto de pey,
-    // no crea registros del negocio y solo actualiza contadores y la última
-    // apertura del enlace.
+    // Mi cuenta: lo que el cliente ve y paga con su enlace. Función aparte,
+    // con su propia concurrencia. Desde «Pagar desde su celular» crea cobros:
+    // por eso lee la llave y la cuenta de pey y escribe en la tabla, igual que
+    // la API del negocio. Sigue sin conocer el secreto del webhook y sin poder
+    // borrar ni recorrer la tabla.
     const publicConcurrency = props.publicConcurrency ?? DEFAULT_PUBLIC_CONCURRENCY;
     const publicFn = new lambda.Function(this, "PublicFunction", {
       ...common,
       handler: "fiado.entrypoints.public.handler",
       layers: [dependencies],
-      timeout: Duration.seconds(10),
+      // Crear un cobro llama a pey, que ante un 429 reintenta con espera creciente.
+      timeout: Duration.seconds(29),
       ...(publicConcurrency > 0 ? { reservedConcurrentExecutions: publicConcurrency } : {}),
       environment: {
         TABLE_NAME: props.table.tableName,
         LINK_KEY_SECRET_ID: linkSigningKey.secretArn,
+        PEY_API_KEY_SECRET_ID: peyApiKey.secretArn,
+        PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId.secretArn,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-public",
         ...(props.storeName ? { STORE_NAME: props.storeName } : {}),
+        ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
       },
     });
     linkSigningKey.grantRead(publicFn);
+    peyApiKey.grantRead(publicFn);
+    peyBankAccountId.grantRead(publicFn);
     props.table.grant(
       publicFn,
       "dynamodb:GetItem",
       "dynamodb:BatchGetItem",
       "dynamodb:Query",
-      // Contadores de límite y última apertura del enlace.
+      // Contadores de límite, última apertura del enlace y las transacciones
+      // que apartan, sueltan o saldan un cobro.
       "dynamodb:UpdateItem",
+      // El cobro, su clave de idempotencia y, al revisar un pago, el
+      // comprobante y el aviso de mostrador.
+      "dynamodb:PutItem",
     );
 
     // Temporal: crea un QR real y concilia pagos para la primera prueba real

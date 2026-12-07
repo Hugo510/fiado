@@ -123,9 +123,18 @@ test("API: /public va en una Lambda aparte, sin Cognito, con límite y concurren
     Handler: "fiado.entrypoints.public.handler",
     ReservedConcurrentExecutions: 10,
     Environment: {
-      Variables: Match.objectLike({ LINK_KEY_SECRET_ID: Match.anyValue(), STORE_ID: "main" }),
+      Variables: Match.objectLike({
+        LINK_KEY_SECRET_ID: Match.anyValue(),
+        // Pagar desde su celular crea cobros en pey.
+        PEY_API_KEY_SECRET_ID: Match.anyValue(),
+        PEY_BANK_ACCOUNT_SECRET_ID: Match.anyValue(),
+        STORE_ID: "main",
+      }),
     },
   });
+  for (const route of ["POST /public/charges", "POST /public/charges/{id}/cancel"]) {
+    assert.ok(PUBLIC_ROUTES.some(([method, path]) => `${method} ${path}` === route), route);
+  }
   const [stage] = Object.values(t.api.findResources("AWS::ApiGatewayV2::Stage"));
   assert.deepEqual(
     stage.Properties.RouteSettings,
@@ -148,9 +157,13 @@ test("API: /public va en una Lambda aparte, sin Cognito, con límite y concurren
       .map(([, r]) => r.Properties.PolicyDocument),
   );
   assert.match(policy, /LinkSigningKey/);
-  assert.doesNotMatch(policy, /PeyApiKey|PeyBankAccountId|PeyWebhookSecret/);
+  assert.match(policy, /PeyApiKey/);
+  assert.match(policy, /PeyBankAccountId/);
+  // Nunca el secreto del webhook: esta función no recibe avisos de pey.
+  assert.doesNotMatch(policy, /PeyWebhookSecret/);
   assert.match(policy, /dynamodb:UpdateItem/);
-  assert.doesNotMatch(policy, /dynamodb:(\*|Scan|PutItem|DeleteItem|BatchWriteItem)/);
+  assert.match(policy, /dynamodb:PutItem/);
+  assert.doesNotMatch(policy, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
 });
 
 test("API: CORS acepta PUT y solo el origen del sitio cuando se conoce", () => {
