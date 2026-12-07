@@ -108,6 +108,7 @@ def me() -> Response:
             "store": {
                 "id": os.environ["STORE_ID"],
                 "name": os.environ.get("STORE_NAME") or "Mi negocio",
+                "minPartialCents": bootstrap.min_partial_cents(),
             },
         }
     )

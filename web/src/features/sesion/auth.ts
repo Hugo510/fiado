@@ -31,12 +31,12 @@ export const DEV_USERS = [
   {
     token: "dev-owner",
     label: "Dueña",
-    hint: "Ve saldos, corte del día y puede cancelar deudas.",
+    hint: "Ve el corte del día y puede cancelar o perdonar notas.",
   },
   {
     token: "dev-employee",
     label: "Empleado",
-    hint: "Anota fiados y cobra. No ve dinero acumulado.",
+    hint: "Anota fiados y cobra. No ve el corte ni el total por cobrar.",
   },
 ] as const;
 

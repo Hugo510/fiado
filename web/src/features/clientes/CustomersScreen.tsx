@@ -139,7 +139,7 @@ function Customers({
               {all ? (
                 <Money
                   size="grande"
-                  cents={owing.reduce((sum, customer) => sum + (customer.balanceCents ?? 0), 0)}
+                  cents={owing.reduce((sum, customer) => sum + customer.balanceCents, 0)}
                 />
               ) : (
                 <span className="text-cifra-grande">–</span>
@@ -225,7 +225,7 @@ function Customers({
                   name={customer.name}
                   note={customer.phoneMasked}
                   owes={customer.owes}
-                  balanceCents={isOwner ? customer.balanceCents : undefined}
+                  balanceCents={customer.balanceCents}
                 />
               </Link>
             </li>

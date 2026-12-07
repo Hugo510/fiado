@@ -171,7 +171,7 @@ export function NewDebtSheet({
     <>
       <Avatar name={target.name} small />
       <span className="min-w-0 text-cuerpo font-extrabold break-words">{target.name}</span>
-      {balance !== undefined && balance > 0 && (
+      {balance > 0 && (
         <span className="shrink-0 text-nota text-tinta-suave">debe {formatCents(balance)}</span>
       )}
     </>
@@ -215,11 +215,9 @@ export function NewDebtSheet({
                 .{shown.fraction}
               </span>
             </p>
-            {balance !== undefined && (
-              <p className="inline-flex min-h-8 items-center gap-1 rounded-total bg-amarillo-tenue px-3 text-etiqueta text-tinta">
-                Quedará debiendo <Money cents={balance + (cents ?? 0)} className="text-etiqueta" />
-              </p>
-            )}
+            <p className="inline-flex min-h-8 items-center gap-1 rounded-total bg-amarillo-tenue px-3 text-etiqueta text-tinta">
+              Quedará debiendo <Money cents={balance + (cents ?? 0)} className="text-etiqueta" />
+            </p>
           </div>
         </div>
 

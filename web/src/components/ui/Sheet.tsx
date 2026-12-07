@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type KeyboardEventHandler, type ReactNode } from "react";
 import { cx } from "@/lib/cx";
 import { BotonCuadrado } from "./botones";
 
@@ -12,6 +12,8 @@ interface SheetProps {
   readonly onClose: () => void;
   /** La hoja ocupa justo el alto de la pantalla y su contenido lo reparte (teclado de montos). */
   readonly fill?: boolean;
+  /** Teclas que la hoja atiende esté donde esté el foco (teclado físico sobre el teclado de montos). */
+  readonly onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
   readonly children: ReactNode;
 }
 
@@ -21,7 +23,7 @@ interface SheetProps {
  * centrada. Cada paso muestra una sola acción. Usa <dialog>,
  * que ya resuelve el foco, la tecla Escape y el fondo inerte.
  */
-export function Sheet({ open, title, description, onClose, fill = false, children }: SheetProps) {
+export function Sheet({ open, title, description, onClose, fill = false, onKeyDown, children }: SheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -41,6 +43,7 @@ export function Sheet({ open, title, description, onClose, fill = false, childre
       ref={dialog}
       aria-labelledby={titleId}
       onClose={onClose}
+      onKeyDown={onKeyDown}
       className="m-0 h-dvh max-h-none w-full max-w-none overflow-x-clip overflow-y-auto overscroll-contain bg-fondo p-0 text-tinta backdrop:bg-fondo-hundido open:animate-sheet amplio:m-auto amplio:h-fit amplio:max-h-[calc(100dvh-var(--espacio-5)*2)] amplio:max-w-md amplio:rounded-radio-lg amplio:border-(length:--borde-ancho) amplio:border-tinta"
     >
       {open && (

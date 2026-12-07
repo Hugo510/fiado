@@ -19,7 +19,8 @@ function newIdempotencyKey(): string {
 interface Props {
   readonly open: boolean;
   readonly customer: Customer;
-  readonly debtIds: readonly string[];
+  /** Notas completas a cobrar. Sin ellas se cobra `amountCents` de la cuenta del cliente. */
+  readonly debtIds?: readonly string[];
   readonly amountCents: number;
   readonly onClose: () => void;
   readonly onCreated: (charge: Charge) => void;
@@ -35,7 +36,7 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
   const key = useRef(newIdempotencyKey());
   useEffect(() => {
     if (open) key.current = newIdempotencyKey();
-  }, [open, debtIds]);
+  }, [open, debtIds, amountCents]);
 
   const charge = async (channel: Channel) => {
     if (busy) return;
@@ -44,7 +45,8 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
     try {
       const { charge: created } = await api<{ charge: Charge }>("/api/charges", {
         method: "POST",
-        body: { debtIds, channel },
+        // Por cantidad, el servidor aparta primero de la nota más vieja.
+        body: debtIds ? { debtIds, channel } : { customerId: customer.id, amountCents, channel },
         idempotencyKey: `${key.current}${channel}`.slice(0, 64),
       });
       onCreated(created);
@@ -62,10 +64,12 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
   return (
     <Sheet open={open} onClose={onClose} title={`Cobrar a ${first}`} fill>
       <div className="flex flex-1 flex-col gap-3">
-        <TarjetaCodigo etiqueta="Total a cobrar">
+        <TarjetaCodigo etiqueta={debtIds ? "Total a cobrar" : "Abono a cobrar"}>
           <Money size="grande" acento cents={amountCents} />
           <p className="pt-1 text-nota text-tinta-suave">
-            {debtIds.length === 1 ? "1 nota" : `${debtIds.length} notas`} de {customer.name}
+            {debtIds
+              ? `${debtIds.length === 1 ? "1 nota" : `${debtIds.length} notas`} de ${customer.name}`
+              : `Una parte de la cuenta de ${customer.name}. Baja primero su nota más vieja.`}
           </p>
         </TarjetaCodigo>
 

@@ -4,7 +4,12 @@ export type Role = "owner" | "employee";
 
 export interface Me {
   readonly user: { readonly id: string; readonly email: string | null; readonly role: Role };
-  readonly store: { readonly id: string; readonly name: string };
+  readonly store: {
+    readonly id: string;
+    readonly name: string;
+    /** Abono mínimo. Cobrar todo lo disponible no tiene mínimo. */
+    readonly minPartialCents: number;
+  };
 }
 
 export interface Customer {
@@ -12,23 +17,41 @@ export interface Customer {
   readonly name: string;
   readonly phoneMasked: string;
   readonly owes: boolean;
+  /** Lo que falta de sus notas. */
+  readonly balanceCents: number;
+  /** Lo que ya apartaron sus cobros en curso. */
+  readonly reservedCents: number;
+  /** Lo que se le puede cobrar ahora: saldo menos lo apartado. */
+  readonly availableCents: number;
   /** Solo para el dueño. */
   readonly phone?: string;
-  readonly balanceCents?: number;
   readonly createdAt?: number;
 }
 
-export type DebtStatus = "OPEN" | "CHARGING" | "PAID" | "CANCELLED";
+export type DebtStatus = "OPEN" | "PAID" | "CANCELLED" | "FORGIVEN";
 
 export interface Debt {
   readonly id: string;
   readonly customerId: string;
   readonly concept: string;
   readonly amountCents: number;
+  /** Lo que ya confirmó el banco para esta nota. */
+  readonly paidCents: number;
+  /** Lo que tienen apartado los cobros en curso. «En cobro» es `reservedCents > 0`. */
+  readonly reservedCents: number;
+  readonly forgivenCents: number;
+  /** Lo que falta por pagar. */
+  readonly remainingCents: number;
+  /** Lo que todavía puede entrar en un cobro nuevo. */
+  readonly availableCents: number;
   readonly status: DebtStatus;
   readonly createdAt: number;
   readonly closedAt: number | null;
-  readonly chargeId: string | null;
+}
+
+export interface Allocation {
+  readonly debtId: string;
+  readonly cents: number;
 }
 
 export type Channel = "QR" | "PUSH" | "LINK";
@@ -38,7 +61,14 @@ export interface Charge {
   readonly id: string;
   readonly customerId: string;
   readonly debtIds: readonly string[];
+  /** Cuánto aparta el cobro de cada nota. */
+  readonly allocations: readonly Allocation[];
   readonly amountCents: number;
+  readonly origin: "COUNTER" | "CUSTOMER" | "PAYDAY";
+  /** `FULL` cubre todo lo disponible del cliente; `PARTIAL` es un abono. */
+  readonly kind: "FULL" | "PARTIAL";
+  /** Hacían falta más de 20 notas: cubre solo las 20 más viejas. */
+  readonly truncated: boolean;
   readonly channel: Channel;
   readonly status: ChargeStatus;
   readonly createdAt: number;

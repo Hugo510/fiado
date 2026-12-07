@@ -14,19 +14,28 @@ import { Debe, PastillaEstado } from "@/components/ui/PastillaEstado";
 import { Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toasts";
 import { ChargeSheet } from "@/features/cobros/ChargeSheet";
+import { PartialAmountSheet } from "@/features/cobros/PartialAmountSheet";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { cx } from "@/lib/cx";
 import { formatCents } from "@/lib/money";
 import { relativeDay } from "@/lib/time";
-import type { Customer, Debt } from "@/lib/types";
+import type { Charge, Customer, Debt } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 import { NewDebtSheet } from "./NewDebtSheet";
 
 interface CustomerDebts {
   readonly customer: Customer;
   readonly debts: Debt[];
+  /** Sus cobros en curso: lo que apartan no puede entrar en otro cobro. */
+  readonly pendingCharges: Charge[];
 }
+
+const CHANNEL_WAIT: Record<Charge["channel"], string> = {
+  QR: "Esperando que escanee el código",
+  PUSH: "Cobro enviado a su celular",
+  LINK: "Link de pago enviado",
+};
 
 /** Cuenta de un cliente: lo que debe, anotar un fiado y cobrar. */
 export function CustomerScreen() {
@@ -51,23 +60,25 @@ function CustomerAccount({ id }: { id: string }) {
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const [noting, setNoting] = useState(false);
   const [charging, setCharging] = useState(false);
+  const [askingPart, setAskingPart] = useState(false);
+  const [partCents, setPartCents] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState<Debt | null>(null);
+  const [forgiving, setForgiving] = useState<Debt | null>(null);
 
   const debts = account.data?.debts;
   const open = useMemo(() => (debts ?? []).filter((debt) => debt.status === "OPEN"), [debts]);
-  const inCharge = useMemo(() => (debts ?? []).filter((debt) => debt.status === "CHARGING"), [debts]);
-  const closed = useMemo(
-    () => (debts ?? []).filter((debt) => debt.status === "PAID" || debt.status === "CANCELLED"),
-    [debts],
-  );
-  const selected = open.filter((debt) => !excluded.has(debt.id));
-  const selectedCents = selected.reduce((sum, debt) => sum + debt.amountCents, 0);
+  // Solo lo que no está apartado por un cobro en curso puede entrar en otro.
+  const chargeable = useMemo(() => open.filter((debt) => debt.availableCents > 0), [open]);
+  const closed = useMemo(() => (debts ?? []).filter((debt) => debt.status !== "OPEN"), [debts]);
+  const selected = chargeable.filter((debt) => !excluded.has(debt.id));
+  const selectedCents = selected.reduce((sum, debt) => sum + debt.availableCents, 0);
 
   if (account.loading) return <ListSkeleton rows={4} />;
   if (!account.data) {
     return <LoadError error={account.error} onRetry={() => void account.reload()} />;
   }
-  const { customer } = account.data;
+  const { customer, pendingCharges } = account.data;
+  const available = customer.availableCents;
 
   const toggle = (debtId: string) =>
     setExcluded((current) => {
@@ -86,9 +97,7 @@ function CustomerAccount({ id }: { id: string }) {
         </div>
         {customer.owes ? (
           <p className="grid justify-items-end">
-            {isOwner && customer.balanceCents !== undefined && (
-              <Money acento cents={customer.balanceCents} className="text-titular" />
-            )}
+            <Money acento cents={customer.balanceCents} className="text-titular" />
             <Debe />
           </p>
         ) : (
@@ -112,23 +121,25 @@ function CustomerAccount({ id }: { id: string }) {
         </BotonPrincipal>
       )}
 
-      {inCharge.length > 0 && (
+      {pendingCharges.length > 0 && (
         <section className="animate-rise pt-5" aria-labelledby="en-cobro">
           <h3 id="en-cobro" className="pb-2 text-etiqueta text-tinta-suave">
             En cobro
           </h3>
           <ul className="grid gap-2">
-            {inCharge.map((debt) => (
-              <li key={debt.id}>
+            {pendingCharges.map((charge) => (
+              <li key={charge.id}>
                 <Link
-                  href={`/cobro/?id=${encodeURIComponent(debt.chargeId ?? "")}`}
+                  href={`/cobro/?id=${encodeURIComponent(charge.id)}`}
                   className={cx(CLASE_FILA, "flex-wrap pl-3")}
                 >
                   <span className="grid min-w-32 flex-1 justify-items-start gap-1">
-                    <span className="text-nombre break-words">{debt.concept}</span>
-                    <PastillaEstado tono="espera">Cobro enviado</PastillaEstado>
+                    <span className="text-nombre break-words">
+                      {charge.kind === "PARTIAL" ? "Abono" : "Cobro de su cuenta"}
+                    </span>
+                    <PastillaEstado tono="espera">{CHANNEL_WAIT[charge.channel]}</PastillaEstado>
                   </span>
-                  <Money cents={debt.amountCents} />
+                  <Money cents={charge.amountCents} />
                   <ChevronRight className="size-5 shrink-0 text-tinta" strokeWidth={TRAZO} aria-hidden />
                 </Link>
               </li>
@@ -142,53 +153,78 @@ function CustomerAccount({ id }: { id: string }) {
           Por cobrar
         </h3>
         {open.length === 0 ? (
-          <EmptyState title={inCharge.length > 0 ? "Todo está en cobro" : "No debe nada"}>
-            {inCharge.length > 0
-              ? "Cuando el cliente pague, aquí se verá al corriente."
-              : "Anota un fiado cuando se lleve algo."}
-          </EmptyState>
+          <EmptyState title="No debe nada">Anota un fiado cuando se lleve algo.</EmptyState>
         ) : (
           <ul className="grid gap-2">
             {open.map((debt, index) => {
-              const checked = !excluded.has(debt.id);
+              const canCharge = debt.availableCents > 0;
+              const checked = canCharge && !excluded.has(debt.id);
+              const detail = (
+                <>
+                  <span className="grid min-w-32 flex-1">
+                    <span className="text-nombre break-words">{debt.concept}</span>
+                    <span className="text-nota text-tinta-suave">{relativeDay(debt.createdAt)}</span>
+                    {debt.reservedCents > 0 && (
+                      <span className="pt-1">
+                        <PastillaEstado tono="espera">
+                          En cobro: {formatCents(debt.reservedCents)}
+                        </PastillaEstado>
+                      </span>
+                    )}
+                  </span>
+                  <span className="grid shrink-0 justify-items-end">
+                    <Money cents={debt.remainingCents} />
+                    {debt.paidCents > 0 && (
+                      <span className="text-nota text-tinta-suave">
+                        de {formatCents(debt.amountCents)}
+                      </span>
+                    )}
+                  </span>
+                </>
+              );
               return (
                 <li
                   key={debt.id}
                   className="grid animate-rise"
                   style={{ animationDelay: `${Math.min(index, 8) * 35}ms` }}
                 >
-                  <label className={cx(CLASE_FILA, "cursor-pointer flex-wrap pl-3 has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-tinta")}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggle(debt.id)}
-                      className="peer sr-only"
-                    />
-                    <span
-                      aria-hidden
-                      className={cx(
-                        "grid size-7 shrink-0 place-items-center rounded-radio-sm",
-                        checked
-                          ? "bg-tinta text-fondo"
-                          : "border-(length:--borde-ancho) border-borde-fuerte text-fondo",
-                      )}
-                    >
-                      <Check className="size-4" strokeWidth={4} />
-                    </span>
-                    <span className="grid min-w-32 flex-1">
-                      <span className="text-nombre break-words">{debt.concept}</span>
-                      <span className="text-nota text-tinta-suave">{relativeDay(debt.createdAt)}</span>
-                    </span>
-                    <Money cents={debt.amountCents} />
-                  </label>
-                  {isOwner && (
+                  {canCharge ? (
+                    <label className={cx(CLASE_FILA, "cursor-pointer flex-wrap pl-3 has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-tinta")}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggle(debt.id)}
+                        className="peer sr-only"
+                      />
+                      <span
+                        aria-hidden
+                        className={cx(
+                          "grid size-7 shrink-0 place-items-center rounded-radio-sm",
+                          checked
+                            ? "bg-tinta text-fondo"
+                            : "border-(length:--borde-ancho) border-borde-fuerte text-fondo",
+                        )}
+                      >
+                        <Check className="size-4" strokeWidth={4} />
+                      </span>
+                      {detail}
+                    </label>
+                  ) : (
+                    // Toda la nota está en un cobro en curso: no puede entrar en otro.
+                    <div className={cx(CLASE_FILA, "flex-wrap pl-3")}>{detail}</div>
+                  )}
+                  {isOwner && debt.reservedCents === 0 && (
                     <button
                       type="button"
-                      onClick={() => setCancelling(debt)}
-                      aria-label={`Cancelar la nota ${debt.concept}`}
+                      onClick={() => (debt.paidCents > 0 ? setForgiving(debt) : setCancelling(debt))}
+                      aria-label={
+                        debt.paidCents > 0
+                          ? `Perdonar el resto de la nota ${debt.concept}`
+                          : `Cancelar la nota ${debt.concept}`
+                      }
                       className={`${CLASE_ENLACE} justify-self-start pl-3`}
                     >
-                      Cancelar nota
+                      {debt.paidCents > 0 ? "Perdonar el resto" : "Cancelar nota"}
                     </button>
                   )}
                 </li>
@@ -219,6 +255,10 @@ function CustomerAccount({ id }: { id: string }) {
                   />
                   {debt.status === "PAID" ? (
                     <PastillaEstado tono="corriente">Pagado</PastillaEstado>
+                  ) : debt.status === "FORGIVEN" ? (
+                    <PastillaEstado tono="neutral">
+                      Pagó {formatCents(debt.paidCents)}, se perdonó el resto
+                    </PastillaEstado>
                   ) : (
                     <PastillaEstado tono="neutral">Cancelado</PastillaEstado>
                   )}
@@ -229,18 +269,19 @@ function CustomerAccount({ id }: { id: string }) {
         </section>
       )}
 
-      {open.length > 0 && (
+      {available > 0 && (
         <>
-          <div className="h-28" aria-hidden />
+          <div className="h-44" aria-hidden />
           <div className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t-(length:--borde-ancho) border-borde bg-fondo pt-3 lateral:left-(--ancho-lateral)">
-            <div className="ancho-contenido px-5">
+            <div className="ancho-contenido grid gap-2 px-5">
               <BotonPrincipal disabled={selected.length === 0} onClick={() => setCharging(true)}>
                 {selected.length === 0
                   ? "Elige qué cobrar"
-                  : selected.length === open.length
-                    ? `Cobrar ${formatCents(selectedCents)}`
+                  : selectedCents === available
+                    ? `Cobrar todo: ${formatCents(selectedCents)}`
                     : `Cobrar solo ${formatCents(selectedCents)}`}
               </BotonPrincipal>
+              <BotonSecundario onClick={() => setAskingPart(true)}>Solo una parte</BotonSecundario>
             </div>
           </div>
         </>
@@ -266,6 +307,34 @@ function CustomerAccount({ id }: { id: string }) {
           void account.reload();
         }}
         onCreated={(charge) => router.push(`/cobro/?id=${encodeURIComponent(charge.id)}`)}
+      />
+      <PartialAmountSheet
+        open={askingPart}
+        customer={customer}
+        onClose={() => setAskingPart(false)}
+        onAmount={(cents) => {
+          setAskingPart(false);
+          setPartCents(cents);
+        }}
+      />
+      <ChargeSheet
+        open={partCents !== null}
+        customer={customer}
+        amountCents={partCents ?? 0}
+        onClose={() => {
+          setPartCents(null);
+          void account.reload();
+        }}
+        onCreated={(charge) => router.push(`/cobro/?id=${encodeURIComponent(charge.id)}`)}
+      />
+      <ForgiveDebtSheet
+        debt={forgiving}
+        onClose={() => setForgiving(null)}
+        onForgiven={() => {
+          setForgiving(null);
+          toast("Se perdonó el resto de la nota");
+          void account.reload();
+        }}
       />
       <CancelDebtSheet
         debt={cancelling}
@@ -326,6 +395,76 @@ function CancelDebtSheet({
           <ErrorNote error={error} />
           <BotonPrincipal busy={busy} onClick={() => void cancel()}>
             Cancelar la nota de {formatCents(debt.amountCents)}
+          </BotonPrincipal>
+          <BotonSecundario onClick={onClose}>Conservar la nota</BotonSecundario>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+function ForgiveDebtSheet({
+  debt,
+  onClose,
+  onForgiven,
+}: {
+  debt: Debt | null;
+  onClose: () => void;
+  onForgiven: () => void;
+}) {
+  const { api } = useSession();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  const forgive = async () => {
+    if (!debt || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/api/debts/${encodeURIComponent(debt.id)}/forgive`, { method: "POST", body: {} });
+      onForgiven();
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet
+      open={debt !== null}
+      onClose={() => {
+        setError(null);
+        onClose();
+      }}
+      title="¿Perdonar el resto?"
+      description="La nota se cierra y lo que falta deja de contar en lo que debe. No cuenta como cobrado y no se puede deshacer."
+    >
+      {debt && (
+        <div className="grid gap-3">
+          <dl className="grid gap-2 rounded-radio border-(length:--borde-ancho) border-borde p-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <dt className="min-w-32 flex-1 text-nombre break-words">{debt.concept}</dt>
+              <dd>
+                <Money cents={debt.amountCents} />
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-tinta-suave">
+              <dt className="min-w-32 flex-1">Ya pagó</dt>
+              <dd>
+                <Money cents={debt.paidCents} />
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <dt className="min-w-32 flex-1">Se perdona</dt>
+              <dd>
+                <Money acento cents={debt.remainingCents} />
+              </dd>
+            </div>
+          </dl>
+          <ErrorNote error={error} />
+          <BotonPrincipal busy={busy} onClick={() => void forgive()}>
+            Perdonar {formatCents(debt.remainingCents)}
           </BotonPrincipal>
           <BotonSecundario onClick={onClose}>Conservar la nota</BotonSecundario>
         </div>

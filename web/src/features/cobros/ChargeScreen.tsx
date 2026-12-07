@@ -5,7 +5,12 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { AvisoEspera } from "@/components/ui/AvisoEspera";
-import { BotonPrincipal, BotonSecundario, CLASE_PRINCIPAL } from "@/components/ui/botones";
+import {
+  BotonPrincipal,
+  BotonSecundario,
+  CLASE_ENLACE,
+  CLASE_PRINCIPAL,
+} from "@/components/ui/botones";
 import { ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
 import { Palomita } from "@/components/ui/Palomita";
@@ -77,6 +82,7 @@ function ChargeView({
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<unknown>(null);
   const [checkedWithoutPayment, setCheckedWithoutPayment] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   const data = charge.data;
   const pending = data?.status === "PENDING";
@@ -129,6 +135,21 @@ function ChargeView({
     }
   };
 
+  // Cancelar suelta lo apartado: esas notas pueden entrar en otro cobro.
+  const cancel = async () => {
+    if (cancelling) return;
+    setCancelling(true);
+    setVerifyError(null);
+    try {
+      await api(`${path}/cancel`, { method: "POST", body: {} });
+      await charge.reload();
+    } catch (failure) {
+      setVerifyError(failure);
+    } finally {
+      setCancelling(false);
+    }
+  };
+
   if (paid) return <Paid charge={data} name={name} back={back} />;
   if (!pending) return <Closed charge={data} back={back} />;
 
@@ -144,7 +165,7 @@ function ChargeView({
     <div
       className={`${CLASE_TICKET} gap-5 apaisado:grid apaisado:grid-cols-2 apaisado:items-center`}
     >
-      <TarjetaCodigo etiqueta="Total a pagar">
+      <TarjetaCodigo etiqueta={data.kind === "PARTIAL" ? "Abono a pagar" : "Total a pagar"}>
         <Money size="grande" acento cents={data.amountCents} />
 
         {data.channel === "QR" && data.qrString && (
@@ -207,6 +228,15 @@ function ChargeView({
               Verificar el pago de {formatCents(data.amountCents)}
             </BotonPrincipal>
           )}
+          <button
+            type="button"
+            disabled={cancelling || verifying}
+            aria-busy={cancelling || undefined}
+            onClick={() => void cancel()}
+            className={`${CLASE_ENLACE} justify-self-center`}
+          >
+            {cancelling ? "Cancelando…" : "Cancelar este cobro"}
+          </button>
         </div>
       </div>
     </div>
@@ -271,9 +301,11 @@ function Paid({ charge, name, back }: { charge: Charge; name?: string; back: str
         <Money size="grande" cents={charge.amountCents} />
         <p>
           {name ? `${name} ya pagó.` : "Ya se recibió el pago."}{" "}
-          {charge.debtIds.length === 1
-            ? "Su nota quedó saldada."
-            : `Sus ${charge.debtIds.length} notas quedaron saldadas.`}
+          {charge.kind === "PARTIAL"
+            ? "Su abono ya bajó de su cuenta."
+            : charge.debtIds.length === 1
+              ? "Su nota quedó saldada."
+              : `Sus ${charge.debtIds.length} notas quedaron saldadas.`}
         </p>
       </div>
       <span className="flex-1" aria-hidden />
@@ -292,6 +324,11 @@ function Closed({ charge, back }: { charge: Charge; back: string }) {
         <h2 className="text-titular">{expired ? "El cobro venció" : "El cobro se canceló"}</h2>
         <Money size="grande" acento cents={charge.amountCents} />
         <p>No se recibió el pago. Las notas siguen abiertas y puedes cobrarlas otra vez.</p>
+        {!expired && (
+          <p className="text-nota text-tinta-suave">
+            Si el cliente paga con ese código de todos modos, el pago aparece en «Por revisar».
+          </p>
+        )}
       </div>
       <span className="flex-1" aria-hidden />
       <Link href={back} className={CLASE_PRINCIPAL}>

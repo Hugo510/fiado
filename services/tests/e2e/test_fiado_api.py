@@ -153,7 +153,7 @@ def test_las_rutas_del_fiado_piden_usuario_y_dicen_quien_es(api: Api) -> None:
         200,
         {
             "user": {"id": "dev-owner", "email": "duena@fiado.example", "role": "owner"},
-            "store": {"id": "tienda-demo", "name": "Mi negocio"},
+            "store": {"id": "tienda-demo", "name": "Mi negocio", "minPartialCents": 1_000},
         },
     )
     assert api.get("/api/me", EMPLOYEE)[1]["user"]["role"] == "employee"

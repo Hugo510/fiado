@@ -14,7 +14,7 @@ interface Props {
   /** Segunda línea: último movimiento o, si no se conoce, su celular. */
   readonly note?: ReactNode;
   readonly owes: boolean;
-  /** Solo el dueño recibe el saldo; sin él se muestra la palabra «Debe». */
+  /** Lo que debe este cliente. Sin él se muestra solo la palabra «Debe». */
   readonly balanceCents?: number;
 }
 
