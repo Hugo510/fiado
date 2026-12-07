@@ -66,7 +66,9 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo (`balanceCents`) y apartado por cobros vigentes (`reservedCents`), en centavos |
 | Deuda | `STORE#<storeId>` | `DEBT#<debtId>` | `customerId`, concepto, monto en centavos, pagado (`paidCents`), apartado (`reservedCents`), perdonado (`forgivenCents`), disponible (`availableCents`), estado, quién la anotó, fechas |
 | Cobro | `STORE#<storeId>` | `CHARGE#<chargeId>` | `customerId`, asignaciones (nota y centavos, máximo 20), monto, canal, origen (`COUNTER`, `CUSTOMER`, `PAYDAY`), tipo (`FULL` o `PARTIAL`), referencia de pey, estado, vigencia |
-| Pago | `STORE#<storeId>` | `PAY#<transactionId>` | `chargeId`, monto recibido, `datePaid`, `numRef`, tipo de evento |
+| Pago | `STORE#<storeId>` | `PAY#<transactionId>` | `chargeId`, monto recibido, `datePaid`, `numRef`, tipo de evento, `receiptId` y folio si saldó |
+| Comprobante | `STORE#<storeId>` | `RCPT#<receiptId>` | folio, cliente y su nombre de pila, monto, fecha de registro y de pago, canal, origen, tipo, cómo se aplicó (`CHARGE`, `LATE`, `ADDITIONAL`), fuera de tiempo, líneas (nota, concepto, centavos), saldo después, `transactionId`, `chargeId`. El id empieza con la fecha de registro, así que ordena por tiempo |
+| Folio | `STORE#<storeId>` | `FOLIO#<folio>` | `receiptId`. Se escribe con condición de que no exista: garantiza que el folio sea único |
 | Excepción | `STORE#<storeId>` | `EXC#<fecha>#<transactionId>` o `EXC#<fecha>#WH#<webhook-id>` | motivo, monto, `chargeId` si se conoce, estado de conciliación |
 | Evento de mostrador | `STORE#<storeId>` | `EVT#<fecha>#<id>` | tipo, nombre del cliente, `chargeId`; caduca solo |
 | Entrega de webhook | `WH#<webhook-id>` | `WH` | fecha de recepción; caduca sola |
@@ -90,9 +92,11 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Saber si un pago ya se procesó | Escritura de `PAY#<transactionId>` con condición de que no exista |
 | Saber si una entrega de webhook ya llegó | Escritura de `WH#<webhook-id>` con condición de que no exista |
 | Novedades para el mostrador | Consulta de `EVT#` posteriores a la última fecha vista |
-| Corte del día | Consulta de `PAY#` y filtro por fecha; a esta escala no hace falta otro índice |
+| Comprobantes de un cliente | Índice 1: `GSI1PK = CUST#<customerId>`, `GSI1SK = RCPT#<fecha>#<id>`, del más reciente al más viejo, paginado de 20 en 20 |
+| Comprobante por folio | Lectura de `FOLIO#<folio>` y luego de `RCPT#<receiptId>` |
+| Corte del día | Tres consultas por rango de llave sobre `PK`: comprobantes `RCPT#` (lo cobrado), notas `DEBT#` (lo fiado) y excepciones `EXC#` del día. Los ids de comprobantes y notas empiezan con su fecha, así que el rango del día (medianoche a medianoche en la zona del negocio) se pide directo; nada lee la tabla completa |
 
-El saldo del cliente se actualiza en la misma transacción que la deuda y el pago, para que nunca queden desfasados. Apartar, saldar y soltar son cada una una sola transacción con condiciones y hasta 3 intentos; el detalle está en `docs/fiado-de-dos-lados.md`, sección 4.4. El verificador `npm run check:saldos` comprueba el invariante: saldo del cliente = suma de lo que falta de sus notas, y apartado del cliente = suma de lo apartado de sus notas = suma de sus cobros pendientes.
+El saldo del cliente se actualiza en la misma transacción que la deuda y el pago, para que nunca queden desfasados. Apartar, saldar y soltar son cada una una sola transacción con condiciones y hasta 3 intentos; el detalle está en `docs/fiado-de-dos-lados.md`, sección 4.4. El verificador `npm run check:saldos` comprueba el invariante: saldo del cliente = suma de lo que falta de sus notas, y apartado del cliente = suma de lo apartado de sus notas = suma de sus cobros pendientes; lo pagado de cada nota = suma de las líneas de sus comprobantes, y cada folio apunta a un solo comprobante.
 
 ## API propia
 
@@ -111,7 +115,10 @@ Todas las rutas bajo `/api` exigen un token de Cognito. La ruta del webhook no l
 | `POST /api/charges/{id}/cancel` | Cancela un cobro pendiente y suelta lo apartado | Ambos |
 | `GET /api/charges/{id}` | Estado del cobro | Ambos |
 | `GET /api/events?since=` | Novedades para el mostrador | Ambos |
-| `GET /api/summary?date=` | Corte del día e historial | Dueño |
+| `GET /api/customers/{id}/receipts?cursor=` | Comprobantes del cliente, paginados | Ambos |
+| `GET /api/receipts/{id}` | Un comprobante | Ambos |
+| `GET /api/receipts?folio=` | Comprobante por folio; 404 si no existe | Ambos |
+| `GET /api/summary?date=` | Corte del día (por rango de llave, en la zona del negocio) | Dueño |
 | `GET /api/exceptions` | Bandeja de excepciones | Dueño |
 | `POST /api/exceptions/{id}/resolve` | Cierra una excepción con nota | Dueño |
 | `POST /webhooks/pey` | Recibe los avisos de pey | Sin token, firma obligatoria |
@@ -159,7 +166,7 @@ Decisiones sobre esos campos:
 3. Registra el encabezado `webhook-id` con una escritura condicional. Si ya existía, responde 200 y termina.
 4. Localiza el cobro por `metadata.chargeId` y lo confirma contra la referencia de pey en el índice 2.
 5. Compara `apiKeyId` y el monto recibido con el monto esperado.
-6. Ejecuta una sola transacción de DynamoDB: crea el pago si no existe, pasa el cobro de `PENDING` a `PAID`, marca las deudas como `PAID`, descuenta el saldo del cliente y escribe el evento de mostrador.
+6. Ejecuta una sola transacción de DynamoDB: crea el pago si no existe, pasa el cobro de `PENDING` a `PAID`, aplica cada asignación a su nota, descuenta el saldo del cliente (con condición sobre el saldo leído), crea el comprobante y su folio, y escribe el evento de mostrador. Un pago tardío o adicional hace lo mismo sobre lo disponible del cliente, sin tocar el cobro.
 7. Responde 200 en cuanto la transacción termina.
 
 ### Excepciones
@@ -167,9 +174,10 @@ Decisiones sobre esos campos:
 | Situación | Resultado |
 | --- | --- |
 | Mismo `webhook-id` o mismo `transactionId` otra vez | Sin efecto. Responde 200. |
-| Otro `transactionId` para un cobro ya pagado | Se guarda el pago y se abre una excepción "segundo pago". Ninguna deuda cambia. |
-| Monto distinto al esperado | Se guarda el pago y se abre una excepción. El cobro sigue pendiente. |
-| Cobro inexistente, vencido o cancelado | Se guarda el pago y se abre una excepción "pago sin cobro vigente". |
+| Otro `transactionId` para un cobro ya pagado (pago adicional) | Si cabe en lo disponible del cliente se aplica de la nota más vieja a la más nueva, con su comprobante. Si es mayor: excepción `OVERPAYMENT`. Si necesita más de 20 notas: excepción "segundo pago". |
+| Pago de un cobro vencido o cancelado (pago tardío) | Igual que el adicional, con comprobante «fuera de tiempo». Si es mayor a lo disponible: `OVERPAYMENT`. Si necesita más de 20 notas: "pago sin cobro vigente". |
+| Monto distinto al esperado | Se guarda el pago y se abre una excepción, esté vigente el cobro o no. Nunca se aplica solo. |
+| Cobro inexistente | Se guarda el pago y se abre una excepción "pago sin cobro vigente". |
 | `apiKeyId` distinto al de la instalación | Se guarda el pago y se abre una excepción "apiKeyId ajeno". Ninguna deuda cambia. |
 | `storeId` de la metadata distinto al de la instalación | El pago se guarda bajo el negocio configurado y se abre una excepción. La llave del pago nunca depende de la metadata. |
 | Evento con firma válida pero mal formado | Responde 200, se guarda la entrega y se abre una excepción con el motivo, sin el cuerpo del aviso. |

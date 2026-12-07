@@ -101,6 +101,7 @@ npm run emit -- normal --event pn         # qr | pn | link | bank
 npm run emit -- normal --reference <id>   # paga un cobro ya creado
 npm run emit -- duplicate                 # mismo webhook-id dos veces
 npm run emit -- second-payment            # dos pagos del mismo QR
+npm run emit -- late-payment --charge <id>  # paga un cobro que ya venció o se canceló
 npm run emit -- wrong-amount              # monto distinto al del cobro
 npm run emit -- unknown-charge            # cobro que no existe
 npm run emit -- foreign-api-key           # apiKeyId de otra llave
@@ -116,7 +117,11 @@ Para reproducir un caso sobre un cobro creado desde la aplicación, pasa su id
 npm run emit -- normal --charge <id>            # el cliente paga: la pantalla pasa a "¡Pagado!"
 npm run emit -- second-payment --charge <id>    # paga dos veces el mismo cobro
 npm run emit -- wrong-amount --charge <id>      # paga un peso de más
+npm run emit -- late-payment --charge <id>      # el pago llega con el cobro vencido o cancelado
 ```
+
+`late-payment` se niega si el cobro sigue pendiente: primero cancélalo o deja
+que venza.
 
 Un evento con firma válida que no se puede interpretar responde 200, porque
 reintentarlo no lo arreglaría: se guarda la entrega y se abre una excepción con
@@ -149,7 +154,8 @@ en `web/src/app/globals.css`:
 | `/` | Libreta: clientes, búsqueda y filtros | Dueño y empleado |
 | `/cliente/?id=` | Cuenta del cliente: anotar fiado, cobrar todo o «Solo una parte», y ver lo que está en cobro | Dueño y empleado; solo el dueño cancela notas y perdona el resto |
 | `/cobro/?id=` | Cobro en curso: QR, solicitud al celular o link, «Cancelar este cobro» y el resultado | Dueño y empleado |
-| `/corte/` | Corte del día: cobrado, fiado y por cobrar | Solo dueño |
+| `/comprobante/?id=` | Comprobante de un pago, consultado en vivo: folio, fecha, monto, a qué notas se aplicó y cuánto quedó debiendo | Dueño y empleado |
+| `/corte/` | Corte del día: cobrado (con su desglose por origen y cuántos fueron abonos), fiado, por cobrar, y «Buscar comprobante» por folio | Solo dueño |
 | `/excepciones/` | Bandeja "Por revisar": pagos que no saldaron ninguna nota. Se cierran con una nota | Solo dueño |
 | `/cuenta/` | Sesión y sonido del aviso | Dueño y empleado |
 
@@ -181,6 +187,10 @@ Todas las rutas bajo `/api` exigen usuario. En local son `Bearer dev-owner`
 | `POST /api/charges/{id}/cancel` | Cancela un cobro pendiente y suelta lo apartado | Ambos |
 | `GET /api/charges/{id}` | Estado del cobro. Lo marca vencido si ya pasó su vigencia. | Ambos |
 | `POST /api/charges/{id}/verify` | "Verificar pago": pregunta a pey y registra igual que el webhook | Ambos |
+| `GET /api/customers/{id}/receipts?cursor=` | Comprobantes del cliente, del más reciente al más viejo, de 20 en 20 (`nextCursor`) | Ambos |
+| `GET /api/receipts/{id}` | Un comprobante | Ambos |
+| `GET /api/receipts?folio=` | Busca un comprobante por su folio (`F-XXXX-XXXX`; acepta minúsculas y sin guiones). Si no existe responde 404 `RECEIPT_NOT_FOUND` | Ambos |
+| `GET /api/summary?date=` | Corte del día: lee solo los comprobantes, notas y excepciones de ese día, por rango de llave | Dueño |
 | `GET /api/events?since=` | Avisos para el mostrador. Sin `since` devuelve solo el cursor de arranque. | Ambos |
 
 ```bash
@@ -220,22 +230,39 @@ Reglas que cumple el servidor:
 
 El webhook y "verificar pago" terminan en el mismo caso de uso. El cobro se
 localiza siempre por la referencia de pey (índice 2); la metadata sola no basta.
-Si el pago es nuevo, corresponde a un cobro pendiente y vigente, y el monto es
-exacto, una sola transacción de DynamoDB guarda el pago, pasa el cobro a
-`PAID`, aplica cada asignación a su nota (que queda `PAID` si se completó),
-baja el saldo y lo apartado del cliente y escribe el aviso de mostrador.
-Todo lo demás se guarda sin tocar deudas y abre una excepción:
+Si el pago es nuevo, corresponde a un cobro pendiente y el monto es exacto, una
+sola transacción de DynamoDB guarda el pago, pasa el cobro a `PAID`, aplica cada
+asignación a su nota (que queda `PAID` si se completó), baja el saldo y lo
+apartado del cliente, crea el comprobante con su folio y escribe el aviso de
+mostrador. Cada pago que salda deja exactamente un comprobante; el folio
+(`F-XXXX-XXXX`, sin `0`, `O`, `1`, `I` ni `L`) es único por una escritura
+condicional y, si choca, se genera otro.
 
 | Situación | Resultado | Motivo de la excepción |
 | --- | --- | --- |
 | Mismo `webhook-id` o mismo `transactionId` | Sin efecto, responde 200 | Ninguna |
-| Otro pago para un cobro ya pagado | Se guarda el pago; ninguna deuda cambia | `SECOND_PAYMENT` |
-| Monto distinto al esperado | Se guarda el pago; el cobro sigue pendiente | `AMOUNT_MISMATCH` |
-| Cobro inexistente, vencido o cancelado | Se guarda el pago | `NO_ACTIVE_CHARGE` |
+| Cobro pendiente, pago dentro de la vigencia | Salda con sus asignaciones; comprobante | Ninguna |
+| Cobro pendiente que ya venció y aún no se soltó | Salda con sus asignaciones; comprobante «fuera de tiempo» | Ninguna |
+| Cobro vencido o cancelado (pago tardío) | Si cabe en lo disponible del cliente, se aplica de la nota más vieja a la más nueva; comprobante «fuera de tiempo» y aviso `LATE_PAYMENT_APPLIED` | Ninguna |
+| Otro pago para un cobro ya pagado (pago adicional) | Igual: se aplica a lo disponible del cliente, con su propio comprobante | Ninguna |
+| Pago tardío o adicional mayor a lo disponible del cliente | Se guarda el pago; ninguna deuda cambia | `OVERPAYMENT` |
+| Pago tardío o adicional que necesitaría más de 20 notas | Se guarda el pago; ninguna deuda cambia | `NO_ACTIVE_CHARGE` (tardío) o `SECOND_PAYMENT` (adicional) |
+| Monto distinto al del cobro, vigente o no | Se guarda el pago; nunca se aplica solo | `AMOUNT_MISMATCH` |
+| Cobro inexistente | Se guarda el pago | `NO_ACTIVE_CHARGE` |
 | `apiKeyId` que no es el de la instalación | Se guarda el pago; no salda | `FOREIGN_API_KEY` |
 | Firma inválida | 401, no se guarda nada | Ninguna |
 | `storeId` ajeno en la metadata | Se guarda bajo el negocio de la instalación | `STORE_MISMATCH` |
 | Firmado pero ilegible | 200, se guarda la entrega | `MALFORMED_EVENT` |
+
+Lo que otro cobro vigente tiene apartado nunca se toca al aplicar un pago
+tardío o adicional. Perdonar una nota no genera comprobante ni cuenta como
+cobrado. Cuando un aviso trae varios pagos, se registran uno tras otro: el
+segundo se decide con el saldo que dejó el primero.
+
+El día de un pago en el corte es el día en que se registró, en la zona horaria
+del negocio (`STORE_TIMEZONE`, por defecto `America/Mexico_City`). La zona se
+resuelve con `zoneinfo`; el paquete `tzdata` va en la capa de Lambda para no
+depender de que el sistema traiga la base de zonas.
 
 La comprobación del `apiKeyId` necesita saber cuál es el de la instalación: es
 un identificador, no un secreto. En local va en `PEY_API_KEY_ID` (el simulador
