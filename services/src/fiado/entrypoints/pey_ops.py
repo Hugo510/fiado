@@ -1,8 +1,10 @@
 """Lambda de operación manual contra pey. No tiene ruta HTTP.
 
-Existe para probar el hito 1 de punta a punta antes de que lleguen los cobros
-del hito 2, que la sustituyen por POST /api/charges y la acción "verificar
-pago". Se invoca con `aws lambda invoke`. Cada `create_qr` crea un cobro real.
+Existe para la primera prueba real con pey: crea un QR suelto y lo concilia sin
+pasar por clientes ni deudas. La aplicación usa POST /api/charges y
+POST /api/charges/{id}/verify. Se invoca con `aws lambda invoke`. Cada
+`create_qr` crea un cobro real, y su pago queda con una excepción
+NO_ACTIVE_CHARGE porque no pertenece a ningún cobro del fiado.
 
     {"action": "create_qr", "amountCents": 1}
     {"action": "verify", "channel": "QR", "reference": "<id del QR>"}

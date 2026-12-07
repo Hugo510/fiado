@@ -1,5 +1,15 @@
 {
   "GET /health": { "handler": "fiado.entrypoints.health.handler", "auth": false },
   "GET /api/health": { "handler": "fiado.entrypoints.health.handler", "auth": true },
-  "POST /webhooks/pey": { "handler": "fiado.entrypoints.webhook.handler", "auth": false }
+  "POST /webhooks/pey": { "handler": "fiado.entrypoints.webhook.handler", "auth": false },
+  "GET /api/me": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "GET /api/customers": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "POST /api/customers": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "GET /api/customers/{id}/debts": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "POST /api/debts": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "POST /api/debts/{id}/cancel": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "POST /api/charges": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "GET /api/charges/{id}": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "POST /api/charges/{id}/verify": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "GET /api/events": { "handler": "fiado.entrypoints.api.handler", "auth": true }
 }

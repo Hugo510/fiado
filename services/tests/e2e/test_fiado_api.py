@@ -1,0 +1,402 @@
+"""La API del fiado de punta a punta en local: HTTP, DynamoDB Local y el simulador de pey.
+
+Recorre lo mismo que hará la aplicación web: alta de cliente, fiado, cobro,
+aviso firmado de pey y aviso en mostrador, con los dos roles. Los seis casos de
+la tabla de excepciones se reproducen contra las transacciones reales de DynamoDB.
+"""
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+from urllib.parse import quote
+
+import pytest
+
+from fiado.infrastructure.pey_simulator import SimulatedPeyGateway
+from fiado_local.emit import build_deliveries, send
+from fiado_local.server import create_server
+from tests.fakes import FAKE_WEBHOOK_SECRET
+
+pytestmark = pytest.mark.integration
+OWNER, EMPLOYEE = "dev-owner", "dev-employee"
+
+
+class Api:
+    def __init__(self, base: str) -> None:
+        self.base = base
+
+    def call(self, method: str, path: str, token: str | None, body=None, headers=None):
+        request = urllib.request.Request(
+            f"{self.base}{path}",
+            method=method,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={
+                **({"authorization": f"Bearer {token}"} if token else {}),
+                **({"content-type": "application/json"} if body is not None else {}),
+                **(headers or {}),
+            },
+        )
+        try:
+            with urllib.request.urlopen(request) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read())
+
+    def get(self, path: str, token: str | None = EMPLOYEE):
+        return self.call("GET", path, token)
+
+    def post(self, path: str, body=None, token: str | None = EMPLOYEE, **headers: str):
+        return self.call("POST", path, token, body if body is not None else {}, headers)
+
+    def customer_with_debts(self, *amounts: int) -> tuple[str, list[str]]:
+        status, created = self.post(
+            "/api/customers", {"name": "Lupita Ficticia", "phone": "5555550101", "consent": True}
+        )
+        assert status == 201, created
+        customer_id = created["customer"]["id"]
+        debts = []
+        for number, amount in enumerate(amounts, start=1):
+            status, body = self.post(
+                "/api/debts",
+                {"customerId": customer_id, "concept": f"Nota {number}", "amountCents": amount},
+            )
+            assert status == 201, body
+            debts.append(body["debt"]["id"])
+        return customer_id, debts
+
+    def charge(self, debt_ids: list[str], channel: str = "QR", **headers: str) -> dict:
+        status, body = self.post(
+            "/api/charges", {"debtIds": debt_ids, "channel": channel}, **headers
+        )
+        assert status == 201, body
+        return body["charge"]
+
+    def balance(self, customer_id: str) -> int:
+        _, body = self.get("/api/customers", OWNER)
+        return next(c["balanceCents"] for c in body["customers"] if c["id"] == customer_id)
+
+    def debt_statuses(self, customer_id: str, debt_ids: list[str] | None = None) -> list[str]:
+        """Estados de las deudas, en el orden de `debt_ids` si se da."""
+        _, body = self.get(f"/api/customers/{customer_id}/debts", OWNER)
+        by_id = {debt["id"]: debt["status"] for debt in body["debts"]}
+        return [by_id[debt_id] for debt_id in debt_ids or by_id]
+
+    def charge_status(self, charge_id: str) -> str:
+        return self.get(f"/api/charges/{charge_id}")[1]["charge"]["status"]
+
+
+@pytest.fixture
+def api(dynamodb_table, local_env) -> Api:
+    server = create_server(port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield Api(f"http://127.0.0.1:{server.server_address[1]}")
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def simulator(local_env) -> SimulatedPeyGateway:
+    import time
+
+    return SimulatedPeyGateway(
+        state_path=Path(local_env["PEY_SIMULATOR_STATE"]), clock=lambda: int(time.time())
+    )
+
+
+@pytest.fixture
+def emit(api, simulator, dynamodb_table):
+    """Envía por HTTP los avisos firmados de un caso, sobre un cobro ya creado."""
+
+    def _emit(case: str, charge: dict, **kwargs) -> list[str]:
+        reference = _reference(dynamodb_table, charge["id"])
+        deliveries = build_deliveries(
+            case,
+            simulator=simulator,
+            secret=FAKE_WEBHOOK_SECRET,
+            store_id="tienda-demo",
+            reference=reference,
+            event={"QR": "qr", "PUSH": "pn", "LINK": "link"}[charge["channel"]],
+            amount_cents=charge["amountCents"],
+            **kwargs,
+        )
+        sent = [send(delivery, f"{api.base}/webhooks/pey") for delivery in deliveries]
+        return [json.loads(item.body)["status"] for item in sent]
+
+    return _emit
+
+
+def _items(dynamodb_table, prefix: str) -> list[dict]:
+    client, table = dynamodb_table
+    items = client.scan(TableName=table, ConsistentRead=True)["Items"]
+    return [item for item in items if item["SK"]["S"].startswith(prefix)]
+
+
+def _reference(dynamodb_table, charge_id: str) -> str:
+    [charge] = [c for c in _items(dynamodb_table, "CHARGE#") if c["chargeId"]["S"] == charge_id]
+    return charge["peyReference"]["S"]
+
+
+def _reasons(dynamodb_table) -> list[str]:
+    return sorted(item["reason"]["S"] for item in _items(dynamodb_table, "EXC#"))
+
+
+# --- Identidad y roles -------------------------------------------------------------
+
+
+def test_las_rutas_del_fiado_piden_usuario_y_dicen_quien_es(api: Api) -> None:
+    assert api.get("/api/me", None)[0] == 401
+    assert api.get("/api/customers", "token-inventado")[0] == 401
+    assert api.get("/api/me", OWNER) == (
+        200,
+        {
+            "user": {"id": "dev-owner", "email": "duena@fiado.example", "role": "owner"},
+            "store": {"id": "tienda-demo", "name": "Mi negocio"},
+        },
+    )
+    assert api.get("/api/me", EMPLOYEE)[1]["user"]["role"] == "employee"
+
+
+def test_el_empleado_no_recibe_saldos_ni_celulares_completos(api: Api) -> None:
+    customer_id, _ = api.customer_with_debts(4_550, 10_500)
+
+    [as_employee] = api.get("/api/customers", EMPLOYEE)[1]["customers"]
+    [as_owner] = api.get("/api/customers", OWNER)[1]["customers"]
+
+    assert as_employee == {
+        "id": customer_id,
+        "name": "Lupita Ficticia",
+        "phoneMasked": "••• ••• 0101",
+        "owes": True,
+    }
+    assert (as_owner["balanceCents"], as_owner["phone"]) == (15_050, "5555550101")
+    employee_view = json.dumps(api.get(f"/api/customers/{customer_id}/debts", EMPLOYEE)[1])
+    assert "balanceCents" not in employee_view and "5555550101" not in employee_view
+
+
+def test_errores_con_codigo_estable_y_mensaje_legible(api: Api) -> None:
+    customer_id, [debt_id] = api.customer_with_debts(1_000)
+    cases = [
+        (api.post("/api/customers", {"name": "Ana Ficticia", "phone": "123", "consent": True}),
+         400, "INVALID_PHONE"),
+        (api.post("/api/customers", {"name": "Ana Ficticia", "phone": "5555550102"}),
+         400, "CONSENT_REQUIRED"),
+        (api.post("/api/debts", {"customerId": customer_id, "concept": "Pan", "amountCents": 10.5}),
+         400, "INVALID_AMOUNT"),
+        (api.post("/api/debts", {"customerId": "no-existe", "concept": "Pan", "amountCents": 10}),
+         404, "CUSTOMER_NOT_FOUND"),
+        (api.post(f"/api/debts/{debt_id}/cancel", token=EMPLOYEE), 403, "FORBIDDEN"),
+        (api.post("/api/charges", {"debtIds": [debt_id], "channel": "EFECTIVO"}),
+         400, "INVALID_CHANNEL"),
+        (api.post("/api/charges", {"debtIds": [debt_id], "channel": "LINK"}),
+         409, "CHANNEL_UNAVAILABLE"),
+        (api.get("/api/charges/no-existe"), 404, "CHARGE_NOT_FOUND"),
+        (api.get("/api/customers/no-existe/debts"), 404, "CUSTOMER_NOT_FOUND"),
+    ]  # fmt: skip
+    for (status, body), expected_status, code in cases:
+        assert (status, body["code"]) == (expected_status, code), body
+        assert body["message"] and "Traceback" not in body["message"]
+
+
+# --- Anotar, cobrar y saldar -------------------------------------------------------
+
+
+@pytest.mark.parametrize("channel", ["QR", "PUSH"])
+def test_anotar_cobrar_y_saldar_con_aviso_en_mostrador(api: Api, emit, channel: str) -> None:
+    customer_id, debts = api.customer_with_debts(4_550, 10_500)
+    cursor = api.get("/api/events")[1]["cursor"]
+
+    charge = api.charge(debts, channel)
+    assert (charge["status"], charge["amountCents"]) == ("PENDING", 15_050)
+    assert bool(charge["qrString"]) is (channel == "QR")
+    assert api.debt_statuses(customer_id) == ["CHARGING", "CHARGING"]
+    assert api.get(f"/api/events?since={cursor}")[1]["events"] == []
+
+    assert emit("normal", charge) == ["RECORDED"]
+
+    assert api.charge_status(charge["id"]) == "PAID"
+    assert api.debt_statuses(customer_id) == ["PAID", "PAID"]
+    assert api.balance(customer_id) == 0
+    news = api.get(f"/api/events?since={cursor}", EMPLOYEE)[1]
+    [event] = news["events"]
+    assert (event["type"], event["customerName"], event["chargeId"]) == (
+        "CHARGE_PAID",
+        "Lupita Ficticia",
+        charge["id"],
+    )
+    again = api.get(f"/api/events?since={quote(news['cursor'])}")[1]
+    assert (again["events"], again["cursor"]) == ([], news["cursor"]), "no se repite"
+    [as_employee] = api.get("/api/customers", EMPLOYEE)[1]["customers"]
+    assert as_employee["owes"] is False
+
+
+def test_sin_aviso_verificar_pago_salda(api: Api, simulator, dynamodb_table) -> None:
+    customer_id, debts = api.customer_with_debts(2_500)
+    charge = api.charge(debts)
+    simulator.pay(_reference(dynamodb_table, charge["id"]))
+
+    status, body = api.post(f"/api/charges/{charge['id']}/verify")
+
+    assert (status, body["charge"]["status"]) == (200, "PAID")
+    assert api.balance(customer_id) == 0
+    assert api.post(f"/api/charges/{charge['id']}/verify")[1]["charge"]["status"] == "PAID"
+    assert len(_items(dynamodb_table, "PAY#")) == 1
+
+
+def test_doble_toque_no_crea_dos_cobros(api: Api, dynamodb_table) -> None:
+    _, debts = api.customer_with_debts(2_500)
+    key = {"idempotency-key": "toque-ficticio-0001"}
+
+    first = api.charge(debts, **key)
+    second = api.charge(debts, **key)
+
+    assert second["id"] == first["id"]
+    assert len(_items(dynamodb_table, "CHARGE#")) == 1
+    status, body = api.post("/api/charges", {"debtIds": debts, "channel": "QR"})
+    assert (status, body["code"]) == (409, "DEBT_NOT_OPEN"), "sin la clave, la deuda está tomada"
+
+
+def test_el_dueno_cancela_una_deuda_abierta_y_baja_el_saldo(api: Api) -> None:
+    customer_id, [first, second] = api.customer_with_debts(1_000, 2_000)
+
+    status, body = api.post(f"/api/debts/{first}/cancel", token=OWNER)
+
+    assert (status, body["debt"]["status"]) == (200, "CANCELLED")
+    assert api.balance(customer_id) == 2_000
+    assert api.post(f"/api/debts/{first}/cancel", token=OWNER)[0] == 409
+    api.charge([second])
+    assert api.post(f"/api/debts/{second}/cancel", token=OWNER)[0] == 409, "se está cobrando"
+    assert api.balance(customer_id) == 2_000
+
+
+# --- Los seis casos de la tabla de excepciones -------------------------------------
+
+
+def test_caso_1_aviso_repetido_no_tiene_efecto(api: Api, emit, dynamodb_table) -> None:
+    customer_id, debts = api.customer_with_debts(5_000)
+    charge = api.charge(debts)
+
+    assert emit("duplicate", charge) == ["RECORDED", "DUPLICATE"]
+
+    assert api.balance(customer_id) == 0
+    assert len(_items(dynamodb_table, "PAY#")) == 1
+    assert len(_items(dynamodb_table, "EVT#")) == 1
+    assert _reasons(dynamodb_table) == []
+
+
+def test_caso_2_segundo_pago_abre_excepcion_y_ninguna_deuda_cambia(
+    api: Api, emit, dynamodb_table
+) -> None:
+    customer_id, debts = api.customer_with_debts(5_000, 700)
+    charge = api.charge(debts[:1])
+
+    assert emit("second-payment", charge) == ["RECORDED", "RECORDED"]
+
+    assert len(_items(dynamodb_table, "PAY#")) == 2
+    assert _reasons(dynamodb_table) == ["SECOND_PAYMENT"]
+    [exception] = _items(dynamodb_table, "EXC#")
+    assert exception["chargeId"] == {"S": charge["id"]}
+    assert exception["amountCents"] == {"N": "5000"}
+    assert api.debt_statuses(customer_id, debts) == ["PAID", "OPEN"]
+    assert api.balance(customer_id) == 700, "el saldo bajó una sola vez"
+    assert len(_items(dynamodb_table, "EVT#")) == 1
+
+
+def test_caso_3_monto_distinto_deja_el_cobro_pendiente(api: Api, emit, dynamodb_table) -> None:
+    customer_id, debts = api.customer_with_debts(5_000)
+    charge = api.charge(debts)
+
+    assert emit("wrong-amount", charge) == ["RECORDED"]
+
+    [payment] = _items(dynamodb_table, "PAY#")
+    assert payment["amountCents"] == {"N": "5100"}
+    assert _reasons(dynamodb_table) == ["AMOUNT_MISMATCH"]
+    assert api.charge_status(charge["id"]) == "PENDING"
+    assert api.debt_statuses(customer_id) == ["CHARGING"]
+    assert api.balance(customer_id) == 5_000
+
+
+def test_caso_4_pago_sin_cobro_vigente(api: Api, emit, dynamodb_table) -> None:
+    customer_id, debts = api.customer_with_debts(5_000)
+    charge = api.charge(debts)
+
+    # Inexistente: el aviso trae una referencia y un chargeId que nadie creó.
+    assert emit("unknown-charge", charge) == ["RECORDED"]
+    assert _reasons(dynamodb_table) == ["NO_ACTIVE_CHARGE"]
+
+    # Vencido: el cobro se marca vencido y después llega su pago.
+    client, table = dynamodb_table
+    client.update_item(
+        TableName=table,
+        Key={"PK": {"S": "STORE#tienda-demo"}, "SK": {"S": f"CHARGE#{charge['id']}"}},
+        UpdateExpression="SET validUntil = :past",
+        ExpressionAttributeValues={":past": {"N": "1000"}},
+    )
+    assert api.charge_status(charge["id"]) == "EXPIRED"
+    assert api.debt_statuses(customer_id) == ["OPEN"], "la deuda vuelve a estar abierta"
+    assert emit("normal", charge) == ["RECORDED"]
+
+    assert _reasons(dynamodb_table) == ["NO_ACTIVE_CHARGE", "NO_ACTIVE_CHARGE"]
+    assert len(_items(dynamodb_table, "PAY#")) == 2
+    assert api.debt_statuses(customer_id) == ["OPEN"]
+    assert api.balance(customer_id) == 5_000
+    assert _items(dynamodb_table, "EVT#") == []
+    assert api.charge(debts)["status"] == "PENDING", "se puede volver a cobrar"
+
+
+def test_caso_5_api_key_ajena_no_salda(api: Api, emit, dynamodb_table) -> None:
+    customer_id, debts = api.customer_with_debts(5_000)
+    charge = api.charge(debts)
+
+    assert emit("foreign-api-key", charge) == ["RECORDED"]
+
+    assert _reasons(dynamodb_table) == ["FOREIGN_API_KEY"]
+    assert api.charge_status(charge["id"]) == "PENDING"
+    assert api.balance(customer_id) == 5_000
+
+
+def test_caso_6_firma_invalida_no_guarda_nada(api: Api, emit, dynamodb_table) -> None:
+    customer_id, debts = api.customer_with_debts(5_000)
+    charge = api.charge(debts)
+
+    assert emit("invalid-signature", charge) == ["INVALID_SIGNATURE"]
+
+    assert _items(dynamodb_table, "PAY#") == [] and _items(dynamodb_table, "WH#") == []
+    assert _reasons(dynamodb_table) == []
+    assert api.charge_status(charge["id"]) == "PENDING"
+    assert api.balance(customer_id) == 5_000
+
+
+def test_dos_avisos_simultaneos_del_mismo_cobro_saldan_una_sola_vez(
+    api: Api, simulator, dynamodb_table
+) -> None:
+    """Dos pagos distintos del mismo QR llegan a la vez: uno salda y el otro es segundo pago."""
+    customer_id, debts = api.customer_with_debts(5_000)
+    charge = api.charge(debts)
+    reference = _reference(dynamodb_table, charge["id"])
+    deliveries = build_deliveries(
+        "second-payment",
+        simulator=simulator,
+        secret=FAKE_WEBHOOK_SECRET,
+        store_id="tienda-demo",
+        reference=reference,
+    )
+    results: list[int] = []
+    threads = [
+        threading.Thread(
+            target=lambda d=d: results.append(send(d, f"{api.base}/webhooks/pey").status)
+        )
+        for d in deliveries
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert results == [200, 200]
+    assert len(_items(dynamodb_table, "PAY#")) == 2
+    assert _reasons(dynamodb_table) == ["SECOND_PAYMENT"]
+    assert api.balance(customer_id) == 0
+    assert len(_items(dynamodb_table, "EVT#")) == 1

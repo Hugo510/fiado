@@ -70,7 +70,10 @@ def test_las_rutas_locales_responden_y_las_protegidas_piden_usuario(api) -> None
     assert _get(f"{api}/api/health", "dev-owner")[0] == 200
     assert _get(f"{api}/api/health", "dev-employee")[0] == 200
     assert _get(f"{api}/no-existe")[0] == 404
-    assert set(load_routes()) == {"GET /health", "GET /api/health", "POST /webhooks/pey"}
+    routes = load_routes()
+    public = {key for key, route in routes.items() if not route["auth"]}
+    assert public == {"GET /health", "POST /webhooks/pey"}, "todo lo demás exige usuario"
+    assert all(key.split(" ")[1].startswith("/api/") for key in set(routes) - public)
 
 
 def test_cobro_con_qr_pago_webhook_y_conciliacion(api, simulator, dynamodb_table) -> None:
@@ -144,15 +147,20 @@ def test_monto_distinto_se_guarda_con_el_monto_recibido(api, simulator, dynamodb
     assert payment["amountCents"] == {"N": "5100"}
 
 
-@pytest.mark.parametrize("case", ["unknown-charge", "foreign-api-key"])
-def test_casos_que_el_hito_2_convertira_en_excepciones_ya_se_guardan(
-    api, simulator, dynamodb_table, case: str
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [("unknown-charge", "NO_ACTIVE_CHARGE"), ("foreign-api-key", "FOREIGN_API_KEY")],
+)
+def test_pago_sin_cobro_o_de_otra_llave_se_guarda_con_su_excepcion(
+    api, simulator, dynamodb_table, case: str, reason: str
 ) -> None:
     [sent], [delivery] = _emit(case, api, simulator)
 
     assert sent.status == 200
     [payment] = _payments(dynamodb_table).values()
     assert payment["apiKeyId"] == {"S": delivery.event["apiKeyId"]}
+    [exception] = _exceptions(dynamodb_table)
+    assert exception["reason"] == {"S": reason}
 
 
 def _exceptions(dynamodb_table) -> list[dict]:

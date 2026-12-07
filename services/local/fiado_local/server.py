@@ -10,13 +10,14 @@ Solo para desarrollo: un proceso, sin TLS y con usuarios ficticios.
 import importlib
 import json
 import os
+import re
 import time
 import uuid
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from fiado_local.env import load_env, require_local
 from fiado_local.identity import DevIdentity
@@ -34,6 +35,27 @@ _CORS = {
 
 def load_routes() -> dict[str, dict[str, Any]]:
     return json.loads(ROUTES_PATH.read_text(encoding="utf-8"))
+
+
+def match_route(
+    routes: dict[str, dict[str, Any]], method: str, path: str
+) -> tuple[str, dict[str, Any], dict[str, str]] | None:
+    """Busca la ruta como API Gateway: primero exacta, después con `{parámetros}`.
+
+    Devuelve `(clave de ruta, ruta, parámetros de la dirección)`.
+    """
+    exact = routes.get(f"{method} {path}")
+    if exact is not None:
+        return f"{method} {path}", exact, {}
+    for key, route in routes.items():
+        route_method, _, template = key.partition(" ")
+        if route_method != method or "{" not in template:
+            continue
+        pattern = re.sub(r"\\\{(\w+)\\\}", r"(?P<\1>[^/]+)", re.escape(template))
+        found = re.fullmatch(pattern, path)
+        if found:
+            return key, route, found.groupdict()
+    return None
 
 
 def _resolve(dotted: str) -> Callable[[dict[str, Any], object], dict[str, Any]]:
@@ -59,28 +81,36 @@ def http_api_event(
     headers: dict[str, str],
     body: bytes,
     claims: dict[str, str] | None,
+    route_key: str | None = None,
+    path_parameters: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Evento de API Gateway HTTP API, formato de carga 2.0."""
     request_context: dict[str, Any] = {
         "http": {"method": method, "path": path, "sourceIp": "127.0.0.1"},
         "requestId": str(uuid.uuid4()),
-        "routeKey": f"{method} {path}",
+        "routeKey": route_key or f"{method} {path}",
         "stage": "$default",
         "timeEpoch": int(time.time() * 1000),
     }
     if claims is not None:
         request_context["authorizer"] = {"jwt": {"claims": claims, "scopes": None}}
-    return {
+    event: dict[str, Any] = {
         "version": "2.0",
-        "routeKey": f"{method} {path}",
+        "routeKey": route_key or f"{method} {path}",
         "rawPath": path,
         "rawQueryString": query,
+        "queryStringParameters": {
+            name: ",".join(values) for name, values in parse_qs(query).items()
+        }
+        or None,
+        "pathParameters": path_parameters or None,
         "headers": headers,
         "requestContext": request_context,
         # El cuerpo viaja tal cual: la firma del webhook se calcula sobre él.
         "body": body.decode("utf-8") if body else None,
         "isBase64Encoded": False,
     }
+    return event
 
 
 def make_handler(
@@ -100,10 +130,11 @@ def make_handler(
 
         def _dispatch(self, method: str) -> None:
             url = urlsplit(self.path)
-            route = routes.get(f"{method} {url.path}")
-            if route is None:
+            matched = match_route(routes, method, url.path)
+            if matched is None:
                 self._json(404, {"message": "Not Found"})
                 return
+            route_key, route, path_parameters = matched
 
             length = int(self.headers.get("content-length") or 0)
             if length > MAX_REQUEST_BYTES:
@@ -127,6 +158,8 @@ def make_handler(
                 headers=headers,
                 body=body,
                 claims=claims,
+                route_key=route_key,
+                path_parameters=path_parameters,
             )
             try:
                 result = _resolve(route["handler"])(event, LambdaContext(route["handler"]))

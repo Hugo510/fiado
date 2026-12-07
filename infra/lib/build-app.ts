@@ -41,6 +41,9 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
       props.layerRequirementsPath ?? path.join(REPO_ROOT, "services", "layer"),
     storeId: contextString(app, "storeId") ?? "main",
     webhookSecretFormat: webhookSecretFormat(app),
+    storeName: contextString(app, "storeName"),
+    peyApiKeyId: contextString(app, "peyApiKeyId"),
+    webUrl: httpsUrl(app, "webUrl"),
   });
   const web = new WebStack(app, "FiadoWeb", {
     env,
@@ -60,6 +63,15 @@ function webhookSecretFormat(app: App): "base64" | "text" {
     throw new Error(`peyWebhookSecretFormat debe ser "base64" o "text", no "${value}"`);
   }
   return value;
+}
+
+/** Contexto opcional que debe ser una dirección HTTPS, sin diagonal final. */
+function httpsUrl(app: App, key: string): string | undefined {
+  const value = contextString(app, key);
+  if (value !== undefined && !value.startsWith("https://")) {
+    throw new Error(`${key} debe empezar con https://`);
+  }
+  return value?.replace(/\/+$/, "");
 }
 
 /** Lee configuración de `cdk.json` o de `-c clave=valor`. Vacío cuenta como ausente. */

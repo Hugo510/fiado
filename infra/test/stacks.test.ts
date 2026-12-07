@@ -97,7 +97,7 @@ test("API: los secretos nacen con un marcador, nunca con un valor real", () => {
   t.api.allResourcesProperties("AWS::SecretsManager::Secret", { SecretString: "PENDIENTE" });
 });
 
-test("API: cada Lambda lee solo su secreto y el webhook solo escribe en la tabla", () => {
+test("API: cada Lambda lee solo su secreto y ninguna puede borrar ni recorrer la tabla", () => {
   const template = t.api.toJSON() as {
     Resources: Record<string, { Type: string; Properties: Record<string, unknown> }>;
   };
@@ -112,7 +112,17 @@ test("API: cada Lambda lee solo su secreto y el webhook solo escribe en la tabla
   assert.match(webhook, /PeyWebhookSecret/);
   assert.doesNotMatch(webhook, /PeyApiKey|PeyBankAccountId/);
   assert.match(webhook, /dynamodb:PutItem/);
-  assert.doesNotMatch(webhook, /dynamodb:(\*|GetItem|Query|Scan|DeleteItem|UpdateItem)/);
+  assert.doesNotMatch(webhook, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
+
+  // La de API crea cobros con la llave de pey y nunca ve el secreto del webhook.
+  const api = policyOf("ApiFunctionServiceRole");
+  assert.match(api, /PeyApiKey/);
+  assert.match(api, /PeyBankAccountId/);
+  assert.doesNotMatch(api, /PeyWebhookSecret/);
+  assert.doesNotMatch(api, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
+  // El índice 2 localiza el cobro de un pago: ambas deben poder consultarlo.
+  assert.match(webhook, /index\/\*/);
+  assert.match(api, /index\/\*/);
 
   const ops = policyOf("PeyOpsFunctionServiceRole");
   assert.match(ops, /PeyApiKey/);

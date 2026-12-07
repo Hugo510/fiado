@@ -13,13 +13,16 @@ que boto3 lee por su cuenta.
 """
 
 import os
+import secrets
 import time
 from collections.abc import Callable
 from enum import StrEnum
 from functools import cache
 from pathlib import Path
 
-from fiado.application.ports import PeyGateway
+from fiado.application.charges import Charges, ChargeSettings
+from fiado.application.customers import Customers
+from fiado.application.ports import Ledger, PeyGateway
 from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
 from fiado.application.verify_payment import VerifyPeyPayment
@@ -94,18 +97,74 @@ def pey_gateway() -> PeyGateway:
     return PeyClient(api_key=_secret("PEY_API_KEY_SECRET_ID", "PEY_API_KEY"))
 
 
+def _new_id() -> str:
+    """Identificador propio: ordenable por fecha de creación y difícil de adivinar."""
+    return f"{int(time.time()):010x}{secrets.token_hex(6)}"
+
+
+def api_key_id() -> str | None:
+    """Identificador (no secreto) de la llave de pey de esta instalación.
+
+    Sirve para rechazar avisos de otra llave. Si no se configura, esa
+    comprobación no se hace. El simulador usa siempre el suyo.
+    """
+    configured = os.environ.get("PEY_API_KEY_ID", "").strip()
+    if configured:
+        return configured
+    if payments_mode() is PaymentsMode.SIMULATOR:
+        from fiado.infrastructure.pey_simulator import SIMULATED_API_KEY_ID
+
+        return SIMULATED_API_KEY_ID
+    return None
+
+
 @cache
-def payment_recorder() -> RecordPeyPayments:
+def _dynamodb() -> object:
     import boto3
 
+    return boto3.client("dynamodb")
+
+
+@cache
+def ledger() -> Ledger:
+    from fiado.infrastructure.dynamodb_ledger import DynamoDbLedger
+
+    return DynamoDbLedger(
+        client=_dynamodb(), table_name=os.environ["TABLE_NAME"], store_id=os.environ["STORE_ID"]
+    )
+
+
+@cache
+def payment_recorder() -> RecordPeyPayments:
     from fiado.infrastructure.dynamodb_payment_inbox import DynamoDbPaymentInbox
 
     return RecordPeyPayments(
-        inbox=DynamoDbPaymentInbox(
-            client=boto3.client("dynamodb"), table_name=os.environ["TABLE_NAME"]
-        ),
+        inbox=DynamoDbPaymentInbox(client=_dynamodb(), table_name=os.environ["TABLE_NAME"]),
+        ledger=ledger(),
         store_id=os.environ["STORE_ID"],
         clock=_clock,
+        api_key_id=api_key_id,
+    )
+
+
+@cache
+def customers() -> Customers:
+    return Customers(ledger=ledger(), clock=_clock, new_id=_new_id)
+
+
+@cache
+def charges() -> Charges:
+    return Charges(
+        ledger=ledger(),
+        pey=pey_gateway,
+        verifier=verify_pey_payment,
+        settings=ChargeSettings(
+            store_id=os.environ["STORE_ID"],
+            bank_account_id=bank_account_id(),
+            web_url=os.environ.get("WEB_URL") or None,
+        ),
+        clock=_clock,
+        new_id=_new_id,
     )
 
 
@@ -132,5 +191,14 @@ def verify_pey_payment() -> VerifyPeyPayment:
 
 def reset() -> None:
     """Olvida los adaptadores construidos. Para pruebas que cambian el entorno."""
-    for factory in (pey_gateway, payment_recorder, receive_pey_webhook, verify_pey_payment):
+    for factory in (
+        pey_gateway,
+        payment_recorder,
+        receive_pey_webhook,
+        verify_pey_payment,
+        _dynamodb,
+        ledger,
+        customers,
+        charges,
+    ):
         factory.cache_clear()

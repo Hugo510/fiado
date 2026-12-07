@@ -1,0 +1,210 @@
+"""Lambda de API: todas las rutas bajo /api. API Gateway ya validó el token.
+
+Aquí solo se traduce HTTP a casos de uso: se lee quién llama y con qué rol, se
+invoca el caso de uso y se da forma a la respuesta. Los errores salen con un
+código estable y un mensaje legible, sin detalles internos.
+"""
+
+import json
+import os
+from datetime import UTC, datetime
+from typing import Any
+
+from aws_lambda_powertools import Logger
+from aws_lambda_powertools.event_handler import APIGatewayHttpResolver, Response, content_types
+
+from fiado.application.ports import PaymentGatewayError
+from fiado.domain.errors import Conflict, DomainError, Forbidden, NotFound, ValidationError
+from fiado.domain.roles import Actor, Role
+from fiado.entrypoints import bootstrap, presenters
+from fiado.infrastructure.secrets import SecretNotConfigured
+
+logger = Logger(service="fiado-api")
+app = APIGatewayHttpResolver()
+
+IDEMPOTENCY_HEADER = "idempotency-key"
+_STATUS_BY_ERROR = {ValidationError: 400, Forbidden: 403, NotFound: 404, Conflict: 409}
+
+
+def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
+    return app.resolve(event, context)
+
+
+# --- Quién llama -------------------------------------------------------------------
+
+
+def current_actor() -> Actor:
+    """El usuario y su rol salen de los claims que entrega el autorizador."""
+    context = app.current_event.raw_event.get("requestContext") or {}
+    claims = ((context.get("authorizer") or {}).get("jwt") or {}).get("claims") or {}
+    # API Gateway entrega los grupos de Cognito como texto: "[owner]" o "[a b]".
+    groups = set(str(claims.get("cognito:groups", "")).strip("[]").replace(",", " ").split())
+    user_id = str(claims.get("sub") or "")
+    if not user_id or not groups & {Role.OWNER.value, Role.EMPLOYEE.value}:
+        raise Forbidden("Tu usuario no tiene un rol en este negocio.", "NO_ROLE")
+    role = Role.OWNER if Role.OWNER.value in groups else Role.EMPLOYEE
+    return Actor(user_id=user_id, role=role, email=claims.get("email"))
+
+
+def _body() -> dict[str, Any]:
+    try:
+        body = app.current_event.json_body
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise ValidationError("El cuerpo debe ser un objeto JSON.", "INVALID_BODY")
+    return body
+
+
+def _json(payload: dict[str, Any], status: int = 200) -> Response:
+    return Response(
+        status_code=status,
+        content_type=content_types.APPLICATION_JSON,
+        body=json.dumps(payload, ensure_ascii=False),
+        headers={"cache-control": "no-store"},
+    )
+
+
+def _error(status: int, code: str, message: str) -> Response:
+    return _json({"code": code, "message": message}, status)
+
+
+# --- Errores -----------------------------------------------------------------------
+
+
+@app.exception_handler(DomainError)
+def _domain_error(error: DomainError) -> Response:
+    status = next((s for kind, s in _STATUS_BY_ERROR.items() if isinstance(error, kind)), 400)
+    return _error(status, error.code, str(error))
+
+
+@app.exception_handler(PaymentGatewayError)
+def _gateway_error(error: PaymentGatewayError) -> Response:
+    logger.error("pey_error", extra={"error_class": type(error).__name__, "detail": str(error)})
+    return _error(502, "PAYMENTS_UNAVAILABLE", "No pudimos crear el cobro. Intenta de nuevo.")
+
+
+@app.exception_handler(SecretNotConfigured)
+def _not_ready(error: SecretNotConfigured) -> Response:
+    logger.error("secret_not_configured", extra={"detail": str(error)})
+    return _error(503, "NOT_READY", "El negocio todavía no termina de configurar sus cobros.")
+
+
+@app.not_found
+def _route_not_found(error: Exception) -> Response:
+    return _error(404, "NOT_FOUND", "La ruta no existe.")
+
+
+# --- Rutas -------------------------------------------------------------------------
+
+
+@app.get("/api/me")
+def me() -> Response:
+    actor = current_actor()
+    return _json(
+        {
+            "user": {"id": actor.user_id, "email": actor.email, "role": actor.role.value},
+            "store": {
+                "id": os.environ["STORE_ID"],
+                "name": os.environ.get("STORE_NAME") or "Mi negocio",
+            },
+        }
+    )
+
+
+@app.get("/api/customers")
+def list_customers() -> Response:
+    actor = current_actor()
+    customers = bootstrap.customers().list()
+    return _json({"customers": [presenters.customer(c, actor) for c in customers]})
+
+
+@app.post("/api/customers")
+def register_customer() -> Response:
+    actor = current_actor()
+    body = _body()
+    customer = bootstrap.customers().register(
+        name=body.get("name"), phone=body.get("phone"), consent=body.get("consent")
+    )
+    logger.info("customer_registered", extra={"customer_id": customer.id, "by": actor.user_id})
+    return _json({"customer": presenters.customer(customer, actor)}, 201)
+
+
+@app.get("/api/customers/<customer_id>/debts")
+def customer_debts(customer_id: str) -> Response:
+    actor = current_actor()
+    return _json(
+        presenters.customer_debts(bootstrap.customers().debts_of(actor, customer_id), actor)
+    )
+
+
+@app.post("/api/debts")
+def record_debt() -> Response:
+    actor = current_actor()
+    body = _body()
+    debt = bootstrap.customers().record_debt(
+        actor,
+        customer_id=body.get("customerId"),
+        concept=body.get("concept"),
+        amount_cents=body.get("amountCents"),
+    )
+    logger.info("debt_recorded", extra={"debt_id": debt.id, "by": actor.user_id})
+    return _json({"debt": presenters.debt(debt)}, 201)
+
+
+@app.post("/api/debts/<debt_id>/cancel")
+def cancel_debt(debt_id: str) -> Response:
+    actor = current_actor()
+    debt = bootstrap.customers().cancel_debt(actor, debt_id)
+    logger.info("debt_cancelled", extra={"debt_id": debt.id, "by": actor.user_id})
+    return _json({"debt": presenters.debt(debt)})
+
+
+@app.post("/api/charges")
+def create_charge() -> Response:
+    actor = current_actor()
+    body = _body()
+    headers = {name.lower(): value for name, value in (app.current_event.headers or {}).items()}
+    charge = bootstrap.charges().create(
+        actor,
+        debt_ids=body.get("debtIds"),
+        channel=body.get("channel"),
+        idempotency_key=headers.get(IDEMPOTENCY_HEADER) or None,
+    )
+    logger.info(
+        "charge_created",
+        extra={"charge_id": charge.id, "channel": charge.channel.value, "by": actor.user_id},
+    )
+    return _json({"charge": presenters.charge(charge)}, 201)
+
+
+@app.get("/api/charges/<charge_id>")
+def get_charge(charge_id: str) -> Response:
+    current_actor()
+    return _json({"charge": presenters.charge(bootstrap.charges().get(charge_id))})
+
+
+@app.post("/api/charges/<charge_id>/verify")
+def verify_charge(charge_id: str) -> Response:
+    current_actor()
+    return _json({"charge": presenters.charge(bootstrap.charges().verify(charge_id))})
+
+
+@app.get("/api/events")
+def events() -> Response:
+    """Novedades para el mostrador. Sin `since` no devuelve historia: solo el
+    punto desde el cual preguntar la próxima vez."""
+    current_actor()
+    since = (app.current_event.query_string_parameters or {}).get("since")
+    if not since:
+        now = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return _json({"events": [], "cursor": now})
+    if len(since) > 120 or any(character in since for character in "\n\r\x00"):
+        raise ValidationError("El cursor no es válido.", "INVALID_CURSOR")
+    found = bootstrap.ledger().list_events(after=since)
+    return _json(
+        {
+            "events": [presenters.event(item) for item in found],
+            "cursor": found[-1].cursor if found else since,
+        }
+    )

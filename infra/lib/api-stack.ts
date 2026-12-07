@@ -24,13 +24,37 @@ export interface ApiStackProps extends StackProps {
   readonly storeId: string;
   /** Cómo leer el secreto del webhook cuando no trae prefijo `whsec_`. */
   readonly webhookSecretFormat: "base64" | "text";
+  /** Nombre del negocio que muestra la aplicación. */
+  readonly storeName?: string;
+  /**
+   * Identificador (no secreto) de la llave de pey de esta instalación. Con él,
+   * un aviso firmado que venga de otra llave va a la bandeja de excepciones.
+   */
+  readonly peyApiKeyId?: string;
+  /** Dirección HTTPS del sitio; a ella vuelve el cliente tras pagar un link. */
+  readonly webUrl?: string;
 }
+
+/** Rutas de la Lambda de API. Todas exigen token de Cognito. */
+export const API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = [
+  [apigwv2.HttpMethod.GET, "/api/me"],
+  [apigwv2.HttpMethod.GET, "/api/customers"],
+  [apigwv2.HttpMethod.POST, "/api/customers"],
+  [apigwv2.HttpMethod.GET, "/api/customers/{id}/debts"],
+  [apigwv2.HttpMethod.POST, "/api/debts"],
+  [apigwv2.HttpMethod.POST, "/api/debts/{id}/cancel"],
+  [apigwv2.HttpMethod.POST, "/api/charges"],
+  [apigwv2.HttpMethod.GET, "/api/charges/{id}"],
+  [apigwv2.HttpMethod.POST, "/api/charges/{id}/verify"],
+  [apigwv2.HttpMethod.GET, "/api/events"],
+];
 
 /**
  * Stack de API: HTTP API, Lambdas en Python y contenedores de secretos.
  *
  * Cada Lambda recibe solo lo que usa: la de webhook lee el secreto del webhook
- * y escribe en la tabla; la de operación lee la llave y la cuenta de pey.
+ * y salda cobros en la tabla, sin acceso a la llave de pey; la de API lee la
+ * llave y la cuenta de pey, sin acceso al secreto del webhook.
  */
 export class ApiStack extends Stack {
   public readonly httpApi: apigwv2.HttpApi;
@@ -90,13 +114,49 @@ export class ApiStack extends Stack {
         PEY_WEBHOOK_SECRET_FORMAT: props.webhookSecretFormat,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-webhook",
+        ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
       },
     });
     peyWebhookSecret.grantRead(webhookFn);
-    props.table.grant(webhookFn, "dynamodb:PutItem");
+    // Localiza el cobro (lectura e índice 2) y lo salda en una transacción.
+    props.table.grant(
+      webhookFn,
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:GetItem",
+      "dynamodb:Query",
+    );
 
-    // Temporal: crea un QR real y concilia pagos para probar el hito 1.
-    // La sustituyen POST /api/charges y la acción "verificar pago" del hito 2.
+    // La API del negocio: clientes, deudas, cobros y avisos de mostrador.
+    const apiFn = new lambda.Function(this, "ApiFunction", {
+      ...common,
+      handler: "fiado.entrypoints.api.handler",
+      layers: [dependencies],
+      timeout: Duration.seconds(29),
+      environment: {
+        TABLE_NAME: props.table.tableName,
+        PEY_API_KEY_SECRET_ID: peyApiKey.secretArn,
+        PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId.secretArn,
+        STORE_ID: props.storeId,
+        POWERTOOLS_SERVICE_NAME: "fiado-api",
+        ...(props.storeName ? { STORE_NAME: props.storeName } : {}),
+        ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
+        ...(props.webUrl ? { WEB_URL: props.webUrl } : {}),
+      },
+    });
+    peyApiKey.grantRead(apiFn);
+    peyBankAccountId.grantRead(apiFn);
+    props.table.grant(
+      apiFn,
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:GetItem",
+      "dynamodb:Query",
+    );
+
+    // Temporal: crea un QR real y concilia pagos para la primera prueba real
+    // con pey. Se retira cuando esa prueba termine; la aplicación usa
+    // POST /api/charges y POST /api/charges/{id}/verify.
     const peyOpsFn = new lambda.Function(this, "PeyOpsFunction", {
       ...common,
       handler: "fiado.entrypoints.pey_ops.handler",
@@ -112,7 +172,13 @@ export class ApiStack extends Stack {
     });
     peyApiKey.grantRead(peyOpsFn);
     peyBankAccountId.grantRead(peyOpsFn);
-    props.table.grant(peyOpsFn, "dynamodb:PutItem");
+    props.table.grant(
+      peyOpsFn,
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:GetItem",
+      "dynamodb:Query",
+    );
 
     // --- HTTP API ----------------------------------------------------------------
     // El sitio vive en otro dominio (CloudFront) y usa tokens Bearer, sin cookies.
@@ -158,6 +224,18 @@ export class ApiStack extends Stack {
       integration: healthIntegration,
       authorizer,
     });
+    // Un solo permiso de invocación para todas las rutas de la API.
+    const apiIntegration = new HttpLambdaIntegration("ApiIntegration", apiFn, {
+      scopePermissionToRoute: false,
+    });
+    for (const [method, routePath] of API_ROUTES) {
+      this.httpApi.addRoutes({
+        path: routePath,
+        methods: [method],
+        integration: apiIntegration,
+        authorizer,
+      });
+    }
     // Sin token: la protege la firma de Standard Webhooks.
     this.httpApi.addRoutes({
       path: "/webhooks/pey",
