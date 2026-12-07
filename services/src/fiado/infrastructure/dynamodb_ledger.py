@@ -43,7 +43,11 @@ from fiado.domain.payday import (
 from fiado.domain.payments import Channel
 from fiado.domain.receipts import Receipt
 from fiado.domain.settings import StoreSettings
-from fiado.infrastructure.dynamodb_payment_inbox import TTL_ATTRIBUTE, _cancellation_codes
+from fiado.infrastructure.dynamodb_payment_inbox import (
+    OPEN_EXCEPTIONS_INDEX_KEY,
+    TTL_ATTRIBUTE,
+    _cancellation_codes,
+)
 from fiado.infrastructure.dynamodb_receipts import (
     FOLIO_PREFIX,
     RECEIPT_PREFIX,
@@ -698,9 +702,28 @@ class DynamoDbLedger:
         low, high = f"EXC#{_iso(start)}", f"EXC#{_iso(end - 1)}#~"
         return [_exception(item) for item in self._query_range(low, high)]
 
-    def count_open_exceptions(self) -> int:
-        # La bandeja es corta por naturaleza: lo que entra es lo que salió mal.
-        return sum(1 for record in self.list_exceptions() if record.is_open)
+    def count_open_exceptions(self, *, before: int | None = None) -> int:
+        """Casos abiertos, por su índice: solo están en él mientras siguen abiertos."""
+        condition = "GSI1PK = :pk"
+        values = {":pk": _s(OPEN_EXCEPTIONS_INDEX_KEY), ":store": self._pk}
+        if before is not None:
+            condition += " AND GSI1SK < :before"
+            values[":before"] = _s(_iso(before))
+        query: dict[str, Any] = {
+            "TableName": self._table,
+            "IndexName": "GSI1",
+            "KeyConditionExpression": condition,
+            "FilterExpression": "PK = :store",
+            "ExpressionAttributeValues": values,
+            "Select": "COUNT",
+        }
+        total = 0
+        while True:
+            page = self._client.query(**query)
+            total += page.get("Count", 0)
+            if "LastEvaluatedKey" not in page:
+                return total
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
     # --- Comprobantes ------------------------------------------------------------
 
@@ -778,8 +801,10 @@ class DynamoDbLedger:
             self._client.update_item(
                 TableName=self._table,
                 Key={"PK": self._pk, "SK": _s(sort_key)},
+                # Al resolverse sale del índice de casos abiertos.
                 UpdateExpression=(
-                    "SET #s = :to, resolvedAt = :at, resolvedBy = :by, resolutionNote = :note"
+                    "SET #s = :to, resolvedAt = :at, resolvedBy = :by, resolutionNote = :note "
+                    "REMOVE GSI1PK, GSI1SK"
                 ),
                 ConditionExpression="#s = :from",
                 ExpressionAttributeNames=_STATUS,

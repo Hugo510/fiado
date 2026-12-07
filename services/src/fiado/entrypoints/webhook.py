@@ -11,6 +11,7 @@ from typing import Any
 from aws_lambda_powertools import Logger
 
 from fiado.application.receive_pey_webhook import WebhookResult, WebhookStatus
+from fiado.application.telemetry import WEBHOOK_SERVER_ERROR
 from fiado.entrypoints import bootstrap
 from fiado.infrastructure.secrets import SecretNotConfigured
 
@@ -49,6 +50,7 @@ def handle(event: dict[str, Any], use_case_factory: Any) -> dict[str, Any]:
         # Desplegado pero sin secreto cargado o con formato mal configurado:
         # pey debe reintentar más tarde. El mensaje no contiene el secreto.
         logger.error("webhook_secret_not_configured", extra={"detail": str(error)})
+        bootstrap.telemetry().count(WEBHOOK_SERVER_ERROR)
         return _response(503, "NOT_READY")
 
     if result.status is WebhookStatus.INVALID_SIGNATURE:

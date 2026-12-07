@@ -15,6 +15,7 @@ from aws_lambda_powertools.event_handler import APIGatewayHttpResolver, Response
 
 from fiado.application.ports import PaymentGatewayError
 from fiado.application.public_account import OwnCharge
+from fiado.application.telemetry import PUBLIC_RESPONSE_4XX, PUBLIC_RESPONSE_429
 from fiado.domain.charges import CustomerChargePending
 from fiado.domain.errors import Conflict, DomainError, NotFound, TooManyRequests, ValidationError
 from fiado.entrypoints import bootstrap, presenters
@@ -52,6 +53,7 @@ def _json(payload: dict[str, Any], status: int = 200, **headers: str) -> Respons
 @app.exception_handler(TooManyRequests)
 def _rate_limited(error: TooManyRequests) -> Response:
     logger.warning("public_rate_limited", extra={"route": app.current_event.route_key})
+    bootstrap.telemetry().count(PUBLIC_RESPONSE_429)
     return _json(
         {"code": error.code, "message": str(error), "retryAfterSeconds": error.retry_after},
         429,
@@ -67,6 +69,7 @@ def _charge_pending(error: CustomerChargePending) -> Response:
         payload["charge"] = presenters.own_charge(
             OwnCharge(error.charge, bootstrap.public_access().phone_last4(error.charge))
         )
+    bootstrap.telemetry().count(PUBLIC_RESPONSE_4XX)
     return _json(payload, 409)
 
 
@@ -99,6 +102,7 @@ def _domain_error(error: DomainError) -> Response:
     status = next((s for kind, s in _STATUS_BY_ERROR.items() if isinstance(error, kind)), 400)
     # Solo el código: el motivo real de un enlace que no sirve no se distingue ni aquí.
     logger.info("public_rejected", extra={"code": error.code, "status": status})
+    bootstrap.telemetry().count(PUBLIC_RESPONSE_4XX)
     return _json({"code": error.code, "message": str(error)}, status)
 
 

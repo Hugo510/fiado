@@ -19,6 +19,9 @@ from fiado.application.ports import (
 from fiado.domain.charges import ChargeOrigin
 from fiado.infrastructure.dynamodb_receipts import folio_item, receipt_item
 
+OPEN_EXCEPTIONS_INDEX_KEY = "EXCOPEN"
+"""Partición del índice 1 con los casos de «Por revisar» que siguen abiertos."""
+
 # `expiresAt` es el TTL de la tabla: solo lo llevan los registros que deben
 # borrarse solos. Los pagos no lo llevan nunca, y la vigencia de un cobro
 # tampoco se guarda ahí (usa `validUntil`).
@@ -275,6 +278,9 @@ class DynamoDbPaymentInbox:
             "reason": {"S": note.reason.value},
             "detail": {"S": note.detail},
             "createdAt": {"N": str(received_at)},
+            # Índice de casos abiertos: se cuenta sin leer la bandeja completa.
+            "GSI1PK": {"S": OPEN_EXCEPTIONS_INDEX_KEY},
+            "GSI1SK": {"S": f"{moment}#{subject}"},
         }
         for name, value in attributes.items():
             if value is not None:

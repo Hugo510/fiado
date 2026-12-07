@@ -21,6 +21,13 @@ from fiado.application.ports import (
     SettlementConflict,
     StoredPayment,
 )
+from fiado.application.telemetry import (
+    LATE_PAYMENT_APPLIED,
+    PAYMENT_EXCEPTION,
+    PAYMENT_SETTLED,
+    NoTelemetry,
+    Telemetry,
+)
 from fiado.domain.charges import Allocation, Charge, ChargeKind
 from fiado.domain.customers import Customer
 from fiado.domain.errors import Conflict
@@ -50,7 +57,9 @@ class RecordPeyPayments:
         new_receipt_id: Callable[[int], str],
         new_folio: Callable[[], str],
         api_key_id: Callable[[], str | None] = lambda: None,
+        telemetry: Telemetry | None = None,
     ) -> None:
+        self._telemetry = telemetry or NoTelemetry()
         self._inbox = inbox
         self._ledger = ledger
         self._store_id = store_id
@@ -93,7 +102,7 @@ class RecordPeyPayments:
         La entrega queda marcada como vista, de modo que un reintento de pey no
         abre la excepción dos veces.
         """
-        return self._inbox.record(
+        result = self._inbox.record(
             delivery=delivery,
             payments=[],
             source=PaymentSource.WEBHOOK,
@@ -101,6 +110,10 @@ class RecordPeyPayments:
             store_id=self._store_id,
             delivery_exception=ExceptionNote(ExceptionReason.MALFORMED_EVENT, detail),
         )
+        if not result.duplicate_delivery:
+            reason = ExceptionReason.MALFORMED_EVENT.value
+            self._telemetry.count(PAYMENT_EXCEPTION, reason=reason)
+        return result
 
     def _record_next(
         self,
@@ -120,6 +133,7 @@ class RecordPeyPayments:
                     received_at=now,
                     store_id=self._store_id,
                 )
+                self._measure(batch, result)
                 return result, rest
             except SettlementConflict:
                 # Algo cambió entre la lectura y la escritura. Se vuelve a leer
@@ -127,6 +141,20 @@ class RecordPeyPayments:
                 if attempt == MAX_ATTEMPTS - 1:
                     raise
         raise AssertionError("inalcanzable")  # pragma: no cover
+
+    def _measure(self, batch: Sequence[StoredPayment], result: InboxResult) -> None:
+        """Cuenta solo los pagos que esta escritura registró: un repetido no cuenta."""
+        new = set(result.recorded)
+        for stored in batch:
+            if stored.payment.transaction_id not in new:
+                continue
+            if stored.exception is not None:
+                self._telemetry.count(PAYMENT_EXCEPTION, reason=stored.exception.reason.value)
+            if stored.settlement is not None:
+                receipt = stored.settlement.receipt
+                self._telemetry.count(PAYMENT_SETTLED, origin=receipt.origin.value)
+                if receipt.applied_as is AppliedAs.LATE:
+                    self._telemetry.count(LATE_PAYMENT_APPLIED)
 
     def _decide_batch(
         self, payments: Sequence[PaymentNotification], now: int

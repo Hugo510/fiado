@@ -125,8 +125,12 @@ class InMemoryLedger:
     def list_exceptions_created_between(self, start: int, end: int) -> Sequence[ExceptionRecord]:
         return [record for record in self.list_exceptions() if start <= record.created_at < end]
 
-    def count_open_exceptions(self) -> int:
-        return sum(1 for record in self.exception_records.values() if record.is_open)
+    def count_open_exceptions(self, *, before: int | None = None) -> int:
+        return sum(
+            1
+            for record in self.exception_records.values()
+            if record.is_open and (before is None or record.created_at < before)
+        )
 
     def get_receipt(self, receipt_id: str) -> Receipt | None:
         return self.receipts.get(receipt_id)

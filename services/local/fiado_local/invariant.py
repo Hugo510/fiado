@@ -72,6 +72,10 @@ def violations(client: Any, table_name: str, store_id: str) -> list[str]:
         indexed = item.get("GSI1PK") == "PENDING"
         if indexed != (item["status"] == "PENDING"):
             problems.append(f"cobro {item['chargeId']}: su lugar en el índice de pendientes no va")
+    for item in _partition(client, table_name, store_id, "EXC#"):
+        indexed = item.get("GSI1PK") == "EXCOPEN"
+        if indexed != (item["status"] == "OPEN"):
+            problems.append("un caso por revisar no está donde va en el índice de abiertos")
     return problems
 
 

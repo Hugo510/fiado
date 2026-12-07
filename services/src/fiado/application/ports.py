@@ -475,7 +475,7 @@ class Ledger(Protocol):
     def list_exceptions_created_between(self, start: int, end: int) -> Sequence[ExceptionRecord]:
         """Las excepciones abiertas en `[start, end)`, por rango de llave."""
 
-    def count_open_exceptions(self) -> int:
+    def count_open_exceptions(self, *, before: int | None = None) -> int:
         """Casos por revisar, de cualquier día."""
 
     def list_pending_charges(

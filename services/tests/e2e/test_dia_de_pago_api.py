@@ -315,3 +315,32 @@ def test_las_horas_del_dia_de_pago_son_ajustes_del_dueno(api: Api, clock) -> Non
     _fridays(api, customer_id, autoPush=True, consentConfirmed=True)
     clock(FRIDAY, 9, 5)
     assert _run()["sent"] == 1
+
+
+def test_los_casos_abiertos_se_cuentan_por_su_indice_y_el_proceso_mide_los_viejos(
+    api: Api,  # noqa: F811
+    emit,  # noqa: F811
+    clock,
+    dynamodb_table,
+) -> None:
+    _, debts = api.customer_with_debts(8_000)
+    charge = api.charge(debts)
+    assert emit("wrong-amount", charge) == ["RECORDED"]
+    assert api.get("/api/summary", OWNER)[1]["openExceptions"] == 1
+    ledger = bootstrap.ledger()
+    assert ledger.count_open_exceptions(before=bootstrap.now() - 86_400) == 0
+    assert _run()["stale_exceptions"] == 0
+
+    # Un día después sigue sin revisar: el proceso lo mide para la alarma.
+    clock(FRIDAY, 13)
+    assert _run()["stale_exceptions"] == 1
+
+    [case] = api.get("/api/exceptions", OWNER)[1]["open"]
+    status, _ = api.post(f"/api/exceptions/{case['id']}/resolve", {"note": "Revisado"}, OWNER)
+    assert status == 200
+    # Resuelto, sale del índice de casos abiertos.
+    assert ledger.count_open_exceptions() == 0
+    assert _run()["stale_exceptions"] == 0
+    assert api.get("/api/summary", OWNER)[1]["openExceptions"] == 0
+    [item] = _items(dynamodb_table, "EXC#")
+    assert "GSI1PK" not in item and item["status"]["S"] == "RESOLVED"

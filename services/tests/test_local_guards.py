@@ -93,14 +93,15 @@ def test_cada_modo_elige_su_pasarela_y_su_fuente_de_secretos(local_env, monkeypa
 
     bootstrap.reset()
     monkeypatch.setenv("FIADO_PAYMENTS_MODE", "pey")
-    assert isinstance(bootstrap.pey_gateway(), PeyClient)
+    # La pasarela real va envuelta en la que mide latencia y errores.
+    assert isinstance(bootstrap.pey_gateway()._inner, PeyClient)
     assert isinstance(bootstrap.webhook_secret(), EnvSecret)
 
     bootstrap.reset()
     monkeypatch.setenv("FIADO_PAYMENTS_MODE", "aws")
     monkeypatch.setenv("WEBHOOK_SECRET_ID", "arn:aws:secretsmanager:ficticio")
     monkeypatch.setenv("PEY_API_KEY_SECRET_ID", "arn:aws:secretsmanager:ficticio")
-    assert isinstance(bootstrap.pey_gateway(), PeyClient)
+    assert isinstance(bootstrap.pey_gateway()._inner, PeyClient)
     assert isinstance(bootstrap.webhook_secret(), SecretsManagerSecret)
 
 

@@ -33,6 +33,7 @@ from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
 from fiado.application.settings import Settings
 from fiado.application.summary import DEFAULT_TIMEZONE, Summaries, business_zone
+from fiado.application.telemetry import NoTelemetry, Telemetry
 from fiado.application.verify_payment import VerifyPeyPayment
 from fiado.domain.charges import DEFAULT_MIN_PARTIAL_CENTS
 from fiado.domain.ids import time_ordered_id
@@ -127,14 +128,26 @@ def now() -> int:
 
 
 @cache
+def telemetry() -> Telemetry:
+    """Métricas de operación. Solo dentro de Lambda: en local no se registra nada."""
+    if not running_in_lambda():
+        return NoTelemetry()
+    from fiado.infrastructure.emf_telemetry import EmfTelemetry
+
+    return EmfTelemetry()
+
+
+@cache
 def pey_gateway() -> PeyGateway:
     if payments_mode() is PaymentsMode.SIMULATOR:
         from fiado.infrastructure.pey_simulator import SimulatedPeyGateway
 
         return SimulatedPeyGateway(state_path=Path(os.environ["PEY_SIMULATOR_STATE"]), clock=_clock)
+    from fiado.infrastructure.measured_pey import MeasuredPeyGateway
     from fiado.infrastructure.pey_client import PeyClient
 
-    return PeyClient(api_key=_secret("PEY_API_KEY_SECRET_ID", "PEY_API_KEY"))
+    client = PeyClient(api_key=_secret("PEY_API_KEY_SECRET_ID", "PEY_API_KEY"))
+    return MeasuredPeyGateway(client, telemetry())  # type: ignore[return-value]
 
 
 def _new_id() -> str:
@@ -257,6 +270,7 @@ def payment_recorder() -> RecordPeyPayments:
         new_receipt_id=_new_receipt_id,
         new_folio=_new_folio,
         api_key_id=api_key_id,
+        telemetry=telemetry(),
     )
 
 
@@ -337,6 +351,7 @@ def verify_pey_payment() -> VerifyPeyPayment:
 def reset() -> None:
     """Olvida los adaptadores construidos. Para pruebas que cambian el entorno."""
     for factory in (
+        telemetry,
         pey_gateway,
         payment_recorder,
         receive_pey_webhook,
