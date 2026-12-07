@@ -109,6 +109,8 @@ npm run emit -- foreign-api-key           # apiKeyId de otra llave
 npm run emit -- foreign-store             # metadata con otro storeId: se guarda bajo STORE_ID y abre excepción
 npm run emit -- malformed                 # firmado pero sin codiQrId: responde 200 y abre excepción
 npm run emit -- invalid-signature         # firmado con otro secreto: responde 401
+npm run emit -- push-rejected             # no envía nada: la siguiente solicitud al celular falla
+npm run emit -- rate-limited --times 2    # no envía nada: las siguientes 2 llamadas a pey dan 429
 ```
 
 Para reproducir un caso sobre un cobro creado desde la aplicación, pasa su id
@@ -260,6 +262,10 @@ Rutas públicas, en una función Lambda aparte y sin Cognito:
 | Ruta | Qué hace |
 | --- | --- |
 | `GET /public/account` | Todo lo que muestra Mi cuenta, en una llamada |
+| `POST /public/charges` | El cliente paga desde su celular: `{"all": true}` o `{"amountCents": n}`, con `channel` `PUSH` o `QR`. Acepta `Idempotency-Key` |
+| `GET /public/charges/{id}` | El estado de uno de sus cobros. El de otro cliente responde igual que uno que no existe |
+| `POST /public/charges/{id}/verify` | «Ya pagué, revisar»: pregunta a pey y registra por el mismo camino que el aviso |
+| `POST /public/charges/{id}/cancel` | Cancela el cobro que el cliente creó y suelta lo apartado |
 | `GET /public/receipts/{id}` | Uno de sus comprobantes, completo. El de otro cliente responde igual que uno que no existe |
 | `GET /public/receipt` | Comprueba un comprobante con el token de su enlace (`<comprobanteId>.<firma>`). Devuelve folio, fecha, monto, negocio, nombre de pila, canal y si llegó fuera de tiempo; nunca las notas ni el saldo |
 
@@ -270,7 +276,40 @@ curl -s $API/public/account -H "authorization: Bearer $TOKEN"
 ```
 
 El enlace de un comprobante no lleva versión: una vez compartido no se puede
-anular. Pagar desde Mi cuenta y el día de pago llegan en los pasos siguientes.
+anular. El día de pago llega en el paso siguiente.
+
+#### Pagar desde su celular
+
+En Mi cuenta, «Pagar desde mi celular» deja elegir cuánto (todo lo disponible u
+otra cantidad, desde el abono mínimo) y cómo (solicitud a su celular o código
+QR para escanear desde otro). La pantalla espera el pago y cambia sola a
+«Pagado»: pregunta cada 3 segundos los primeros dos minutos y después cada 10,
+se detiene al vencer el cobro y se retoma al volver a la pestaña. En el
+mostrador aparece el aviso «… pagó $100.00 desde su celular».
+
+- El cliente tiene **un solo cobro propio a la vez**. Su id queda en el cliente
+  (`customerChargeId`) en la misma transacción que aparta el dinero, con la
+  condición de que no haya otro; saldar, vencer o cancelar lo quitan. Pedir
+  otra vez lo mismo devuelve el cobro en curso; pedir algo distinto responde
+  409 `CHARGE_PENDING` con ese cobro, para seguirlo o cancelarlo. Los cobros
+  que hace la tienda no cuentan para esta regla, pero sí bajan lo disponible.
+- Vale 10 minutos por los dos canales. Al vencer se suelta lo apartado; Mi
+  cuenta suelta los cobros vencidos antes de decir cuánto se puede pagar.
+- Límites por cliente: 5 cobros nuevos cada 10 minutos, 20 al día (ventanas de
+  24 horas en UTC) y 10 revisiones cada 10 minutos. Se responde 429 con la
+  espera. Un doble toque o repetir el mismo cobro no cuenta.
+- Si pey rechaza la solicitud al celular se responde 502
+  `PAYMENTS_UNAVAILABLE`, lo apartado se suelta y la pantalla ofrece el código
+  QR. Si pey responde 429 tras sus reintentos, 503 `PAYMENTS_BUSY`.
+
+Para probarlo a mano: abre el enlace de un cliente en otra ventana, crea el
+cobro y págalo con el simulador. El id del cobro aparece en
+`GET /api/customers/<id>/debts`, en `pendingCharges`.
+
+```bash
+npm run emit -- normal --charge <id>     # el cliente paga: su página pasa a «Pagado»
+npm run emit -- push-rejected            # antes de crear el cobro: la solicitud al celular falla
+```
 
 Si tu `.env.local` es anterior a Mi cuenta, `npm run dev` le agrega
 `LINK_SIGNING_KEY` con el valor ficticio de `.env.example`. Cambiar esa llave

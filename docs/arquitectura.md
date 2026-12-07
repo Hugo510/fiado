@@ -63,7 +63,7 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Entidad | PK | SK | Atributos principales |
 | --- | --- | --- | --- |
 | Negocio | `STORE#<storeId>` | `META` | nombre, `bankAccountId` de pey, fecha de alta |
-| Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo (`balanceCents`) y apartado por cobros vigentes (`reservedCents`), en centavos. De su enlace de Mi cuenta: `linkVersion`, `linkEnabled`, `linkSharedAt` y `linkLastSeenDay` |
+| Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo (`balanceCents`) y apartado por cobros vigentes (`reservedCents`), en centavos. De su enlace de Mi cuenta: `linkVersion`, `linkEnabled`, `linkSharedAt` y `linkLastSeenDay`. `customerChargeId`: el cobro pendiente que el cliente creó desde Mi cuenta, si tiene uno |
 | Configuración | `STORE#<storeId>` | `SETTINGS` | `publicAccountEnabled`, `minPartialCents`, `linkIdleDays`. Lo que no está guardado sale de la configuración de la instalación |
 | Contador de límite | `STORE#<storeId>` | `RATE#<sujeto>#<acción>#<ventana>` | llamadas de esa ventana; caduca solo. El sujeto es el cliente o, al comprobar un comprobante, `RCPT:<id>` |
 | Deuda | `STORE#<storeId>` | `DEBT#<debtId>` | `customerId`, concepto, monto en centavos, pagado (`paidCents`), apartado (`reservedCents`), perdonado (`forgivenCents`), disponible (`availableCents`), estado, quién la anotó, fechas |
@@ -131,6 +131,10 @@ Todas las rutas bajo `/api` exigen un token de Cognito. La ruta del webhook no l
 | `POST /api/exceptions/{id}/resolve` | Cierra una excepción con nota | Dueño |
 | `POST /webhooks/pey` | Recibe los avisos de pey | Sin token, firma obligatoria |
 | `GET /public/account` | Mi cuenta del cliente | Sin Cognito: token firmado del enlace |
+| `POST /public/charges` | El cliente crea su cobro: todo o una cantidad, por solicitud al celular o QR | Sin Cognito: token firmado del enlace |
+| `GET /public/charges/{id}` | Estado de uno de sus cobros | Sin Cognito: token firmado del enlace |
+| `POST /public/charges/{id}/verify` | «Ya pagué, revisar» | Sin Cognito: token firmado del enlace |
+| `POST /public/charges/{id}/cancel` | Cancela el cobro que el cliente creó | Sin Cognito: token firmado del enlace |
 | `GET /public/receipts/{id}` | Uno de sus comprobantes | Sin Cognito: token firmado del enlace |
 | `GET /public/receipt` | Comprobación pública de un comprobante | Sin Cognito: token firmado del comprobante |
 
@@ -205,7 +209,11 @@ El cliente abre `https://<sitio>/mi-cuenta/#t=<token>`. El token (`<customerId>.
 3. Cuenta la llamada contra el límite del cliente (60 lecturas por minuto) y, si se pasó, responde 429 con el tiempo de espera.
 4. Anota la apertura del día, como mucho una vez al día, y responde con `Cache-Control: no-store`.
 
-Es una función separada de la API del negocio: no conoce ningún secreto de pey, solo lee la tabla y actualiza contadores y la última apertura, tiene concurrencia reservada y sus rutas llevan un límite propio en API Gateway. Ese límite es común a todos los clientes: un abuso sostenido puede dejar sin Mi cuenta a los demás durante ese rato, pero nunca afecta a la tienda. La llave de enlaces la genera Secrets Manager; la leen la Lambda pública (para comprobar) y la de API (para armar el enlace que la tienda comparte).
+Es una función separada de la API del negocio, con concurrencia reservada, y sus rutas llevan un límite propio en API Gateway. Ese límite es común a todos los clientes: un abuso sostenido puede dejar sin Mi cuenta a los demás durante ese rato, pero nunca afecta a la tienda. La llave de enlaces la genera Secrets Manager; la leen la Lambda pública (para comprobar) y la de API (para armar el enlace que la tienda comparte).
+
+Desde «Pagar desde su celular» esta función también crea cobros. Por eso lee la llave y la cuenta de pey y puede escribir en la tabla (`PutItem` y `UpdateItem`, dentro de las mismas transacciones que usa la API del negocio). Sigue sin leer el secreto del webhook y sin poder borrar ni recorrer la tabla. Lo que la protege de un abuso son la firma del enlace, comprobada antes de cualquier lectura, y los límites por cliente: 5 cobros nuevos cada 10 minutos, 20 al día y 10 revisiones cada 10 minutos.
+
+El cliente tiene un solo cobro propio pendiente. La transacción que aparta escribe `customerChargeId` en el cliente con la condición de que no exista; las transacciones que saldan, vencen o cancelan ese cobro lo quitan. El verificador del invariante comprueba que la seña y los cobros pendientes de origen `CUSTOMER` coinciden.
 
 El enlace de un comprobante (`/comprobante/#r=<comprobanteId>.<firma>`) usa la misma llave y no lleva versión: no se puede anular. Su comprobación pública devuelve solo folio, fecha, monto, negocio, nombre de pila, canal y si llegó fuera de tiempo.
 

@@ -391,5 +391,9 @@ Notas de implementación que no cambian ninguna regla:
 - La API devuelve el token y la ruta (`/mi-cuenta/#t=…`); la dirección completa la arma el sitio con su propio origen, así el enlace funciona igual en local y desplegado.
 - El límite de lecturas cuenta solo enlaces vigentes, para que quien conserve un enlace anulado no gaste el límite del cliente. La comprobación pública de un comprobante lleva su propio contador por comprobante (60 por minuto).
 - La llave de enlaces la genera Secrets Manager al desplegar, en lugar de cargarse a mano: nadie necesita conocerla. En local sale de `LINK_SIGNING_KEY`.
-- En el paso 3 Mi cuenta solo lee: no suelta cobros vencidos. Un cobro vencido que aún no se soltó deja de mostrarse como «en curso», pero su monto sigue apartado hasta que la tienda abre esa cuenta; se resuelve en el paso 4, cuando el cliente puede pagar.
+- Desde el paso 4 Mi cuenta suelta los cobros vencidos (un lote acotado, por el índice de pendientes) antes de decir cuánto se puede pagar. En el paso 3 solo leía.
+- Paso 4: el aviso de mostrador del pago hecho desde Mi cuenta conserva el tipo `CHARGE_PAID` y se distingue por `origin: CUSTOMER`; la pantalla dice «pagó … desde su celular».
+- Paso 4: repetir el mismo cobro (mismo monto y canal, o «todo» por el mismo canal) devuelve el que está en curso y no gasta el límite de cobros nuevos. El límite diario usa ventanas fijas de 24 horas en UTC, no el día del negocio.
+- Paso 4: el cliente puede consultar y revisar cualquier cobro suyo, pero solo cancela los que él creó; uno de la tienda responde 409 `STORE_CHARGE`.
+- Paso 4: no se sabe cómo responde pey cuando el banco rechaza la solicitud al celular (pendiente de la sección 18). El simulador lo representa con un error 422 al crearla; cualquier error de pey al crear el cobro suelta lo apartado y la pantalla ofrece el código QR.
 
