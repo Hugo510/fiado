@@ -134,3 +134,51 @@ export async function accountLink(customerId: string): Promise<string> {
   );
   return link.path;
 }
+
+// --- Día de pago: el reloj simulado -------------------------------------------------
+
+function paydayCommand(...args: string[]): string {
+  return execFileSync(process.execPath, ["scripts/py.mjs", "-m", "fiado_local.payday", ...args], {
+    cwd: ROOT,
+    stdio: "pipe",
+  }).toString();
+}
+
+/**
+ * Tabla local vacía. Los avisos de mostrador se ordenan por hora: un recorrido
+ * que mueve el reloj empieza sin avisos de otras pruebas, hechos a la hora real.
+ */
+export function resetTable(): void {
+  execFileSync(process.execPath, ["scripts/py.mjs", "-m", "fiado_local.table", "--reset"], {
+    cwd: ROOT,
+    stdio: "pipe",
+  });
+}
+
+/**
+ * Un jueves y su viernes ya pasados (zona del negocio, UTC−6). Los recorridos
+ * del día de pago ocurren en el pasado: al volver a la hora real, los avisos y
+ * cobros que dejaron no se confunden con los de las demás pruebas.
+ */
+export function pastThursdayAndFriday(): { thursday: string; friday: string } {
+  const day = new Date(Date.now() - 6 * 3_600_000);
+  day.setUTCDate(day.getUTCDate() - 7);
+  while (day.getUTCDay() !== 5) day.setUTCDate(day.getUTCDate() - 1);
+  const friday = day.toISOString().slice(0, 10);
+  day.setUTCDate(day.getUTCDate() - 1);
+  return { thursday: day.toISOString().slice(0, 10), friday };
+}
+
+/** Mueve el reloj compartido de la API local, sin correr el proceso. */
+export function setClock(at: string): void {
+  paydayCommand("--at", at, "--no-run");
+}
+
+/** `npm run payday -- --at …`: mueve el reloj y corre el proceso del día de pago. */
+export function runPayday(at: string): string {
+  return paydayCommand("--at", at);
+}
+
+export function resetClock(): void {
+  paydayCommand("--reset-clock");
+}
