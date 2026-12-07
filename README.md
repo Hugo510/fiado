@@ -72,10 +72,13 @@ Los handlers no saben dónde corren. Lo que cambia son los adaptadores, que elig
 | Secretos | Secrets Manager | `.env.local` |
 | Llave de enlaces | Secreto que genera Secrets Manager; nadie lo conoce | `LINK_SIGNING_KEY` en `.env.local` (valor ficticio en `.env.example`) |
 | Pagos | pey real | Simulador, o pey real |
+| Reloj | El del sistema | El del sistema más el desfase de `FIADO_SIMULATED_CLOCK` (`.local/reloj.json`), que mueve `npm run payday -- --at …` |
+| Día de pago | EventBridge Scheduler invoca su Lambda cada 15 minutos | `npm run payday`, a mano |
 
 La identidad de desarrollo y el servidor local se niegan a arrancar si
 `FIADO_ENV` no es `local`, si corren dentro de Lambda o si DynamoDB no apunta a
-`localhost`. Los modos de pago locales tampoco arrancan dentro de Lambda. Dos
+`localhost`. Los modos de pago locales y el reloj simulado tampoco arrancan
+dentro de Lambda. Dos
 pruebas de `infra/` fallan si la tabla o las rutas locales dejan de coincidir
 con CDK.
 
@@ -154,15 +157,15 @@ en `web/src/app/globals.css`:
 | Ruta | Pantalla | Quién |
 | --- | --- | --- |
 | `/entrar/` | Inicio de sesión. En local se elige entre dos usuarios ficticios; en AWS pide correo y contraseña de Cognito | Público |
-| `/` | Libreta: clientes, búsqueda y filtros | Dueño y empleado |
-| `/cliente/?id=` | Cuenta del cliente: anotar fiado, cobrar todo o «Solo una parte», y ver lo que está en cobro | Dueño y empleado; solo el dueño cancela notas y perdona el resto |
+| `/` | Libreta: clientes, búsqueda y filtros. Arriba, «Hoy cobran»: a quién le toca pagar hoy, qué pasó con su cobro y las acciones (mandar el cobro ahora, cobrar aquí con código, compartir recordatorio) | Dueño y empleado |
+| `/cliente/?id=` | Cuenta del cliente: anotar fiado, cobrar todo o «Solo una parte», ver lo que está en cobro y fijar su día de pago | Dueño y empleado; solo el dueño cancela notas y perdona el resto |
 | `/cobro/?id=` | Cobro en curso: QR, solicitud al celular o link, «Cancelar este cobro» y el resultado | Dueño y empleado |
 | `/comprobante/?id=` | Comprobante de un pago, consultado en vivo: folio, fecha, monto, a qué notas se aplicó y cuánto quedó debiendo | Dueño y empleado |
-| `/mi-cuenta/#t=<token>` | Mi cuenta: lo que el cliente ve con su enlace (saldo, notas abiertas, cobros en curso, sus últimos 20 pagos y cada comprobante) | Sin sesión: quien tenga el enlace |
+| `/mi-cuenta/#t=<token>` | Mi cuenta: lo que el cliente ve con su enlace (saldo, notas abiertas, cobros en curso, sus últimos 20 pagos y cada comprobante). Ahí elige su día de pago y enciende o apaga el cobro a su celular | Sin sesión: quien tenga el enlace |
 | `/comprobante/#r=<token>` | Comprobación pública de un comprobante: «Válido» con lo mínimo o «Puede ser falso» | Sin sesión: quien tenga el enlace o el código |
 | `/corte/` | Corte del día: cobrado (con su desglose por origen y cuántos fueron abonos), fiado, por cobrar, y «Buscar comprobante» por folio | Solo dueño |
 | `/excepciones/` | Bandeja "Por revisar": pagos que no saldaron ninguna nota. Se cierran con una nota | Solo dueño |
-| `/cuenta/` | Sesión y sonido del aviso. El dueño ve además los Ajustes del negocio: Mi cuenta encendida o apagada y el abono mínimo | Dueño y empleado |
+| `/cuenta/` | Sesión y sonido del aviso. El dueño ve además los Ajustes del negocio: Mi cuenta encendida o apagada, el abono mínimo y las horas del cobro automático del día de pago | Dueño y empleado |
 
 En el buscador de la libreta también se puede anotar de prisa: al escribir a
 quién, cuánto y qué («lupita 45 pan») aparece un botón que anota ese fiado con
@@ -198,7 +201,10 @@ Todas las rutas bajo `/api` exigen usuario. En local son `Bearer dev-owner`
 | `GET /api/customers/{id}/link` | El enlace de Mi cuenta del cliente, para compartirlo. Pedirlo cuenta como compartirlo y revive uno caducado | Ambos |
 | `POST /api/customers/{id}/link/rotate` | Anula el enlace (el anterior deja de servir al instante) y devuelve uno nuevo | Ambos |
 | `PUT /api/customers/{id}/link` | `{"enabled": true \| false}`: activa o desactiva el enlace sin cambiarlo | Ambos |
-| `GET` y `PUT /api/settings` | Ajustes del negocio: `publicAccountEnabled` y `minPartialCents` | Dueño |
+| `PUT /api/customers/{id}/payday` | Fija el día de pago: `frequency` (`WEEKLY`, `BIWEEKLY`, `MONTHLY`), `day` (1 a 7, 1 a 28 o `"LAST"`), `autoPush` y, para encenderlo, `consentConfirmed: true`. `frequency: null` lo quita | Ambos |
+| `POST /api/customers/{id}/payday/push` | «Mandar el cobro ahora» a quien le toca hoy. No cuenta como intento automático | Ambos |
+| `GET /api/paydays/today` | «Hoy cobran»: clientes de hoy con saldo y su estado | Ambos |
+| `GET` y `PUT /api/settings` | Ajustes del negocio: `publicAccountEnabled`, `minPartialCents`, `paydayHour` y `paydayRetryHour` (8 a 20, la segunda después de la primera) | Dueño |
 | `GET /api/summary?date=` | Corte del día: lee solo los comprobantes, notas y excepciones de ese día, por rango de llave | Dueño |
 | `GET /api/events?since=` | Avisos para el mostrador. Sin `since` devuelve solo el cursor de arranque. | Ambos |
 
@@ -266,6 +272,7 @@ Rutas públicas, en una función Lambda aparte y sin Cognito:
 | `GET /public/charges/{id}` | El estado de uno de sus cobros. El de otro cliente responde igual que uno que no existe |
 | `POST /public/charges/{id}/verify` | «Ya pagué, revisar»: pregunta a pey y registra por el mismo camino que el aviso |
 | `POST /public/charges/{id}/cancel` | Cancela el cobro que el cliente creó y suelta lo apartado |
+| `PUT /public/payday` | El cliente fija, cambia o quita su día de pago y su cobro automático. Encenderlo aquí es su consentimiento. 10 cambios cada 10 minutos |
 | `GET /public/receipts/{id}` | Uno de sus comprobantes, completo. El de otro cliente responde igual que uno que no existe |
 | `GET /public/receipt` | Comprueba un comprobante con el token de su enlace (`<comprobanteId>.<firma>`). Devuelve folio, fecha, monto, negocio, nombre de pila, canal y si llegó fuera de tiempo; nunca las notas ni el saldo |
 
@@ -276,7 +283,7 @@ curl -s $API/public/account -H "authorization: Bearer $TOKEN"
 ```
 
 El enlace de un comprobante no lleva versión: una vez compartido no se puede
-anular. El día de pago llega en el paso siguiente.
+anular.
 
 #### Pagar desde su celular
 
@@ -314,6 +321,60 @@ npm run emit -- push-rejected            # antes de crear el cobro: la solicitud
 Si tu `.env.local` es anterior a Mi cuenta, `npm run dev` le agrega
 `LINK_SIGNING_KEY` con el valor ficticio de `.env.example`. Cambiar esa llave
 anula todos los enlaces ya compartidos.
+
+### Día de pago
+
+Cada cliente puede tener un día de pago: cada semana (un día), cada quincena
+(15 y último del mes) o cada mes (día 1 a 28, o el último). Lo fija la tienda
+en la cuenta del cliente o el cliente en Mi cuenta; se guarda quién y cuándo.
+Fijado hoy, empieza en la siguiente fecha.
+
+El **cobro automático a su celular** está apagado por defecto. Se enciende solo
+con consentimiento: el cliente lo activa en Mi cuenta, o la tienda marca «… me
+lo autorizó». Con él encendido, el proceso del día de pago manda una solicitud
+por todo lo disponible:
+
+- Corre cada 15 minutos y lee solo el índice del día de pago (`GSI1PK = PAYDAY`,
+  `GSI1SK = <fecha>#<clienteId>`): a quienes les toca hoy o quedaron atrasados.
+- Manda la solicitud si ya pasó la hora del negocio (10:00 la primera, 18:00 la
+  segunda; se cambian en Ajustes), no es horario de silencio (21:00 a 8:00,
+  constante del código), el cliente tiene saldo disponible y cobro automático,
+  no tiene un cobro de día de pago pendiente y no ha pagado hoy.
+- **Máximo 2 solicitudes automáticas por fecha.** Cada intento se cuenta antes
+  de llamar a pey con una escritura condicional sobre `PAYRUN#<fecha>#<cliente>`
+  (caduca a los 90 días): dos ejecuciones simultáneas mandan una sola.
+- La solicitud vale 10 minutos (`paydayPushValiditySeconds`, 600).
+- Si pey responde con límite de llamadas, se detiene y devuelve el intento; la
+  siguiente ejecución continúa. Si pey rechaza la solicitud, el cliente queda
+  en «No se pudo mandar» y no se reintenta ese día.
+- Las fechas pasadas avanzan a la siguiente sin enviar nada.
+- Revisa hasta 200 clientes por ejecución; el resto sigue en la siguiente.
+
+En local el proceso se corre a mano, con fecha y hora simuladas si se piden
+(hora del negocio, `STORE_TIMEZONE`):
+
+```bash
+npm run payday                                       # una ejecución, a la hora del reloj
+npm run payday -- --at "2026-12-11 10:05"            # mueve el reloj y ejecuta
+npm run payday -- --at "2026-12-11 09:00" --no-run   # solo mueve el reloj
+npm run payday -- --reset-clock                      # vuelve a la hora real
+```
+
+El reloj simulado lo comparten la API local, este comando y `npm run emit`: es
+el desfase guardado en `.local/reloj.json` (`FIADO_SIMULATED_CLOCK`), y sigue
+avanzando desde la hora que se le dio. No hace falta reiniciar nada. Dentro de
+Lambda la aplicación se niega a arrancar con esa variable.
+
+Para verlo completo: mueve el reloj a un jueves, fija a un cliente «cada
+viernes» con cobro automático, corre `--at` con el viernes a las 10:05 y mira
+«Hoy cobran» en la Libreta. Paga el cobro con `npm run emit -- normal --charge
+<id>` o corre de nuevo a las 18:05 para el segundo intento.
+
+Los avisos de mostrador y las vigencias siguen ese reloj. Si mezclas datos
+hechos a la hora real con otros hechos a una hora simulada, los avisos pueden
+llegar desordenados: para una demostración limpia, `npm run db:reset` antes de
+mover el reloj y `--reset-clock` al terminar. Si tu `.env.local` es anterior,
+`npm run dev` le agrega `FIADO_SIMULATED_CLOCK`.
 
 ### Qué pasa con cada pago
 

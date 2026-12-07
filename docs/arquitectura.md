@@ -64,7 +64,8 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | --- | --- | --- | --- |
 | Negocio | `STORE#<storeId>` | `META` | nombre, `bankAccountId` de pey, fecha de alta |
 | Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo (`balanceCents`) y apartado por cobros vigentes (`reservedCents`), en centavos. De su enlace de Mi cuenta: `linkVersion`, `linkEnabled`, `linkSharedAt` y `linkLastSeenDay`. `customerChargeId`: el cobro pendiente que el cliente creó desde Mi cuenta, si tiene uno |
-| Configuración | `STORE#<storeId>` | `SETTINGS` | `publicAccountEnabled`, `minPartialCents`, `linkIdleDays`. Lo que no está guardado sale de la configuración de la instalación |
+| Corrida de día de pago | `STORE#<storeId>` | `PAYRUN#<fecha>#<customerId>` | intentos automáticos de esa fecha (máximo 2), último cobro y resultado (`SENT`, `FAILED`); caduca a los 90 días |
+| Configuración | `STORE#<storeId>` | `SETTINGS` | `publicAccountEnabled`, `minPartialCents`, `linkIdleDays`, `paydayHour`, `paydayRetryHour`, `paydayPushValiditySeconds`. Lo que no está guardado sale de la configuración de la instalación |
 | Contador de límite | `STORE#<storeId>` | `RATE#<sujeto>#<acción>#<ventana>` | llamadas de esa ventana; caduca solo. El sujeto es el cliente o, al comprobar un comprobante, `RCPT:<id>` |
 | Deuda | `STORE#<storeId>` | `DEBT#<debtId>` | `customerId`, concepto, monto en centavos, pagado (`paidCents`), apartado (`reservedCents`), perdonado (`forgivenCents`), disponible (`availableCents`), estado, quién la anotó, fechas |
 | Cobro | `STORE#<storeId>` | `CHARGE#<chargeId>` | `customerId`, asignaciones (nota y centavos, máximo 20), monto, canal, origen (`COUNTER`, `CUSTOMER`, `PAYDAY`), tipo (`FULL` o `PARTIAL`), referencia de pey, estado, vigencia |
@@ -91,6 +92,8 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Deudas de un cliente | Índice 1: `GSI1PK = CUST#<customerId>`, `GSI1SK = DEBT#<fecha>#<id>` mientras está abierta y `DEBTX#<fecha de cierre>#<id>` al cerrarse; cobrar lee solo las abiertas, de la más vieja a la más nueva |
 | Cobros pendientes, para el barrido de vigencias | Índice 1: `GSI1PK = PENDING`, `GSI1SK = <vigencia>#<chargeId>`, solo mientras el cobro está pendiente; el barrido nunca recorre los cobros del negocio |
 | Encontrar el cobro a partir de un webhook | Índice 2: `GSI2PK = PEYREF#<referencia>`, donde la referencia es el `id` del QR, el `transactionId` de la solicitud al celular o el `id` del link |
+| A quién le toca pagar hoy (proceso del día de pago y «Hoy cobran») | Índice 1: `GSI1PK = PAYDAY`, `GSI1SK = <nextDueDate>#<customerId>`, solo en clientes con día de pago; se lee hasta la fecha de hoy, por lotes |
+| Contar un intento automático | `UpdateItem` sobre `PAYRUN#<fecha>#<customerId>` con la condición de que los intentos sean los que se leyeron: dos ejecuciones simultáneas no mandan dos solicitudes |
 | Saber si un pago ya se procesó | Escritura de `PAY#<transactionId>` con condición de que no exista |
 | Saber si una entrega de webhook ya llegó | Escritura de `WH#<webhook-id>` con condición de que no exista |
 | Novedades para el mostrador | Consulta de `EVT#` posteriores a la última fecha vista |
@@ -125,11 +128,15 @@ Todas las rutas bajo `/api` exigen un token de Cognito. La ruta del webhook no l
 | `GET /api/customers/{id}/link` | Enlace de Mi cuenta para compartir | Ambos |
 | `POST /api/customers/{id}/link/rotate` | Anula el enlace y devuelve uno nuevo | Ambos |
 | `PUT /api/customers/{id}/link` | Activa o desactiva el enlace | Ambos |
+| `PUT /api/customers/{id}/payday` | Fija, cambia o quita el día de pago del cliente | Ambos |
+| `POST /api/customers/{id}/payday/push` | Manda ahora el cobro del día de pago | Ambos |
+| `GET /api/paydays/today` | «Hoy cobran» | Ambos |
 | `GET` y `PUT /api/settings` | Ajustes del negocio | Dueño |
 | `GET /api/summary?date=` | Corte del día (por rango de llave, en la zona del negocio) | Dueño |
 | `GET /api/exceptions` | Bandeja de excepciones | Dueño |
 | `POST /api/exceptions/{id}/resolve` | Cierra una excepción con nota | Dueño |
 | `POST /webhooks/pey` | Recibe los avisos de pey | Sin token, firma obligatoria |
+| `PUT /public/payday` | El cliente fija su día de pago y su cobro automático | Sin Cognito: token firmado del enlace |
 | `GET /public/account` | Mi cuenta del cliente | Sin Cognito: token firmado del enlace |
 | `POST /public/charges` | El cliente crea su cobro: todo o una cantidad, por solicitud al celular o QR | Sin Cognito: token firmado del enlace |
 | `GET /public/charges/{id}` | Estado de uno de sus cobros | Sin Cognito: token firmado del enlace |
@@ -217,6 +224,14 @@ El cliente tiene un solo cobro propio pendiente. La transacción que aparta escr
 
 El enlace de un comprobante (`/comprobante/#r=<comprobanteId>.<firma>`) usa la misma llave y no lleva versión: no se puede anular. Su comprobación pública devuelve solo folio, fecha, monto, negocio, nombre de pila, canal y si llegó fuera de tiempo.
 
+### Día de pago
+
+EventBridge Scheduler invoca cada 15 minutos una Lambda propia (`fiado.entrypoints.payday`). Lee el índice del día de pago hasta hoy, avanza las fechas pasadas sin enviar nada y, para quien le toca hoy, manda la solicitud al celular si se cumplen las reglas de la sección 8 de `docs/fiado-de-dos-lados.md` (hora del negocio, fuera del horario de silencio, consentimiento, saldo disponible, menos de 2 intentos, sin cobro de día de pago pendiente y sin pago hoy). El intento se cuenta con una escritura condicional antes de llamar a pey; un 429 de pey lo devuelve y detiene la ejecución.
+
+La función lee la llave y la cuenta de pey y escribe en la tabla lo mismo que la API al cobrar; no conoce el secreto del webhook ni la llave de enlaces, y no puede borrar ni recorrer la tabla. La invocación es asíncrona: si la función falla, Lambda reintenta una vez y deja el evento en una cola SQS de fallos; ahí llegan también los eventos que el programador no logra entregar tras 2 reintentos. Un evento con más de 15 minutos se descarta, porque la siguiente ejecución ya hace su trabajo. La alarma sobre esa cola llega con el paso de cierre.
+
+El reloj es un puerto: los casos de uso reciben una función que da segundos Unix. En AWS es el del sistema. En local puede llevar un desfase guardado en un archivo, que comparten la API y los comandos; `bootstrap` se niega a usarlo dentro de Lambda.
+
 ## Estructura del repositorio y stacks de CDK
 
 Un solo repositorio con tres carpetas: infraestructura, servicios y aplicación web. Las funciones siguen arquitectura limpia para que el dominio se pruebe sin AWS.
@@ -249,7 +264,7 @@ fiado/
 | --- | --- | --- |
 | Datos | Tabla de DynamoDB con dos índices y caducidad automática | Nada |
 | Identidad | Grupo de usuarios de Cognito, grupos de dueño y empleado, cliente web | Nada |
-| API | API Gateway, Lambda de API, Lambda de webhook y Lambda pública (Mi cuenta), con permisos mínimos sobre la tabla y los secretos | Datos, Identidad |
+| API | API Gateway, Lambda de API, Lambda de webhook, Lambda pública (Mi cuenta) y Lambda del día de pago con su programador y su cola de fallos, con permisos mínimos sobre la tabla y los secretos | Datos, Identidad |
 | Web | Bucket privado, distribución de CloudFront y carga del sitio compilado | API, Identidad |
 
 Convenciones:

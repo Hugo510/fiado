@@ -396,4 +396,11 @@ Notas de implementación que no cambian ninguna regla:
 - Paso 4: repetir el mismo cobro (mismo monto y canal, o «todo» por el mismo canal) devuelve el que está en curso y no gasta el límite de cobros nuevos. El límite diario usa ventanas fijas de 24 horas en UTC, no el día del negocio.
 - Paso 4: el cliente puede consultar y revisar cualquier cobro suyo, pero solo cancela los que él creó; uno de la tienda responde 409 `STORE_CHARGE`.
 - Paso 4: no se sabe cómo responde pey cuando el banco rechaza la solicitud al celular (pendiente de la sección 18). El simulador lo representa con un error 422 al crearla; cualquier error de pey al crear el cobro suelta lo apartado y la pantalla ofrece el código QR.
-
+- Paso 5: el consentimiento del cobro automático guarda quién lo dio (`autoPushConsentBy`: el usuario de la tienda o `customer:<id>`) y cuándo. Apagarlo y volver a encenderlo desde la tienda pide confirmarlo otra vez. Quitar el día de pago apaga el cobro automático.
+- Paso 5: «mandar el cobro ahora» solo aplica a quien le toca hoy, no cuenta como intento automático y, si ya hay un cobro de día de pago pendiente, devuelve ese. Usa la vigencia normal de una solicitud al celular.
+- Paso 5: en «Hoy cobran» sigue apareciendo quien ya pagó hoy aunque su saldo quede en cero, para que el tendero lo vea; quien no tiene saldo y no pagó hoy no aparece (19.16). «No pagó» es quien ya gastó sus dos intentos y sigue debiendo.
+- Paso 5: «pagó hoy» se decide con su comprobante más reciente (el día en que se registró, zona del negocio), sea cual sea el origen del cobro.
+- Paso 5: cambiar la frecuencia o el día recalcula la siguiente fecha desde mañana; guardar lo mismo conserva la fecha que ya tenía.
+- Paso 5: el aviso de mostrador del pago de un cobro automático conserva el tipo `CHARGE_PAID` con `origin: PAYDAY`; la pantalla dice «pagó … en su día de pago».
+- Paso 5: el proceso programado usa EventBridge Scheduler con una cola SQS de fallos. La función se invoca de forma asíncrona, así que la cola recibe tanto lo que el programador no pudo entregar como lo que la función no pudo procesar tras un reintento.
+- Paso 5: el límite de llamadas de pey y su respuesta cuando rechaza una solicitud siguen pendientes de la prueba real (sección 18). El proceso trata un 429 como límite y cualquier otro error al crear la solicitud como rechazo de ese cliente.
