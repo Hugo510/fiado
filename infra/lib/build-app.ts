@@ -44,6 +44,7 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
     storeName: contextString(app, "storeName"),
     peyApiKeyId: contextString(app, "peyApiKeyId"),
     webUrl: httpsUrl(app, "webUrl"),
+    publicConcurrency: publicConcurrency(app),
   });
   const web = new WebStack(app, "FiadoWeb", {
     env,
@@ -63,6 +64,17 @@ function webhookSecretFormat(app: App): "base64" | "text" {
     throw new Error(`peyWebhookSecretFormat debe ser "base64" o "text", no "${value}"`);
   }
   return value;
+}
+
+/** Contexto `publicConcurrency`: concurrencia reservada de la Lambda pública; 0 no reserva. */
+function publicConcurrency(app: App): number | undefined {
+  const value = contextString(app, "publicConcurrency");
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new Error(`publicConcurrency debe ser un entero de 0 en adelante, no "${value}"`);
+  }
+  return parsed;
 }
 
 /** Contexto opcional que debe ser una dirección HTTPS, sin diagonal final. */

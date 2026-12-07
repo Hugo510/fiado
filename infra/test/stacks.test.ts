@@ -4,10 +4,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import { App } from "aws-cdk-lib";
-import { Match, Template } from "aws-cdk-lib/assertions";
+import { Annotations, Match, Template } from "aws-cdk-lib/assertions";
+import { PUBLIC_ROUTES } from "../lib/api-stack";
 import { buildFiadoApp } from "../lib/build-app";
 
-function synth() {
+function buildTestApp(context: Record<string, string> = {}) {
   const webAssetPath = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-web-"));
   fs.writeFileSync(path.join(webAssetPath, "index.html"), "<!doctype html><title>Fiado</title>");
   const servicesSourcePath = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-services-"));
@@ -18,9 +19,13 @@ function synth() {
 
   // Sin empaquetar: las pruebas no ejecutan pip ni tocan la red.
   const app = new App({
-    context: { "aws:cdk:bundling-stacks": [] },
+    context: { "aws:cdk:bundling-stacks": [], ...context },
   });
-  const stacks = buildFiadoApp(app, { webAssetPath, servicesSourcePath, layerRequirementsPath });
+  return buildFiadoApp(app, { webAssetPath, servicesSourcePath, layerRequirementsPath });
+}
+
+function synth() {
+  const stacks = buildTestApp();
   return {
     stacks,
     data: Template.fromStack(stacks.data),
@@ -92,9 +97,86 @@ test("API: el webhook es público, limitado en frecuencia y con capa de dependen
   });
 });
 
-test("API: los secretos nacen con un marcador, nunca con un valor real", () => {
-  t.api.resourceCountIs("AWS::SecretsManager::Secret", 3);
-  t.api.allResourcesProperties("AWS::SecretsManager::Secret", { SecretString: "PENDIENTE" });
+test("API: los secretos de pey nacen con un marcador y la llave de enlaces la genera AWS", () => {
+  t.api.resourceCountIs("AWS::SecretsManager::Secret", 4);
+  const secrets = Object.entries(t.api.findResources("AWS::SecretsManager::Secret"));
+  const generated = secrets.filter(([, secret]) => secret.Properties.GenerateSecretString);
+  assert.equal(generated.length, 1);
+  assert.match(generated[0][0], /^LinkSigningKey/);
+  assert.equal(generated[0][1].Properties.GenerateSecretString.PasswordLength, 64);
+  assert.equal(generated[0][1].Properties.SecretString, undefined);
+  for (const [name, secret] of secrets) {
+    if (!name.startsWith("LinkSigningKey")) {
+      assert.equal(secret.Properties.SecretString, "PENDIENTE", name);
+    }
+  }
+});
+
+test("API: /public va en una Lambda aparte, sin Cognito, con límite y concurrencia propios", () => {
+  for (const [method, routePath] of PUBLIC_ROUTES) {
+    t.api.hasResourceProperties("AWS::ApiGatewayV2::Route", {
+      RouteKey: `${method} ${routePath}`,
+      AuthorizationType: "NONE",
+    });
+  }
+  t.api.hasResourceProperties("AWS::Lambda::Function", {
+    Handler: "fiado.entrypoints.public.handler",
+    ReservedConcurrentExecutions: 10,
+    Environment: {
+      Variables: Match.objectLike({ LINK_KEY_SECRET_ID: Match.anyValue(), STORE_ID: "main" }),
+    },
+  });
+  const [stage] = Object.values(t.api.findResources("AWS::ApiGatewayV2::Stage"));
+  assert.deepEqual(
+    stage.Properties.RouteSettings,
+    Object.fromEntries(
+      PUBLIC_ROUTES.map(([method, routePath]) => [
+        `${method} ${routePath}`,
+        { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 20 },
+      ]),
+    ),
+  );
+  // El límite por ruta se declara después de crear las rutas.
+  assert.ok(stage.DependsOn.length >= PUBLIC_ROUTES.length);
+
+  const template = t.api.toJSON() as {
+    Resources: Record<string, { Type: string; Properties: Record<string, unknown> }>;
+  };
+  const policy = JSON.stringify(
+    Object.entries(template.Resources)
+      .filter(([name, r]) => r.Type === "AWS::IAM::Policy" && name.startsWith("PublicFunction"))
+      .map(([, r]) => r.Properties.PolicyDocument),
+  );
+  assert.match(policy, /LinkSigningKey/);
+  assert.doesNotMatch(policy, /PeyApiKey|PeyBankAccountId|PeyWebhookSecret/);
+  assert.match(policy, /dynamodb:UpdateItem/);
+  assert.doesNotMatch(policy, /dynamodb:(\*|Scan|PutItem|DeleteItem|BatchWriteItem)/);
+});
+
+test("API: CORS acepta PUT y solo el origen del sitio cuando se conoce", () => {
+  t.api.hasResourceProperties("AWS::ApiGatewayV2::Api", {
+    CorsConfiguration: Match.objectLike({
+      AllowOrigins: ["*"],
+      AllowMethods: ["GET", "POST", "PUT", "OPTIONS"],
+    }),
+  });
+  const open = Annotations.fromStack(t.stacks.api).findWarning("*", Match.stringLikeRegexp("webUrl"));
+  assert.equal(open.length, 1, "sin webUrl, synth pasa con una advertencia visible");
+
+  const withSite = buildTestApp({ webUrl: "https://fiado.example", publicConcurrency: "0" });
+  const api = Template.fromStack(withSite.api);
+  api.hasResourceProperties("AWS::ApiGatewayV2::Api", {
+    CorsConfiguration: Match.objectLike({ AllowOrigins: ["https://fiado.example"] }),
+  });
+  assert.equal(
+    Annotations.fromStack(withSite.api).findWarning("*", Match.stringLikeRegexp("webUrl")).length,
+    0,
+  );
+  // publicConcurrency=0 no reserva: para cuentas con cuota de concurrencia baja.
+  const [fn] = Object.values(api.findResources("AWS::Lambda::Function")).filter(
+    (resource) => resource.Properties.Handler === "fiado.entrypoints.public.handler",
+  );
+  assert.equal(fn.Properties.ReservedConcurrentExecutions, undefined);
 });
 
 test("API: cada Lambda lee solo su secreto y ninguna puede borrar ni recorrer la tabla", () => {
@@ -116,6 +198,7 @@ test("API: cada Lambda lee solo su secreto y ninguna puede borrar ni recorrer la
   assert.match(webhook, /dynamodb:BatchGetItem/);
   assert.doesNotMatch(webhook, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
 
+  assert.doesNotMatch(webhook, /LinkSigningKey/);
   // La de API crea cobros con la llave de pey y nunca ve el secreto del webhook.
   const api = policyOf("ApiFunctionServiceRole");
   assert.match(api, /PeyApiKey/);

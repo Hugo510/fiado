@@ -1,4 +1,11 @@
-import { CfnOutput, Duration, SecretValue, Stack, type StackProps } from "aws-cdk-lib";
+import {
+  Annotations,
+  CfnOutput,
+  Duration,
+  SecretValue,
+  Stack,
+  type StackProps,
+} from "aws-cdk-lib";
 import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpUserPoolAuthorizer } from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
@@ -31,8 +38,18 @@ export interface ApiStackProps extends StackProps {
    * un aviso firmado que venga de otra llave va a la bandeja de excepciones.
    */
   readonly peyApiKeyId?: string;
-  /** Dirección HTTPS del sitio; a ella vuelve el cliente tras pagar un link. */
+  /**
+   * Dirección HTTPS del sitio. A ella vuelve el cliente tras pagar un link y es
+   * el único origen que CORS acepta. Sin ella, CORS queda abierto con una
+   * advertencia: el despliegue real debe darla.
+   */
   readonly webUrl?: string;
+  /**
+   * Concurrencia reservada de la Lambda pública (Mi cuenta). La separa de la
+   * API del negocio. 0 no reserva nada: úsalo si la cuenta de AWS tiene una
+   * cuota de concurrencia tan baja que no permite reservar.
+   */
+  readonly publicConcurrency?: number;
 }
 
 /** Rutas de la Lambda de API. Todas exigen token de Cognito. */
@@ -51,11 +68,30 @@ export const API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = 
   [apigwv2.HttpMethod.GET, "/api/customers/{id}/receipts"],
   [apigwv2.HttpMethod.GET, "/api/receipts"],
   [apigwv2.HttpMethod.GET, "/api/receipts/{id}"],
+  [apigwv2.HttpMethod.GET, "/api/customers/{id}/link"],
+  [apigwv2.HttpMethod.POST, "/api/customers/{id}/link/rotate"],
+  [apigwv2.HttpMethod.PUT, "/api/customers/{id}/link"],
+  [apigwv2.HttpMethod.GET, "/api/settings"],
+  [apigwv2.HttpMethod.PUT, "/api/settings"],
   [apigwv2.HttpMethod.GET, "/api/summary"],
   [apigwv2.HttpMethod.GET, "/api/exceptions"],
   [apigwv2.HttpMethod.POST, "/api/exceptions/{id}/resolve"],
   [apigwv2.HttpMethod.GET, "/api/events"],
 ];
+
+/**
+ * Rutas de la Lambda pública (Mi cuenta). Sin Cognito: quien llama se
+ * identifica con el token firmado de su enlace.
+ */
+export const PUBLIC_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = [
+  [apigwv2.HttpMethod.GET, "/public/account"],
+  [apigwv2.HttpMethod.GET, "/public/receipts/{id}"],
+  [apigwv2.HttpMethod.GET, "/public/receipt"],
+];
+
+/** Límite por ruta de `/public`, común a todos los clientes (riesgo aceptado, 19.18). */
+export const PUBLIC_ROUTE_THROTTLE = { rateLimit: 10, burstLimit: 20 } as const;
+export const DEFAULT_PUBLIC_CONCURRENCY = 10;
 
 /**
  * Stack de API: HTTP API, Lambdas en Python y contenedores de secretos.
@@ -85,6 +121,13 @@ export class ApiStack extends Stack {
     const peyBankAccountId = new secretsmanager.Secret(this, "PeyBankAccountId", {
       description: "Fiado: bankAccountId de pey que recibe los cobros. Se carga a mano.",
       secretStringValue: placeholder,
+    });
+
+    // La llave de enlaces la genera Secrets Manager: nadie necesita conocerla.
+    // Cambiarla anula todos los enlaces de Mi cuenta y de comprobantes ya compartidos.
+    const linkSigningKey = new secretsmanager.Secret(this, "LinkSigningKey", {
+      description: "Fiado: llave HMAC con la que se firman los enlaces de Mi cuenta.",
+      generateSecretString: { passwordLength: 64, excludePunctuation: true },
     });
 
     // --- Lambdas ---------------------------------------------------------------
@@ -148,6 +191,7 @@ export class ApiStack extends Stack {
         TABLE_NAME: props.table.tableName,
         PEY_API_KEY_SECRET_ID: peyApiKey.secretArn,
         PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId.secretArn,
+        LINK_KEY_SECRET_ID: linkSigningKey.secretArn,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-api",
         ...(props.storeName ? { STORE_NAME: props.storeName } : {}),
@@ -157,6 +201,8 @@ export class ApiStack extends Stack {
     });
     peyApiKey.grantRead(apiFn);
     peyBankAccountId.grantRead(apiFn);
+    // Para armar el enlace que la tienda comparte.
+    linkSigningKey.grantRead(apiFn);
     props.table.grant(
       apiFn,
       "dynamodb:PutItem",
@@ -165,6 +211,35 @@ export class ApiStack extends Stack {
       // Lectura consistente, por lotes, de las notas y cobros que señala el índice 1.
       "dynamodb:BatchGetItem",
       "dynamodb:Query",
+    );
+
+    // Mi cuenta: lo que el cliente ve con su enlace. Función aparte, con su
+    // propia concurrencia y permisos mínimos: no conoce ningún secreto de pey,
+    // no crea registros del negocio y solo actualiza contadores y la última
+    // apertura del enlace.
+    const publicConcurrency = props.publicConcurrency ?? DEFAULT_PUBLIC_CONCURRENCY;
+    const publicFn = new lambda.Function(this, "PublicFunction", {
+      ...common,
+      handler: "fiado.entrypoints.public.handler",
+      layers: [dependencies],
+      timeout: Duration.seconds(10),
+      ...(publicConcurrency > 0 ? { reservedConcurrentExecutions: publicConcurrency } : {}),
+      environment: {
+        TABLE_NAME: props.table.tableName,
+        LINK_KEY_SECRET_ID: linkSigningKey.secretArn,
+        STORE_ID: props.storeId,
+        POWERTOOLS_SERVICE_NAME: "fiado-public",
+        ...(props.storeName ? { STORE_NAME: props.storeName } : {}),
+      },
+    });
+    linkSigningKey.grantRead(publicFn);
+    props.table.grant(
+      publicFn,
+      "dynamodb:GetItem",
+      "dynamodb:BatchGetItem",
+      "dynamodb:Query",
+      // Contadores de límite y última apertura del enlace.
+      "dynamodb:UpdateItem",
     );
 
     // Temporal: crea un QR real y concilia pagos para la primera prueba real
@@ -195,14 +270,21 @@ export class ApiStack extends Stack {
 
     // --- HTTP API ----------------------------------------------------------------
     // El sitio vive en otro dominio (CloudFront) y usa tokens Bearer, sin cookies.
+    if (!props.webUrl) {
+      Annotations.of(this).addWarning(
+        "Sin el contexto webUrl, CORS acepta cualquier origen. " +
+          "El despliegue real debe pasar -c webUrl=https://<sitio>.",
+      );
+    }
     this.httpApi = new apigwv2.HttpApi(this, "HttpApi", {
       description: "API de Fiado",
       createDefaultStage: false,
       corsPreflight: {
-        allowOrigins: ["*"],
+        allowOrigins: [props.webUrl ?? "*"],
         allowMethods: [
           apigwv2.CorsHttpMethod.GET,
           apigwv2.CorsHttpMethod.POST,
+          apigwv2.CorsHttpMethod.PUT,
           apigwv2.CorsHttpMethod.OPTIONS,
         ],
         allowHeaders: ["authorization", "content-type", "idempotency-key"],
@@ -210,7 +292,7 @@ export class ApiStack extends Stack {
       },
     });
     // Límite de frecuencia para toda la API, incluida la ruta pública del webhook.
-    new apigwv2.HttpStage(this, "DefaultStage", {
+    const stage = new apigwv2.HttpStage(this, "DefaultStage", {
       httpApi: this.httpApi,
       stageName: "$default",
       autoDeploy: true,
@@ -249,6 +331,27 @@ export class ApiStack extends Stack {
         authorizer,
       });
     }
+    // Mi cuenta: sin autorizador de Cognito y con un límite propio por ruta,
+    // más bajo que el del resto de la API.
+    const publicIntegration = new HttpLambdaIntegration("PublicIntegration", publicFn, {
+      scopePermissionToRoute: false,
+    });
+    const publicRouteSettings: Record<string, unknown> = {};
+    for (const [method, routePath] of PUBLIC_ROUTES) {
+      const routes = this.httpApi.addRoutes({
+        path: routePath,
+        methods: [method],
+        integration: publicIntegration,
+      });
+      publicRouteSettings[`${method} ${routePath}`] = {
+        ThrottlingRateLimit: PUBLIC_ROUTE_THROTTLE.rateLimit,
+        ThrottlingBurstLimit: PUBLIC_ROUTE_THROTTLE.burstLimit,
+      };
+      // El límite por ruta solo se puede declarar cuando la ruta ya existe.
+      for (const route of routes) stage.node.addDependency(route);
+    }
+    (stage.node.defaultChild as apigwv2.CfnStage).routeSettings = publicRouteSettings;
+
     // Sin token: la protege la firma de Standard Webhooks.
     this.httpApi.addRoutes({
       path: "/webhooks/pey",
@@ -265,6 +368,7 @@ export class ApiStack extends Stack {
     new CfnOutput(this, "PeyApiKeySecretArn", { value: peyApiKey.secretArn });
     new CfnOutput(this, "PeyWebhookSecretArn", { value: peyWebhookSecret.secretArn });
     new CfnOutput(this, "PeyBankAccountIdSecretArn", { value: peyBankAccountId.secretArn });
+    new CfnOutput(this, "LinkSigningKeySecretArn", { value: linkSigningKey.secretArn });
     new CfnOutput(this, "PeyOpsFunctionName", { value: peyOpsFn.functionName });
   }
 }
