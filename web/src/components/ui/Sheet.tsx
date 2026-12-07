@@ -24,7 +24,11 @@ export function Sheet({ open, title, description, onClose, children }: SheetProp
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
-    if (open && !element.open) element.showModal();
+    if (open && !element.open) {
+      element.showModal();
+      // Si la hoja pide un dato, el cursor empieza en su primer campo.
+      element.querySelector<HTMLElement>("input:not([type=checkbox])")?.focus();
+    }
     if (!open && element.open) element.close();
   }, [open]);
 

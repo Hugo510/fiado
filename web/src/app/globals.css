@@ -26,26 +26,28 @@
 
   --spacing-toque: var(--toque);
 
+  /* Escala del libro de marca, en rem: mismos tamaños a 16 px y crecen si la
+     persona agranda la letra en su teléfono o navegador. */
   --text-*: initial;
-  --text-nota: 13px;
-  --text-nota--line-height: 18px;
-  --text-etiqueta: 15px;
-  --text-etiqueta--line-height: 20px;
+  --text-nota: 0.8125rem;
+  --text-nota--line-height: 1.125rem;
+  --text-etiqueta: 0.9375rem;
+  --text-etiqueta--line-height: 1.25rem;
   --text-etiqueta--font-weight: 700;
-  --text-cuerpo: 17px;
-  --text-cuerpo--line-height: 25px;
-  --text-subtitulo: 20px;
-  --text-subtitulo--line-height: 26px;
+  --text-cuerpo: 1.0625rem;
+  --text-cuerpo--line-height: 1.5625rem;
+  --text-subtitulo: 1.25rem;
+  --text-subtitulo--line-height: 1.625rem;
   --text-subtitulo--font-weight: 700;
-  --text-titular: 30px;
-  --text-titular--line-height: 34px;
+  --text-titular: 1.875rem;
+  --text-titular--line-height: 2.125rem;
   --text-titular--font-weight: 700;
   --text-titular--letter-spacing: -0.5px;
-  --text-monto: 20px;
-  --text-monto--line-height: 26px;
+  --text-monto: 1.25rem;
+  --text-monto--line-height: 1.625rem;
   --text-monto--font-weight: 700;
-  --text-monto-xl: 44px;
-  --text-monto-xl--line-height: 48px;
+  --text-monto-xl: min(2.75rem, 12vw);
+  --text-monto-xl--line-height: 3rem;
   --text-monto-xl--font-weight: 700;
 
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
@@ -106,6 +108,12 @@
 }
 
 @layer base {
+  /* Nada crece más que su contenedor: con la letra agrandada, los campos y
+     las filas se ajustan al ancho del teléfono en lugar de desbordarlo. */
+  * {
+    min-width: 0;
+  }
+
   html {
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
@@ -117,8 +125,8 @@
   body {
     min-height: 100dvh;
     overscroll-behavior-y: none;
-    font-size: 17px;
-    line-height: 25px;
+    font-size: 1.0625rem;
+    line-height: 1.5625rem;
     font-weight: 400;
   }
 
@@ -126,6 +134,18 @@
   a,
   [role="button"] {
     touch-action: manipulation;
+  }
+
+  /* Respuesta inmediata al tocar. La marca no admite tintes ni sombras, así
+     que lo tocado se hunde un poco en lugar de cambiar de color. */
+  button:not(:disabled),
+  a {
+    cursor: pointer;
+    transition: transform 0.12s ease-out;
+  }
+  button:not(:disabled):active,
+  a:active {
+    transform: scale(0.98);
   }
 
   /* Foco: anillo sólido de 3 px en paprika, separado 2 px del control. */

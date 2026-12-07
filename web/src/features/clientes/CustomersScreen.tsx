@@ -122,7 +122,7 @@ function Customers() {
             enterKeyHint="search"
           />
         </label>
-        <div role="group" aria-label="Filtrar clientes" className="flex gap-2">
+        <div role="group" aria-label="Filtrar clientes" className="flex flex-wrap gap-2">
           {FILTERS.map(([value, label]) => (
             <button
               key={value}
@@ -164,10 +164,10 @@ function Customers() {
           >
             <Link
               href={`/cliente/?id=${encodeURIComponent(customer.id)}`}
-              className="flex min-h-toque items-center gap-4 rounded-radio border border-renglon bg-superficie p-4"
+              className="flex min-h-toque flex-wrap items-center gap-x-4 gap-y-2 rounded-radio border border-renglon bg-superficie p-4"
             >
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-bold">{customer.name}</span>
+              <span className="min-w-32 flex-1">
+                <span className="block break-words font-bold">{customer.name}</span>
                 <span className="block text-nota text-tinta-suave">{customer.phoneMasked}</span>
               </span>
               {customer.owes ? (

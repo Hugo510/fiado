@@ -102,6 +102,11 @@ className={cx(
         </div>
 
         <ErrorNote error={error} />
+        {!ready && (
+          <p className="text-nota text-tinta-suave">
+            {cents === null ? "Escribe el monto para poder anotarlo." : "Di qué se lleva para poder anotarlo."}
+          </p>
+        )}
         <Button
           type="submit"
           block

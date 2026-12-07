@@ -98,6 +98,15 @@ export function NewCustomerSheet({ open, onClose, onCreated }: Props) {
           Leer el aviso de privacidad
         </Link>
         <ErrorNote error={error} />
+        {!ready && (
+          <p className="text-nota text-tinta-suave">
+            {name.trim().length === 0
+              ? "Escribe el nombre para poder guardarlo."
+              : digits.length !== 10
+                ? "Escribe los 10 dígitos del celular."
+                : "Marca que el cliente está de acuerdo."}
+          </p>
+        )}
         <Button
           type="submit"
           block

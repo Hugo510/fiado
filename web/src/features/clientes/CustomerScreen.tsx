@@ -110,10 +110,10 @@ function CustomerAccount({ id }: { id: string }) {
               <li key={debt.id}>
                 <Link
                   href={`/cobro/?id=${encodeURIComponent(debt.chargeId ?? "")}`}
-                  className="flex min-h-toque items-center gap-4 rounded-radio border border-renglon bg-superficie p-4"
+                  className="flex min-h-toque flex-wrap items-center gap-x-4 gap-y-2 rounded-radio border border-renglon bg-superficie p-4"
                 >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-bold">{debt.concept}</span>
+                  <span className="min-w-32 flex-1">
+                    <span className="block break-words font-bold">{debt.concept}</span>
                     <Status tone="pendiente">Cobro enviado</Status>
                   </span>
                   <Money cents={debt.amountCents} />
@@ -145,7 +145,7 @@ function CustomerAccount({ id }: { id: string }) {
                   className="grid animate-rise gap-2 rounded-radio border border-renglon bg-superficie p-4"
                   style={{ animationDelay: `${Math.min(index, 8) * 35}ms` }}
                 >
-                  <label className="flex min-h-toque cursor-pointer items-center gap-4">
+                  <label className="flex min-h-toque cursor-pointer flex-wrap items-center gap-x-4 gap-y-2">
                     <input
                       type="checkbox"
                       checked={checked}
@@ -161,8 +161,8 @@ function CustomerAccount({ id }: { id: string }) {
                     >
                       <Check className="size-4" strokeWidth={3} />
                     </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-bold">{debt.concept}</span>
+                    <span className="min-w-32 flex-1">
+                      <span className="block break-words font-bold">{debt.concept}</span>
                       <span className="block text-nota text-tinta-suave">
                         {relativeDay(debt.createdAt)}
                       </span>
@@ -193,9 +193,9 @@ function CustomerAccount({ id }: { id: string }) {
           </h3>
           <ul className="divide-y divide-renglon rounded-radio border border-renglon bg-superficie">
             {closed.map((debt) => (
-              <li key={debt.id} className="flex items-center gap-4 p-4">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{debt.concept}</span>
+              <li key={debt.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4">
+                <span className="min-w-32 flex-1">
+                  <span className="block break-words">{debt.concept}</span>
                   <span className="block text-nota text-tinta-suave">
                     {relativeDay(debt.closedAt ?? debt.createdAt)}
                   </span>

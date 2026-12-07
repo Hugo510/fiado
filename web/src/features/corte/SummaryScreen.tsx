@@ -128,9 +128,9 @@ function Summary() {
             ) : (
               <ul className="divide-y divide-renglon rounded-radio border border-renglon bg-superficie">
                 {data.payments.map((payment) => (
-                  <li key={payment.transactionId} className="flex items-center gap-4 p-4">
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-bold">
+                  <li key={payment.transactionId} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4">
+                    <span className="min-w-32 flex-1">
+                      <span className="block break-words font-bold">
                         {payment.customerName ?? "Pago sin nota"}
                       </span>
                       <span className="block text-nota text-tinta-suave">
