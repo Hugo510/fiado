@@ -23,8 +23,16 @@ const SECTIONS: ReadonlyArray<readonly [string, string]> = [
     "El dueño del negocio ve tu nombre, tu celular y tu saldo. Los empleados ven tu nombre, si debes o estás al corriente, y solo los últimos cuatro dígitos de tu celular.",
   ],
   [
+    "Tu cuenta en tu celular",
+    "La tienda puede compartirte un enlace para ver tu cuenta: tu nombre de pila, los últimos cuatro dígitos de tu celular, tu saldo, tus notas abiertas y tus pagos. No muestra a otros clientes ni quién de la tienda anotó cada cosa. El enlace da acceso a quien lo tenga: no lo reenvíes. Si lo compartiste por error, pide en la tienda que lo anulen y deja de servir en ese momento. También caduca solo si pasan 180 días sin usarse.",
+  ],
+  [
+    "Tus comprobantes",
+    "Cada pago confirmado tiene un comprobante con folio. Si compartes el enlace o el código de un comprobante, quien lo abra verá el folio, la fecha, el monto, el nombre del negocio, tu nombre de pila y la forma de pago; no verá tus notas ni tu saldo. El enlace de un comprobante ya compartido no se puede anular.",
+  ],
+  [
     "Tus derechos",
-    "Puedes pedir en la tienda que te muestren tus datos, que los corrijan o que los borren. Para borrarlos, tu cuenta debe estar sin deudas abiertas.",
+    "Puedes pedir en la tienda que te muestren tus datos, que los corrijan o que los borren. Para borrarlos, tu cuenta debe estar sin deudas abiertas; la tienda lo tramita contigo directamente.",
   ],
   [
     "Tu consentimiento",

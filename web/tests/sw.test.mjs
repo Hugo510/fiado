@@ -48,7 +48,14 @@ const get = (path, extra = {}) => ({
 
 test("nunca intercepta la API, los webhooks ni la configuración", () => {
   const { context } = loadWorker();
-  for (const path of ["/api/customers", "/api/charges/1", "/webhooks/pey", "/config.json"]) {
+  for (const path of [
+    "/api/customers",
+    "/api/charges/1",
+    "/public/account",
+    "/public/receipt",
+    "/webhooks/pey",
+    "/config.json",
+  ]) {
     assert.equal(context.strategyFor(get(path), ORIGIN), "ignore", path);
   }
 });

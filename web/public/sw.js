@@ -4,7 +4,8 @@
 //   1. Nada que no sea GET se toca: anotar un fiado o crear un cobro siempre va
 //      a la red y falla sin conexión. No hay cola ni reintento en segundo plano.
 //   2. Nada de otro origen se toca. La API vive en otro dominio.
-//   3. Del mismo origen, nunca se guardan /api/, /webhooks/ ni /config.json.
+//   3. Del mismo origen, nunca se guardan /api/, /public/, /webhooks/ ni /config.json.
+//      Mi cuenta y los comprobantes se consultan siempre en vivo.
 //   4. Los archivos de /_next/static/ llevan hash en el nombre: primero caché.
 //      Igual los íconos (/icons/) y las fuentes de la marca (/fonts/).
 //   5. Las páginas van primero a la red; sin conexión se sirve la copia guardada.
@@ -16,7 +17,7 @@ const VERSION = new URL(self.location.href).searchParams.get("v") || "dev";
 const CACHE = `fiado-ui-${VERSION}`;
 const CACHE_PREFIX = "fiado-ui-";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
-const NEVER_CACHE = ["/api/", "/webhooks/", "/config.json", "/sw.js"];
+const NEVER_CACHE = ["/api/", "/public/", "/webhooks/", "/config.json", "/sw.js"];
 
 /**
  * Decide qué hacer con una petición: "ignore" (la red, sin intervenir),

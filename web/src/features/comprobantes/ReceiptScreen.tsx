@@ -4,10 +4,12 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { CLASE_PRINCIPAL } from "@/components/ui/botones";
+import { CompartirEnlace } from "@/components/ui/CompartirEnlace";
 import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { TarjetaComprobante } from "@/components/ui/TarjetaComprobante";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { ApiError } from "@/lib/api";
+import { receiptUrl } from "@/lib/links";
 import type { Receipt } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
@@ -45,6 +47,19 @@ function ReceiptView({ id, back }: { id: string; back: string | null }) {
         Una captura de pantalla no es un comprobante. La única prueba es esta consulta en vivo:
         búscalo por su folio en el Corte.
       </p>
+      {receipt.shareToken && (
+        <section aria-labelledby="compartir-comprobante" className="grid gap-3">
+          <h2 id="compartir-comprobante" className="text-etiqueta text-tinta-suave">
+            Para que {receipt.customerFirstName} lo guarde o lo enseñe
+          </h2>
+          <CompartirEnlace
+            url={receiptUrl(window.location.origin, receipt.shareToken)}
+            qrLabel={`Código para comprobar el comprobante ${receipt.folio}`}
+            message={`Comprobante ${receipt.folio} de ${receipt.storeName}. Compruébalo aquí:`}
+            action="Compartir comprobante"
+          />
+        </section>
+      )}
       <Link href={back ?? account} className={CLASE_PRINCIPAL}>
         {back ? "Volver al corte" : `Ver la cuenta de ${receipt.customerFirstName}`}
       </Link>

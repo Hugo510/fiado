@@ -121,6 +121,84 @@ export interface Receipt {
   readonly balanceAfterCents: number;
   readonly chargeId: string;
   readonly trackingKey: string | null;
+  /** Token de su enlace público. Solo llega al pedir un comprobante, no en listas. */
+  readonly shareToken?: string | null;
+}
+
+/** El enlace de Mi cuenta de un cliente, para compartirlo desde la tienda. */
+export interface AccountLink {
+  readonly token: string;
+  /** Ruta dentro del sitio; la dirección completa la arma quien la comparte. */
+  readonly path: string;
+  readonly enabled: boolean;
+  /** Mi cuenta encendida para todo el negocio (Ajustes). */
+  readonly publicAccountEnabled: boolean;
+}
+
+export interface StoreSettings {
+  readonly storeName: string;
+  readonly timezone: string;
+  readonly publicAccountEnabled: boolean;
+  readonly minPartialCents: number;
+  readonly linkIdleDays: number;
+}
+
+/** Mi cuenta: lo que el cliente ve con su enlace. */
+export interface PublicAccount {
+  readonly store: { readonly name: string };
+  readonly customer: {
+    readonly firstName: string;
+    readonly phoneLast4: string;
+    readonly balanceCents: number;
+    readonly reservedCents: number;
+    readonly availableCents: number;
+  };
+  readonly debts: readonly {
+    readonly id: string;
+    readonly concept: string;
+    readonly createdAt: number;
+    readonly amountCents: number;
+    readonly remainingCents: number;
+  }[];
+  readonly pendingCharges: readonly {
+    readonly id: string;
+    readonly amountCents: number;
+    readonly channel: Channel;
+    readonly kind: "FULL" | "PARTIAL";
+    readonly validUntil: number;
+  }[];
+  readonly receipts: readonly {
+    readonly id: string;
+    readonly folio: string;
+    readonly amountCents: number;
+    readonly issuedAt: number;
+    readonly kind: "FULL" | "PARTIAL";
+    readonly origin: Origin;
+    readonly late: boolean;
+  }[];
+}
+
+/** Lo que muestra la tarjeta de un comprobante. La comprobación pública no trae notas ni saldo. */
+export interface ReceiptCard {
+  readonly folio: string;
+  readonly storeName: string;
+  readonly customerFirstName: string;
+  readonly amountCents: number;
+  readonly issuedAt: number;
+  readonly channel: Channel;
+  readonly origin?: Origin;
+  readonly late: boolean;
+  readonly lines?: readonly { readonly concept: string; readonly cents: number }[];
+  readonly balanceAfterCents?: number;
+  readonly trackingKey?: string | null;
+}
+
+/** Uno de sus comprobantes, visto por el cliente en Mi cuenta. */
+export interface OwnReceipt extends ReceiptCard {
+  readonly id: string;
+  readonly origin: Origin;
+  readonly kind: "FULL" | "PARTIAL";
+  readonly shareToken: string;
 }
 
 export interface ReceiptPage {

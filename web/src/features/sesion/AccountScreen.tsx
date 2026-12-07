@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { BotonSecundario, TRAZO } from "@/components/ui/botones";
 import { CLASE_FILA } from "@/components/ui/FilaCliente";
+import { StoreSettingsSection } from "@/features/ajustes/StoreSettingsSection";
 import { playPaidChime } from "@/features/mostrador/chime";
 import { cx } from "@/lib/cx";
 import { useSound } from "@/lib/preferences";
@@ -52,6 +53,8 @@ function Account() {
             className="size-6 shrink-0"
           />
         </label>
+
+        {isOwner && <StoreSettingsSection />}
 
         <Link href="/privacidad/" className={cx(CLASE_FILA, "pl-3")}>
           <span className="flex-1 text-nombre">Aviso de privacidad</span>

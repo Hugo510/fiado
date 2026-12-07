@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronRight, Plus } from "lucide-react";
+import { Check, ChevronRight, Plus, Smartphone } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -24,6 +24,7 @@ import { relativeDay } from "@/lib/time";
 import type { Charge, Customer, Debt } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 import { NewDebtSheet } from "./NewDebtSheet";
+import { ShareAccountSheet } from "./ShareAccountSheet";
 
 interface CustomerDebts {
   readonly customer: Customer;
@@ -60,6 +61,7 @@ function CustomerAccount({ id }: { id: string }) {
   );
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const [noting, setNoting] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [charging, setCharging] = useState(false);
   const [askingPart, setAskingPart] = useState(false);
   const [partCents, setPartCents] = useState<number | null>(null);
@@ -270,6 +272,18 @@ function CustomerAccount({ id }: { id: string }) {
         </section>
       )}
 
+      <section className="pt-5" aria-labelledby="su-cuenta">
+        <h3 id="su-cuenta" className="pb-2 text-etiqueta text-tinta-suave">
+          Su cuenta en su celular
+        </h3>
+        <BotonSecundario
+          onClick={() => setSharing(true)}
+          icon={<Smartphone className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
+        >
+          Compartir su cuenta
+        </BotonSecundario>
+      </section>
+
       <CustomerReceipts customerId={id} />
 
       {available > 0 && (
@@ -290,6 +304,7 @@ function CustomerAccount({ id }: { id: string }) {
         </>
       )}
 
+      <ShareAccountSheet open={sharing} customer={customer} onClose={() => setSharing(false)} />
       <NewDebtSheet
         open={noting}
         customer={customer}
