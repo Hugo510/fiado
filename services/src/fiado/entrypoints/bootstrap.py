@@ -22,6 +22,7 @@ from pathlib import Path
 
 from fiado.application.charges import Charges, ChargeSettings
 from fiado.application.customers import Customers
+from fiado.application.exceptions import Exceptions
 from fiado.application.ports import Ledger, PeyGateway
 from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
@@ -164,6 +165,11 @@ def summaries() -> Summaries:
 
 
 @cache
+def exceptions() -> Exceptions:
+    return Exceptions(ledger=ledger(), clock=_clock)
+
+
+@cache
 def charges() -> Charges:
     return Charges(
         ledger=ledger(),
@@ -212,5 +218,6 @@ def reset() -> None:
         customers,
         charges,
         summaries,
+        exceptions,
     ):
         factory.cache_clear()

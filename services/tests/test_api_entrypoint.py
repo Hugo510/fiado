@@ -103,3 +103,59 @@ def test_eventos_sin_cursor_no_devuelven_historia() -> None:
     status, body = _call(_event("GET", "/api/events"))
 
     assert status == 200 and body["events"] == [] and body["cursor"].endswith("Z")
+
+
+def test_bandeja_de_excepciones_solo_del_dueno_y_resolver_con_nota(
+    in_memory: InMemoryLedger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fiado.application.exceptions import Exceptions
+    from fiado.application.ports import ExceptionRecord, ExceptionStatus
+
+    in_memory.exception_records["caso-1"] = ExceptionRecord(
+        id="caso-1",
+        reason="AMOUNT_MISMATCH",
+        detail="El monto recibido no es el del cobro",
+        status=ExceptionStatus.OPEN,
+        created_at=FAKE_NOW,
+        amount_cents=4_500,
+        transaction_id="01TXFICTICIA00000000000001",
+        channel="QR",
+    )
+    tray = Exceptions(ledger=in_memory, clock=lambda: FAKE_NOW + 5)
+    monkeypatch.setattr(bootstrap, "exceptions", lambda: tray)
+
+    status, body = _call(_event("GET", "/api/exceptions", groups="[employee]"))
+    assert (status, body["code"]) == (403, "FORBIDDEN")
+
+    status, body = _call(_event("GET", "/api/exceptions"))
+    assert status == 200 and body["resolved"] == []
+    assert body["open"][0] | {"detail": ""} == {
+        "id": "caso-1",
+        "reason": "AMOUNT_MISMATCH",
+        "detail": "",
+        "status": "OPEN",
+        "createdAt": FAKE_NOW,
+        "amountCents": 4_500,
+        "channel": "QR",
+        "transactionId": "01TXFICTICIA00000000000001",
+        "chargeId": None,
+        "customerName": None,
+        "resolvedAt": None,
+        "resolutionNote": None,
+    }
+
+    path = "/api/exceptions/caso-1/resolve"
+    status, body = _call(_event("POST", path, body={"note": " "}))
+    assert (status, body["code"]) == (400, "NOTE_REQUIRED")
+    status, body = _call(_event("POST", path, groups="[employee]", body={"note": "Lo revisé"}))
+    assert status == 403
+    status, body = _call(_event("POST", path, body={"note": "Lo anoté a mano"}))
+    assert (status, body["exception"]["status"], body["exception"]["resolvedAt"]) == (
+        200,
+        "RESOLVED",
+        FAKE_NOW + 5,
+    )
+    status, body = _call(_event("POST", path, body={"note": "Lo anoté a mano"}))
+    assert (status, body["code"]) == (409, "EXCEPTION_NOT_OPEN")
+    status, body = _call(_event("POST", "/api/exceptions/otro/resolve", body={"note": "Listo"}))
+    assert (status, body["code"]) == (404, "EXCEPTION_NOT_FOUND")

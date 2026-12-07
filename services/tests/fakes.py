@@ -15,6 +15,8 @@ from fiado.application.ports import (
     CounterEvent,
     Delivery,
     ExceptionNote,
+    ExceptionRecord,
+    ExceptionStatus,
     IdempotencyKeyUsed,
     InboxResult,
     PaymentLinkStatus,
@@ -66,6 +68,28 @@ class InMemoryLedger:
         self.idempotency: dict[str, str] = {}
         self.events: list[CounterEvent] = []
         self.payment_records: list[PaymentRecord] = []
+        self.exception_records: dict[str, ExceptionRecord] = {}
+
+    def list_pending_charges(self) -> Sequence[Charge]:
+        return [c for c in self.charges.values() if c.status is ChargeStatus.PENDING]
+
+    def list_exceptions(self) -> Sequence[ExceptionRecord]:
+        return sorted(self.exception_records.values(), key=lambda e: (e.created_at, e.id))
+
+    def get_exception(self, exception_id: str) -> ExceptionRecord | None:
+        return self.exception_records.get(exception_id)
+
+    def resolve_exception(self, exception_id: str, *, note: str, by: str, at: int) -> None:
+        record = self.exception_records.get(exception_id)
+        if record is None or not record.is_open:
+            raise Conflict("Ese caso ya estaba resuelto.", "EXCEPTION_NOT_OPEN")
+        self.exception_records[exception_id] = replace(
+            record,
+            status=ExceptionStatus.RESOLVED,
+            resolved_at=at,
+            resolved_by=by,
+            resolution_note=note,
+        )
 
     def list_debts(self) -> Sequence[Debt]:
         return list(self.debts.values())
@@ -211,7 +235,7 @@ class InMemoryPaymentInbox:
         if delivery is not None:
             self.deliveries[delivery.id] = delivery.event_type
             if delivery_exception:
-                self.exceptions.append((store_id, f"WH#{delivery.id}", delivery_exception))
+                self._open_exception(store_id, f"WH#{delivery.id}", delivery_exception, received_at)
         for stored in new:
             self.payments[(stored.store_id, stored.payment.transaction_id)] = stored
             self.sources[stored.payment.transaction_id] = source
@@ -229,14 +253,41 @@ class InMemoryPaymentInbox:
                 )
             )
             if stored.exception:
-                self.exceptions.append(
-                    (stored.store_id, stored.payment.transaction_id, stored.exception)
+                self._open_exception(
+                    stored.store_id,
+                    stored.payment.transaction_id,
+                    stored.exception,
+                    received_at,
+                    stored,
                 )
         recorded = tuple(stored.payment.transaction_id for stored in new)
         duplicates = tuple(
             p.payment.transaction_id for p in payments if p.payment.transaction_id not in recorded
         )
         return InboxResult(recorded=recorded, duplicates=duplicates)
+
+    def _open_exception(
+        self,
+        store_id: str,
+        subject: str,
+        note: ExceptionNote,
+        received_at: int,
+        stored: StoredPayment | None = None,
+    ) -> None:
+        self.exceptions.append((store_id, subject, note))
+        exception_id = f"exc-{len(self.exceptions)}"
+        payment = stored.payment if stored else None
+        self.ledger.exception_records[exception_id] = ExceptionRecord(
+            id=exception_id,
+            reason=note.reason.value,
+            detail=note.detail,
+            status=ExceptionStatus.OPEN,
+            created_at=received_at,
+            amount_cents=payment.amount_cents if payment else None,
+            transaction_id=payment.transaction_id if payment else None,
+            charge_id=note.charge_id or (payment.charge_id if payment else None),
+            channel=payment.channel.value if payment else None,
+        )
 
     def amounts(self) -> dict[str, int]:
         return {key[1]: stored.payment.amount_cents for key, stored in self.payments.items()}

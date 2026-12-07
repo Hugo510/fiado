@@ -4,7 +4,11 @@ import pytest
 
 from fiado.application.ports import Delivery, InboxResult, PaymentSource, StoredPayment
 from fiado.application.record_payments import RecordPeyPayments
-from fiado.domain.payments import payment_from_transaction, payments_from_webhook_event
+from fiado.domain.charges import ChargeStatus, new_charge
+from fiado.domain.customers import new_customer
+from fiado.domain.debts import new_debt
+from fiado.domain.errors import Conflict
+from fiado.domain.payments import Channel, payment_from_transaction, payments_from_webhook_event
 from fiado.infrastructure.dynamodb_ledger import DynamoDbLedger
 from fiado.infrastructure.dynamodb_payment_inbox import DynamoDbPaymentInbox
 from fiado_local.table import ensure_table, load_schema
@@ -187,3 +191,88 @@ def test_store_id_ajeno_y_evento_mal_formado_quedan_como_excepciones_consultable
     assert all(item["status"]["S"] == "OPEN" for item in found)
     assert ("STORE#tienda-demo", f"PAY#{QR_TX}") in _items(client, table)
     assert not any(key[0] == "STORE#otra-tienda" for key in _items(client, table))
+
+
+def test_la_bandeja_lee_las_excepciones_y_resolver_es_condicional(
+    inbox: DynamoDbPaymentInbox, dynamodb_table
+) -> None:
+    client, table = dynamodb_table
+    record = _recorder(inbox, dynamodb_table)
+    ledger = DynamoDbLedger(client=client, table_name=table, store_id="tienda-demo")
+    foreign = {"externalMetadata": {"storeId": "otra-tienda", "chargeId": "cobro-x"}}
+    record.execute(
+        payments_from_webhook_event(fixture(QR_EVENT, metadata=foreign)),
+        source=PaymentSource.WEBHOOK,
+        delivery=Delivery("msg_1", QR_EVENT),
+    )
+    record.record_malformed(Delivery("msg_2", "unknown"), "JSON inválido")
+
+    found = ledger.list_exceptions()
+    assert sorted(e.reason for e in found) == ["MALFORMED_EVENT", "STORE_MISMATCH"]
+    payment_case = next(e for e in found if e.reason == "STORE_MISMATCH")
+    assert (payment_case.transaction_id, payment_case.channel) == (QR_TX, "QR")
+    assert payment_case.amount_cents and payment_case.is_open
+    assert all(character.isalnum() or character in "-_" for e in found for character in e.id)
+    assert ledger.get_exception(payment_case.id) == payment_case
+    assert ledger.get_exception("no-es-un-id") is None
+    assert ledger.get_exception("") is None
+
+    ledger.resolve_exception(
+        payment_case.id, note="Devolví el pago", by="dev-owner", at=FAKE_NOW + 60
+    )
+
+    stored = ledger.get_exception(payment_case.id)
+    assert stored is not None and not stored.is_open
+    assert (stored.resolution_note, stored.resolved_by, stored.resolved_at) == (
+        "Devolví el pago",
+        "dev-owner",
+        FAKE_NOW + 60,
+    )
+    with pytest.raises(Conflict):
+        ledger.resolve_exception(payment_case.id, note="Otra", by="dev-owner", at=FAKE_NOW + 90)
+    # Un id bien formado que no existe tampoco crea un registro nuevo.
+    missing = ledger.list_exceptions()[0].id[:-4] + "AAAA"
+    with pytest.raises(Conflict):
+        ledger.resolve_exception(missing, note="Otra", by="dev-owner", at=FAKE_NOW + 90)
+    assert len(ledger.list_exceptions()) == 2
+
+
+def test_el_barrido_lee_solo_los_cobros_pendientes(dynamodb_table) -> None:
+    client, table = dynamodb_table
+    ledger = DynamoDbLedger(client=client, table_name=table, store_id="tienda-demo")
+    customer = new_customer(
+        customer_id="cliente-1",
+        name="Lupita Ficticia",
+        phone="5555550101",
+        consent=True,
+        now=FAKE_NOW,
+    )
+    ledger.add_customer(customer)
+    debts = [
+        new_debt(
+            debt_id=f"deuda-{n}",
+            customer_id=customer.id,
+            concept="Pan",
+            amount_cents=1_000,
+            created_by="dev-owner",
+            now=FAKE_NOW,
+        )
+        for n in (1, 2)
+    ]
+    charges = []
+    for n, debt in enumerate(debts, start=1):
+        ledger.add_debt(debt)
+        charge = new_charge(
+            charge_id=f"cobro-{n}",
+            customer=customer,
+            debts=[debt],
+            channel=Channel.QR,
+            created_by="dev-owner",
+            now=FAKE_NOW,
+            validity_seconds=600,
+        )
+        ledger.reserve_charge(charge, idempotency_key=None)
+        charges.append(charge)
+    ledger.close_charge(charges[0], ChargeStatus.EXPIRED)
+
+    assert [c.id for c in ledger.list_pending_charges()] == ["cobro-2"]

@@ -240,6 +240,35 @@ class PaymentRecord:
     exception_reason: str | None = None
 
 
+class ExceptionStatus(StrEnum):
+    OPEN = "OPEN"
+    RESOLVED = "RESOLVED"
+
+
+@dataclass(frozen=True, slots=True)
+class ExceptionRecord:
+    """Una excepción guardada, como la ve la bandeja del dueño."""
+
+    id: str
+    """Identificador opaco y apto para una URL. Lo arma el adaptador."""
+    reason: str
+    detail: str
+    status: ExceptionStatus
+    created_at: int
+    amount_cents: int | None = None
+    """Solo si la excepción viene de un pago."""
+    transaction_id: str | None = None
+    charge_id: str | None = None
+    channel: str | None = None
+    resolved_at: int | None = None
+    resolved_by: str | None = None
+    resolution_note: str | None = None
+
+    @property
+    def is_open(self) -> bool:
+        return self.status is ExceptionStatus.OPEN
+
+
 class Ledger(Protocol):
     """La libreta: clientes, deudas y cobros del negocio de la instalación.
 
@@ -290,3 +319,14 @@ class Ledger(Protocol):
 
     def list_payments(self) -> Sequence[PaymentRecord]:
         """Todos los pagos recibidos, hayan saldado un cobro o no."""
+
+    def list_pending_charges(self) -> Sequence[Charge]:
+        """Los cobros que siguen PENDING, para el barrido de vigencias."""
+
+    def list_exceptions(self) -> Sequence[ExceptionRecord]:
+        """Toda la bandeja, de la más antigua a la más reciente."""
+
+    def get_exception(self, exception_id: str) -> ExceptionRecord | None: ...
+
+    def resolve_exception(self, exception_id: str, *, note: str, by: str, at: int) -> None:
+        """OPEN -> RESOLVED con la nota de quien la cierra. `Conflict` si ya no está abierta."""

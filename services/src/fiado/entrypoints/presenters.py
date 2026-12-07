@@ -7,6 +7,7 @@ saldo del cliente ni su celular completo.
 from typing import Any
 
 from fiado.application.customers import CustomerDebts
+from fiado.application.exceptions import ExceptionTray, ExceptionView
 from fiado.application.ports import CounterEvent
 from fiado.application.summary import DaySummary
 from fiado.domain.charges import Charge
@@ -90,6 +91,7 @@ def summary(item: DaySummary) -> dict[str, Any]:
         "exceptionCount": item.exception_count,
         "outstandingCents": item.outstanding_cents,
         "owingCustomers": item.owing_customers,
+        "openExceptions": item.open_exceptions,
         "payments": [
             {
                 "transactionId": payment.transaction_id,
@@ -102,4 +104,29 @@ def summary(item: DaySummary) -> dict[str, Any]:
             }
             for payment in item.payments
         ],
+    }
+
+
+def exception(item: ExceptionView) -> dict[str, Any]:
+    record = item.record
+    return {
+        "id": record.id,
+        "reason": record.reason,
+        "detail": record.detail,
+        "status": record.status.value,
+        "createdAt": record.created_at,
+        "amountCents": record.amount_cents,
+        "channel": record.channel,
+        "transactionId": record.transaction_id,
+        "chargeId": record.charge_id,
+        "customerName": item.customer_name,
+        "resolvedAt": record.resolved_at,
+        "resolutionNote": record.resolution_note,
+    }
+
+
+def exception_tray(item: ExceptionTray) -> dict[str, Any]:
+    return {
+        "open": [exception(each) for each in item.open],
+        "resolved": [exception(each) for each in item.resolved],
     }

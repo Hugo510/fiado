@@ -4,6 +4,8 @@ Todo vive bajo `STORE#<storeId>`. Los cambios que tocan más de un registro van
 en una transacción con condiciones, de modo que nada cambia de estado dos veces.
 """
 
+import base64
+import binascii
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -11,7 +13,13 @@ from typing import Any
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.exceptions import ClientError
 
-from fiado.application.ports import CounterEvent, IdempotencyKeyUsed, PaymentRecord
+from fiado.application.ports import (
+    CounterEvent,
+    ExceptionRecord,
+    ExceptionStatus,
+    IdempotencyKeyUsed,
+    PaymentRecord,
+)
 from fiado.domain.charges import Charge, ChargeStatus
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt, DebtStatus
@@ -306,6 +314,58 @@ class DynamoDbLedger:
             for item in self._query_prefix("PAY#")
         ]
 
+    # --- Barrido de vigencias ----------------------------------------------------
+
+    def list_pending_charges(self) -> Sequence[Charge]:
+        items = self._query_all(
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :prefix)",
+            FilterExpression="#s = :pending",
+            ExpressionAttributeNames=_STATUS,
+            ExpressionAttributeValues={
+                ":pk": self._pk,
+                ":prefix": _s("CHARGE#"),
+                ":pending": _s("PENDING"),
+            },
+            ConsistentRead=True,
+        )
+        return [_charge(item) for item in items]
+
+    # --- Bandeja de excepciones --------------------------------------------------
+
+    def list_exceptions(self) -> Sequence[ExceptionRecord]:
+        return [_exception(item) for item in self._query_prefix("EXC#")]
+
+    def get_exception(self, exception_id: str) -> ExceptionRecord | None:
+        sort_key = _exception_sort_key(exception_id)
+        item = self._get(sort_key) if sort_key else None
+        return _exception(item) if item else None
+
+    def resolve_exception(self, exception_id: str, *, note: str, by: str, at: int) -> None:
+        sort_key = _exception_sort_key(exception_id)
+        if sort_key is None:
+            raise NotFound("No encontramos ese caso.", "EXCEPTION_NOT_FOUND")
+        try:
+            self._client.update_item(
+                TableName=self._table,
+                Key={"PK": self._pk, "SK": _s(sort_key)},
+                UpdateExpression=(
+                    "SET #s = :to, resolvedAt = :at, resolvedBy = :by, resolutionNote = :note"
+                ),
+                ConditionExpression="#s = :from",
+                ExpressionAttributeNames=_STATUS,
+                ExpressionAttributeValues={
+                    ":to": _s(ExceptionStatus.RESOLVED.value),
+                    ":from": _s(ExceptionStatus.OPEN.value),
+                    ":at": _n(at),
+                    ":by": _s(by),
+                    ":note": _s(note),
+                },
+            )
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+            raise Conflict("Ese caso ya estaba resuelto.", "EXCEPTION_NOT_OPEN") from None
+
     # --- Utilidades --------------------------------------------------------------
 
     def _get(self, sort_key: str) -> dict[str, Any] | None:
@@ -364,6 +424,42 @@ class DynamoDbLedger:
             if "ConditionalCheckFailed" not in codes:
                 raise
             raise conflict or Conflict("El estado cambió. Vuelve a intentarlo.") from None
+
+
+def _exception_id(sort_key: str) -> str:
+    """La llave trae fecha y sujeto con `#` y `:`; el id público es su base64 para URL."""
+    raw = sort_key.removeprefix("EXC#").encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _exception_sort_key(exception_id: str) -> str | None:
+    if not exception_id or len(exception_id) > 400:
+        return None
+    try:
+        padded = exception_id + "=" * (-len(exception_id) % 4)
+        raw = base64.b64decode(padded, altchars=b"-_", validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    return f"EXC#{raw}" if raw else None
+
+
+def _exception(item: dict[str, Any]) -> ExceptionRecord:
+    amount = item.get("amountCents")
+    resolved_at = item.get("resolvedAt")
+    return ExceptionRecord(
+        id=_exception_id(item["SK"]),
+        reason=item["reason"],
+        detail=item.get("detail", ""),
+        status=ExceptionStatus(item.get("status", "OPEN")),
+        created_at=int(item["createdAt"]),
+        amount_cents=int(amount) if amount is not None else None,
+        transaction_id=item.get("transactionId"),
+        charge_id=item.get("chargeId"),
+        channel=item.get("channel"),
+        resolved_at=int(resolved_at) if resolved_at is not None else None,
+        resolved_by=item.get("resolvedBy"),
+        resolution_note=item.get("resolutionNote"),
+    )
 
 
 def _customer(item: dict[str, Any]) -> Customer:

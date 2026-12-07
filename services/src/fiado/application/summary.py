@@ -28,6 +28,8 @@ class DaySummary:
     outstanding_cents: int
     """Lo que deben hoy todos los clientes. No depende del día consultado."""
     owing_customers: int
+    open_exceptions: int
+    """Casos por revisar en la bandeja, de cualquier día."""
     payments: Sequence[PaymentRecord]
     """Pagos del día, del más reciente al más antiguo."""
 
@@ -77,6 +79,7 @@ class Summaries:
             exception_count=len(pending),
             outstanding_cents=sum(c.balance_cents for c in owing),
             owing_customers=len(owing),
+            open_exceptions=sum(1 for e in self._ledger.list_exceptions() if e.is_open),
             payments=payments,
         )
 

@@ -10,6 +10,7 @@ import pytest
 
 from fiado.application.charges import Charges, ChargeSettings
 from fiado.application.customers import Customers
+from fiado.application.exceptions import Exceptions
 from fiado.application.ports import PaymentGatewayError, PaymentSource
 from fiado.application.receive_pey_webhook import WebhookStatus
 from fiado.application.summary import Summaries
@@ -547,3 +548,86 @@ def test_el_corte_es_solo_del_dueno_y_valida_la_fecha(world: World) -> None:
         with pytest.raises(ValidationError) as error:
             summaries.day(OWNER, bad)
         assert error.value.code == "INVALID_DATE"
+
+
+# --- Bandeja de excepciones y barrido de vigencias ---------------------------------
+
+
+def _tray(world: World) -> Exceptions:
+    return Exceptions(ledger=world.ledger, clock=lambda: world.now)
+
+
+def test_la_bandeja_muestra_lo_pendiente_y_resolver_lo_cierra_con_nota(world: World) -> None:
+    customer, debts = world.customer_with_debts(4_550)
+    charge = world.charge(debts)
+    world.deliver(world.pey.pay(charge.pey_reference))
+    world.deliver(world.pey.pay(charge.pey_reference))  # segundo pago
+
+    tray = _tray(world).tray(OWNER)
+    [case] = tray.open
+    assert (case.record.reason, case.record.amount_cents, case.customer_name) == (
+        "SECOND_PAYMENT",
+        4_550,
+        "Lupita Ficticia",
+    )
+    assert tray.resolved == [] and _summaries(world).day(OWNER).open_exceptions == 1
+
+    world.now += 60
+    resolved = _tray(world).resolve(OWNER, case.record.id, note="  Devolví el pago   en efectivo ")
+
+    assert (resolved.record.status.value, resolved.record.resolution_note) == (
+        "RESOLVED",
+        "Devolví el pago en efectivo",
+    )
+    assert (resolved.record.resolved_by, resolved.record.resolved_at) == ("dev-owner", world.now)
+    after = _tray(world).tray(OWNER)
+    assert after.open == [] and [v.record.id for v in after.resolved] == [case.record.id]
+    assert _summaries(world).day(OWNER).open_exceptions == 0
+    assert world.balance(customer) == 0, "resolver no mueve dinero ni deudas"
+
+
+def test_resolver_exige_nota_dueno_y_un_caso_abierto(world: World) -> None:
+    _, debts = world.customer_with_debts(4_550)
+    charge = world.charge(debts)
+    world.deliver(world.pey.pay(charge.pey_reference))
+    world.deliver(world.pey.pay(charge.pey_reference))
+    [case] = _tray(world).tray(OWNER).open
+    tray = _tray(world)
+
+    with pytest.raises(Forbidden):
+        tray.tray(EMPLOYEE)
+    with pytest.raises(Forbidden):
+        tray.resolve(EMPLOYEE, case.record.id, note="Lo revisé")
+    for note in ("", "  a ", None, 12):
+        with pytest.raises(ValidationError) as error:
+            tray.resolve(OWNER, case.record.id, note=note)
+        assert error.value.code == "NOTE_REQUIRED"
+    with pytest.raises(ValidationError) as error:
+        tray.resolve(OWNER, case.record.id, note="x" * 281)
+    assert error.value.code == "NOTE_TOO_LONG"
+    with pytest.raises(NotFound):
+        tray.resolve(OWNER, "no-existe", note="Lo revisé")
+
+    tray.resolve(OWNER, case.record.id, note="Lo revisé")
+    with pytest.raises(Conflict) as conflict:
+        tray.resolve(OWNER, case.record.id, note="Otra vez")
+    assert conflict.value.code == "EXCEPTION_NOT_OPEN"
+
+
+def test_el_barrido_vence_solo_los_cobros_fuera_de_vigencia_y_suelta_sus_deudas(
+    world: World,
+) -> None:
+    _, debts = world.customer_with_debts(1_000, 2_000, 3_000)
+    old = world.charge(debts[:1])
+    paid = world.charge(debts[1:2])
+    world.deliver(world.pey.pay(paid.pey_reference))
+    world.now = old.valid_until + 121
+    fresh = world.charge(debts[2:])
+
+    assert world.charges.sweep_expired() == 1
+
+    assert world.ledger.charges[old.id].status is ChargeStatus.EXPIRED
+    assert world.ledger.charges[paid.id].status is ChargeStatus.PAID
+    assert world.ledger.charges[fresh.id].status is ChargeStatus.PENDING
+    assert world.statuses(debts) == [DebtStatus.OPEN, DebtStatus.PAID, DebtStatus.CHARGING]
+    assert world.charges.sweep_expired() == 0, "repetirlo no cambia nada"

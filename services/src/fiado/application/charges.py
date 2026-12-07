@@ -126,6 +126,16 @@ class Charges:
             self._verifier().execute(channel=charge.channel, reference=charge.pey_reference)
         return self.get(charge_id)
 
+    def sweep_expired(self) -> int:
+        """Barrido de vigencias: vence los cobros pendientes cuya vigencia pasó.
+
+        Sus deudas vuelven a estar abiertas. Devuelve cuántos cobros venció.
+        """
+        now = self._clock()
+        due = [c for c in self._ledger.list_pending_charges() if c.should_expire(now)]
+        expired = [self._expire_if_due(charge) for charge in due]
+        return sum(1 for charge in expired if charge.status is ChargeStatus.EXPIRED)
+
     def _existing(self, idempotency_key: str) -> Charge | None:
         charge_id = self._ledger.find_charge_by_idempotency_key(idempotency_key)
         return self._ledger.get_charge(charge_id) if charge_id else None

@@ -12,5 +12,7 @@
   "GET /api/charges/{id}": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "POST /api/charges/{id}/verify": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/summary": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "GET /api/exceptions": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "POST /api/exceptions/{id}/resolve": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/events": { "handler": "fiado.entrypoints.api.handler", "auth": true }
 }

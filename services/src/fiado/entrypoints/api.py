@@ -133,6 +133,10 @@ def register_customer() -> Response:
 @app.get("/api/customers/<customer_id>/debts")
 def customer_debts(customer_id: str) -> Response:
     actor = current_actor()
+    # Barrido de vigencias: un cobro vencido suelta sus deudas antes de mostrarlas.
+    expired = bootstrap.charges().sweep_expired()
+    if expired:
+        logger.info("charges_expired", extra={"count": expired})
     return _json(
         presenters.customer_debts(bootstrap.customers().debts_of(actor, customer_id), actor)
     )
@@ -196,6 +200,21 @@ def summary() -> Response:
     actor = current_actor()
     date = (app.current_event.query_string_parameters or {}).get("date")
     return _json(presenters.summary(bootstrap.summaries().day(actor, date)))
+
+
+@app.get("/api/exceptions")
+def list_exceptions() -> Response:
+    """Bandeja de excepciones. Solo del dueño."""
+    actor = current_actor()
+    return _json(presenters.exception_tray(bootstrap.exceptions().tray(actor)))
+
+
+@app.post("/api/exceptions/<exception_id>/resolve")
+def resolve_exception(exception_id: str) -> Response:
+    actor = current_actor()
+    resolved = bootstrap.exceptions().resolve(actor, exception_id, note=_body().get("note"))
+    logger.info("exception_resolved", extra={"reason": resolved.record.reason, "by": actor.user_id})
+    return _json({"exception": presenters.exception(resolved)})
 
 
 @app.get("/api/events")
