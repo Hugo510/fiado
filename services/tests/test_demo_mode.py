@@ -83,6 +83,7 @@ def test_con_demo_mode_solo_vale_el_negocio_de_demostracion() -> None:
 def test_el_paquete_de_demostracion_tiene_los_modulos_esperados() -> None:
     assert DEMO_MODULES == [
         "fiado.demo",
+        "fiado.demo.accounts",
         "fiado.demo.gateway",
         "fiado.demo.limits",
         "fiado.demo.payments",

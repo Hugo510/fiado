@@ -165,6 +165,9 @@ def test_el_cliente_simula_su_pago_solo_con_su_enlace_firmado(demo: Api) -> None
     assert demo.balance(customer_id) == 0
     status, account = _public(demo, "GET", "/public/account", token)
     assert [r["demo"] for r in account["receipts"]] == [True]
+    # Su comprobante completo también lo dice: su pantalla no puede hablar de CoDi.
+    status, own = _public(demo, "GET", f"/public/receipts/{body['charge']['receiptId']}", token)
+    assert status == 200 and own["receipt"]["demo"] is True
 
 
 def test_simular_con_el_enlace_cuenta_en_el_mismo_limite_que_crear_un_cobro(demo: Api) -> None:

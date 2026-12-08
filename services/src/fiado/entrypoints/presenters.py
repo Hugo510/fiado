@@ -343,6 +343,7 @@ def own_receipt(item: OwnReceipt) -> dict[str, Any]:
         "origin": found.origin.value,
         "kind": found.kind.value,
         "late": found.late,
+        "demo": found.demo,
         "lines": [{"concept": line.concept, "cents": line.cents} for line in found.lines],
         "balanceAfterCents": found.balance_after_cents,
         "trackingKey": found.tracking_key,

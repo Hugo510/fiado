@@ -5,6 +5,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ENV_FILE = REPO_ROOT / ".env.local"
+ENV_FILE_VARIABLE = "FIADO_ENV_FILE"
+"""Otro archivo de entorno, relativo a la raíz. Lo usa el segundo entorno local,
+el de la tienda de demostración (`npm run dev:demo`)."""
 LOCAL = "local"
 # Apuntarían a una cuenta real; en local no deben existir.
 REAL_AWS_VARIABLES = ("AWS_SESSION_TOKEN", "AWS_PROFILE", "AWS_DEFAULT_PROFILE")
@@ -29,12 +32,21 @@ def parse_env(text: str) -> dict[str, str]:
     return values
 
 
-def load_env(path: Path = ENV_FILE) -> None:
+def env_file() -> Path:
+    chosen = os.environ.get(ENV_FILE_VARIABLE, "").strip()
+    if not chosen:
+        return ENV_FILE
+    path = Path(chosen)
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
+def load_env(path: Path | None = None) -> None:
     """Pasa `.env.local` al entorno del proceso. El archivo manda sobre el entorno.
 
     Así las credenciales ficticias de DynamoDB Local sustituyen a cualquier
     credencial real de AWS que hubiera en la terminal.
     """
+    path = path or env_file()
     if not path.exists():
         raise FileNotFoundError(
             f"No existe {path.name}. Copia .env.example a .env.local y ajusta los valores."
