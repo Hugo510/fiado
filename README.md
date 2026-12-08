@@ -165,7 +165,7 @@ en `web/src/app/globals.css`:
 | `/comprobante/#r=<token>` | Comprobación pública de un comprobante: «Válido» con lo mínimo o «Puede ser falso» | Sin sesión: quien tenga el enlace o el código |
 | `/corte/` | Corte del día: cobrado (con su desglose por origen y cuántos fueron abonos), fiado, por cobrar, y «Buscar comprobante» por folio | Solo dueño |
 | `/excepciones/` | Bandeja "Por revisar": pagos que no saldaron ninguna nota. Se cierran con una nota | Solo dueño |
-| `/cuenta/` | Sesión y sonido del aviso. El dueño ve además los Ajustes del negocio: Mi cuenta encendida o apagada, el abono mínimo y las horas del cobro automático del día de pago | Dueño y empleado |
+| `/cuenta/` | Sesión y sonido del aviso. El dueño ve además los Ajustes del negocio: Mi cuenta encendida o apagada, el link de pago al cobrar (apagado por defecto), el abono mínimo y las horas del cobro automático del día de pago | Dueño y empleado |
 
 En el buscador de la libreta también se puede anotar de prisa: al escribir a
 quién, cuánto y qué («lupita 45 pan») aparece un botón que anota ese fiado con
@@ -204,7 +204,7 @@ Todas las rutas bajo `/api` exigen usuario. En local son `Bearer dev-owner`
 | `PUT /api/customers/{id}/payday` | Fija el día de pago: `frequency` (`WEEKLY`, `BIWEEKLY`, `MONTHLY`), `day` (1 a 7, 1 a 28 o `"LAST"`), `autoPush` y, para encenderlo, `consentConfirmed: true`. `frequency: null` lo quita | Ambos |
 | `POST /api/customers/{id}/payday/push` | «Mandar el cobro ahora» a quien le toca hoy. No cuenta como intento automático | Ambos |
 | `GET /api/paydays/today` | «Hoy cobran»: clientes de hoy con saldo y su estado | Ambos |
-| `GET` y `PUT /api/settings` | Ajustes del negocio: `publicAccountEnabled`, `minPartialCents`, `paydayHour` y `paydayRetryHour` (8 a 20, la segunda después de la primera) | Dueño |
+| `GET` y `PUT /api/settings` | Ajustes del negocio: `publicAccountEnabled`, `paymentLinkEnabled` (apagado por defecto), `minPartialCents`, `paydayHour` y `paydayRetryHour` (8 a 20, la segunda después de la primera) | Dueño |
 | `GET /api/summary?date=` | Corte del día: lee solo los comprobantes, notas y excepciones de ese día, por rango de llave | Dueño |
 | `GET /api/events?since=` | Avisos para el mostrador. Sin `since` devuelve solo el cursor de arranque. | Ambos |
 
@@ -237,7 +237,10 @@ Reglas que cumple el servidor:
 - Vigencia: 10 minutos para QR y solicitud al celular, 24 horas para link. Un
   pago se acepta hasta 2 minutos después de la vigencia. El link solo está
   disponible si la instalación conoce la dirección HTTPS del sitio (`WEB_URL`
-  en local, contexto `webUrl` en CDK).
+  en local, contexto `webUrl` en CDK) **y** el dueño lo encendió en Ajustes:
+  nace apagado, hasta saber si pey permite quitar la tarjeta de su página de
+  pago. Apagado, `POST /api/charges` con `LINK` responde `CHANNEL_UNAVAILABLE`
+  y la hoja de cobro no lo ofrece.
 - Los errores responden `{"code": "...", "message": "..."}` con un código
   estable y un mensaje apto para mostrarse.
 
@@ -336,6 +339,14 @@ por todo lo disponible:
 
 - Corre cada 15 minutos y lee solo el índice del día de pago (`GSI1PK = PAYDAY`,
   `GSI1SK = <fecha>#<clienteId>`): a quienes les toca hoy o quedaron atrasados.
+- Antes de mandar nada **vence los cobros caducados de todo el negocio**: lee
+  por su índice (`GSI1PK = PENDING`) solo los pendientes cuya vigencia ya pasó,
+  en lotes de 25 y hasta 200 por ejecución, y suelta lo que apartaban. Así un
+  cobro que nadie volvió a mirar queda vencido en 15 minutos como máximo. Las
+  rutas públicas (`/public/account`, pagar desde el celular) **solo vencen los
+  cobros del propio cliente**: quien entra con su enlace nunca cambia cobros de
+  otros. Las rutas con sesión siguen venciendo lo caducado al leer una cuenta o
+  al crear un cobro. No hay índice de cobros por cliente.
 - Manda la solicitud si ya pasó la hora del negocio (10:00 la primera, 18:00 la
   segunda; se cambian en Ajustes), no es horario de silencio (21:00 a 8:00,
   constante del código), el cliente tiene saldo disponible y cobro automático,
@@ -603,7 +614,8 @@ pertenece a un cobro del fiado, lo acompaña una excepción `NO_ACTIVE_CHARGE`.
 
 Configuración opcional por contexto de CDK (`npm run deploy -- -c clave=valor`):
 `storeName` (nombre del negocio en la aplicación), `peyApiKeyId` (rechaza avisos
-de otra llave), `webUrl` (dirección HTTPS del sitio, habilita el link de pago),
+de otra llave), `webUrl` (dirección HTTPS del sitio; sin ella no hay link de pago, y con ella
+sigue apagado hasta que el dueño lo encienda en Ajustes),
 `storeTimezone` (zona horaria del negocio, `America/Mexico_City` si no se
 indica) y `minPartialCents` (abono mínimo en centavos, 1000 si no se indica;
 la dueña puede cambiarlo después en Ajustes).
