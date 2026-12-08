@@ -31,7 +31,7 @@ const NOTICE_MS = 7000;
 /** La duda pide leerla con calma: su aviso dura más. */
 const DISPUTE_NOTICE_MS = 12000;
 /** Pantallas con pestañas abajo: ahí el aviso se acomoda encima de la barra. */
-const TAB_PATHS: ReadonlySet<string> = new Set(["/", "/corte", "/cuenta"]);
+const TAB_PATHS: ReadonlySet<string> = new Set(["/", "/tablero", "/corte", "/cuenta"]);
 
 /** La pantalla abierta es el cobro o el comprobante de ese mismo pago. */
 function alreadyOnScreen(notice: CounterEvent, pathname: string): boolean {

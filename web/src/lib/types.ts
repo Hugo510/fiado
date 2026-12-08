@@ -34,6 +34,9 @@ export interface Customer {
   /** Solo para el dueño. */
   readonly phone?: string;
   readonly createdAt?: number;
+  /** Cuándo se anotó su nota abierta más vieja. Solo para el dueño. */
+  readonly oldestOpenDebtAt?: number | null;
+  readonly lastPaidAt?: number | null;
 }
 
 /** El día de pago de un cliente y su cobro automático. */
@@ -387,4 +390,53 @@ export interface ExceptionCase {
 export interface ExceptionTray {
   readonly open: readonly ExceptionCase[];
   readonly resolved: readonly ExceptionCase[];
+}
+
+export type AgeBucketKey = "UP_TO_7" | "FROM_8_TO_15" | "FROM_16_TO_30" | "OVER_30";
+
+/** «Fiado en la calle»: el tablero del dueño. */
+export interface Dashboard {
+  /** `AAAA-MM-DD` de hoy, en la zona del negocio. */
+  readonly date: string;
+  readonly totalCents: number;
+  readonly owingCustomers: number;
+  /** El saldo según la edad de la nota más vieja de cada cliente. */
+  readonly aging: readonly {
+    readonly bucket: AgeBucketKey;
+    readonly cents: number;
+    readonly customers: number;
+  }[];
+  readonly topDebtors: readonly {
+    readonly customer: Customer;
+    readonly ageDays: number;
+    readonly lastPaidAt: number | null;
+  }[];
+  /** Los últimos siete días, del más viejo a hoy. */
+  readonly week: readonly {
+    readonly date: string;
+    readonly notedCents: number;
+    readonly collectedCents: number;
+  }[];
+  readonly weekNotedCents: number;
+  readonly weekCollectedCents: number;
+  readonly collectedByOrigin: Readonly<Record<Origin, number>>;
+  /** Por persona de la tienda: solo su etiqueta, nunca su correo. */
+  readonly people: readonly {
+    readonly label: string;
+    readonly notedCount: number;
+    readonly notedCents: number;
+    readonly chargedCount: number;
+    readonly chargedCents: number;
+  }[];
+  readonly disputes: { readonly count: number; readonly cents: number };
+  /** De lo que se cerró en 7 y 30 días: con CoDi y por fuera. */
+  readonly closures: readonly {
+    readonly days: number;
+    readonly codiCents: number;
+    readonly outsideCents: number;
+    readonly outsideCount: number;
+    /** `null` si no se cerró nada en el periodo. */
+    readonly codiPercent: number | null;
+    readonly outsidePercent: number | null;
+  }[];
 }
