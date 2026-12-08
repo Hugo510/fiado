@@ -11,12 +11,14 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from fiado.application.charges import Charges
+from fiado.application.disputes import Disputes
 from fiado.application.paydays import Paydays
 from fiado.application.ports import Ledger
 from fiado.application.rate_limits import (
     CHARGE_CHECKS,
     NEW_CHARGES,
     NEW_CHARGES_PER_DAY,
+    NEW_DISPUTES_PER_DAY,
     PAYDAY_CHANGES,
     PUBLIC_READS,
     RateLimiter,
@@ -85,7 +87,9 @@ class PublicAccess:
         clock: Callable[[], int],
         charges: Callable[[], Charges],
         paydays: Callable[[], Paydays] | None = None,
+        disputes: Callable[[], Disputes] | None = None,
     ) -> None:
+        self._disputes = disputes
         self._charges = charges
         self._paydays = paydays
         self._ledger = ledger
@@ -173,6 +177,27 @@ class PublicAccess:
         return self._paydays().set_by_customer(
             customer.id, frequency=frequency, day=day, auto_push=auto_push
         )
+
+    # --- «No reconozco esta nota» ------------------------------------------------------
+
+    def dispute(self, token: object, debt_id: str, *, reason: object) -> Debt:
+        """El cliente pone en duda una de sus notas abiertas. Cinco al día."""
+        customer, _ = self._enter(token)
+        return self._dispute_cases().mark(
+            customer,
+            debt_id,
+            reason,
+            before_new=lambda: self._limiter.hit(customer.id, NEW_DISPUTES_PER_DAY),
+        )
+
+    def withdraw_dispute(self, token: object, debt_id: str) -> Debt:
+        customer, _ = self._enter(token)
+        return self._dispute_cases().withdraw(customer, debt_id)
+
+    def _dispute_cases(self) -> Disputes:
+        if self._disputes is None:  # pragma: no cover - siempre se inyecta fuera de pruebas
+            raise NotFound("La ruta no existe.", "NOT_FOUND")
+        return self._disputes()
 
     def phone_last4(self, charge: Charge) -> str:
         """La terminación del celular del dueño de un cobro, ya comprobado su enlace."""

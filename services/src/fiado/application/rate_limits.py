@@ -30,6 +30,10 @@ PAYDAY_CHANGES = Limit("payday", 10, 10 * 60)
 """Cambios al día de pago desde Mi cuenta: 10 cada 10 minutos por cliente."""
 
 
+NEW_DISPUTES_PER_DAY = Limit("dispute-day", 5, 24 * 60 * 60)
+"""«No reconozco esta nota»: 5 al día por cliente (ventana fija de 24 horas en UTC)."""
+
+
 class RateLimiter:
     def __init__(self, *, ledger: Ledger, clock: Callable[[], int]) -> None:
         self._ledger = ledger

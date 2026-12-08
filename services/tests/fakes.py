@@ -13,6 +13,7 @@ from typing import Any
 from standardwebhooks.webhooks import Webhook
 
 from fiado.application.ports import (
+    DEBT_DISPUTED_EVENT,
     CounterEvent,
     Delivery,
     ExceptionNote,
@@ -32,7 +33,7 @@ from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
 from fiado.domain.charges import Charge, ChargeOrigin, ChargeStatus, CustomerChargePending
 from fiado.domain.customers import Customer
-from fiado.domain.debts import Debt
+from fiado.domain.debts import Debt, DisputeReason, ForgiveReason
 from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.invariants import balance_violations
 from fiado.domain.payday import Payday, PayRun, RunResult
@@ -292,16 +293,76 @@ class InMemoryLedger:
         own = [d for d in self.list_customer_debts(customer_id) if d.counts_in_balance]
         return sorted(own, key=lambda debt: (debt.created_at, debt.id))
 
-    def cancel_debt(self, debt: Debt, *, at: int) -> None:
-        self.debts[debt.id] = self.debts[debt.id].cancel(at)
+    def cancel_debt(self, debt: Debt, *, at: int, by: str | None = None) -> None:
+        current = self._same(debt)
+        self.debts[debt.id] = current.cancel(at, by=by)
         self._add(debt.customer_id, balance=-debt.amount_cents)
+        self._undispute(current)
 
-    def forgive_debt(self, debt: Debt, *, by: str, at: int) -> None:
-        current = self.debts[debt.id]
-        if current.paid_cents != debt.paid_cents:
-            raise Conflict("La nota cambió.", "DEBT_CHANGED")
-        self.debts[debt.id] = current.forgive(by=by, at=at)
+    def forgive_debt(
+        self,
+        debt: Debt,
+        *,
+        by: str,
+        at: int,
+        reason: ForgiveReason = ForgiveReason.FORGIVEN,
+    ) -> None:
+        current = self._same(debt)
+        if reason is ForgiveReason.SETTLED_OUTSIDE:
+            self.debts[debt.id] = current.settle_outside(by=by, at=at)
+        else:
+            self.debts[debt.id] = current.forgive(by=by, at=at)
         self._add(debt.customer_id, balance=-current.remaining_cents)
+        self._undispute(current)
+
+    def dispute_debt(
+        self, debt: Debt, *, reason: DisputeReason, at: int, customer_name: str
+    ) -> None:
+        current = self._same(debt)
+        self.debts[debt.id] = current.dispute(reason, at=at)
+        self._dispute_delta(debt.customer_id, current.remaining_cents, 1)
+        moment = datetime.fromtimestamp(at, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.events.append(
+            CounterEvent(
+                cursor=f"{moment}#DUDA-{debt.id}",
+                type=DEBT_DISPUTED_EVENT,
+                customer_name=customer_name,
+                charge_id="",
+                amount_cents=current.remaining_cents,
+                created_at=at,
+                customer_id=debt.customer_id,
+                debt_id=debt.id,
+            )
+        )
+
+    def withdraw_dispute(self, debt: Debt) -> None:
+        current = self._same(debt)
+        self.debts[debt.id] = current.withdraw_dispute()
+        self._undispute(current)
+
+    def keep_disputed_debt(self, debt: Debt, *, by: str, at: int) -> None:
+        current = self._same(debt)
+        self.debts[debt.id] = current.keep(by=by, at=at)
+        self._undispute(current)
+
+    def _same(self, debt: Debt) -> Debt:
+        """La nota guardada, si sigue como se leyó. Si no, la transacción no se escribe."""
+        current = self.debts[debt.id]
+        if current != debt:
+            raise Conflict("La nota cambió.", "DEBT_CHANGED")
+        return current
+
+    def _undispute(self, before: Debt) -> None:
+        if before.in_dispute:
+            self._dispute_delta(before.customer_id, -before.remaining_cents, -1)
+
+    def _dispute_delta(self, customer_id: str, cents: int, count: int) -> None:
+        customer = self.customers[customer_id]
+        self._change_customer(
+            customer_id,
+            disputed_cents=customer.disputed_cents + cents,
+            disputed_count=customer.disputed_count + count,
+        )
 
     def reserve_charge(self, charge: Charge, *, idempotency_key: str | None) -> None:
         if idempotency_key and idempotency_key in self.idempotency:

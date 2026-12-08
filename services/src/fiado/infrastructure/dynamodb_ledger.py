@@ -13,6 +13,7 @@ from boto3.dynamodb.types import TypeDeserializer
 from botocore.exceptions import ClientError
 
 from fiado.application.ports import (
+    DEBT_DISPUTED_EVENT,
     CounterEvent,
     ExceptionRecord,
     ExceptionStatus,
@@ -28,7 +29,13 @@ from fiado.domain.charges import (
     CustomerChargePending,
 )
 from fiado.domain.customers import Customer
-from fiado.domain.debts import Debt, DebtStatus
+from fiado.domain.debts import (
+    Debt,
+    DebtStatus,
+    DisputeReason,
+    DisputeResolution,
+    ForgiveReason,
+)
 from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.ids import id_floor
 from fiado.domain.payday import (
@@ -42,6 +49,7 @@ from fiado.domain.payments import Channel, PaymentNotification
 from fiado.domain.receipts import Receipt
 from fiado.domain.settings import StoreSettings
 from fiado.infrastructure.dynamodb_payment_inbox import (
+    EVENT_RETENTION_SECONDS,
     OPEN_EXCEPTIONS_INDEX_KEY,
     TTL_ATTRIBUTE,
     _cancellation_codes,
@@ -74,6 +82,8 @@ _RETRYABLE_CODES = frozenset({"ConditionalCheckFailed", "TransactionConflict", "
 _NOT_EXISTS = "attribute_not_exists(PK)"
 _EXISTS = "attribute_exists(PK)"
 _STATUS = {"#s": "status"}
+_IN_DISPUTE = "attribute_exists(disputedAt) AND attribute_not_exists(disputeResolvedAt)"
+_NOT_IN_DISPUTE = "(attribute_not_exists(disputedAt) OR attribute_exists(disputeResolvedAt))"
 _deserializer = TypeDeserializer()
 
 
@@ -464,47 +474,166 @@ class DynamoDbLedger:
         debts = [*self.list_open_debts(customer_id), *(_debt(item) for item in closed)]
         return sorted(debts, key=lambda debt: (debt.created_at, debt.id), reverse=True)
 
-    def cancel_debt(self, debt: Debt, *, at: int) -> None:
+    def cancel_debt(self, debt: Debt, *, at: int, by: str | None = None) -> None:
+        update, condition, values, customer = self._closing_dispute(
+            debt, DisputeResolution.CANCELLED, by=by, at=at
+        )
         self._transact(
             self._debt_update(
                 debt.id,
-                "SET #s = :to, closedAt = :at, availableCents = :zero, GSI1SK = :closed",
-                "#s = :from AND paidCents = :zero AND reservedCents = :zero",
+                "SET #s = :to, closedAt = :at, availableCents = :zero, GSI1SK = :closed" + update,
+                "#s = :from AND paidCents = :zero AND reservedCents = :zero AND " + condition,
                 {
                     ":to": _s("CANCELLED"),
                     ":from": _s("OPEN"),
                     ":at": _n(at),
                     ":zero": _n(0),
                     ":closed": _s(closed_debt_index_key(debt.id, at)),
+                    **values,
                 },
             ),
-            self._customer_update(debt.customer_id, balance=-debt.amount_cents),
+            self._customer_update(debt.customer_id, balance=-debt.amount_cents, **customer),
             conflict=Conflict("La nota ya tiene un pago o un cobro en curso.", "DEBT_NOT_OPEN"),
         )
 
-    def forgive_debt(self, debt: Debt, *, by: str, at: int) -> None:
+    def forgive_debt(
+        self,
+        debt: Debt,
+        *,
+        by: str,
+        at: int,
+        reason: ForgiveReason = ForgiveReason.FORGIVEN,
+    ) -> None:
         forgiven = debt.remaining_cents
+        update, condition, values, customer = self._closing_dispute(
+            debt, DisputeResolution(reason.value), by=by, at=at
+        )
         self._transact(
             self._debt_update(
                 debt.id,
                 "SET #s = :to, closedAt = :at, forgivenCents = :forgiven, forgivenBy = :by, "
-                "availableCents = :zero, GSI1SK = :closed",
-                "#s = :from AND paidCents = :paid AND reservedCents = :zero",
+                "forgiveReason = :reason, availableCents = :zero, GSI1SK = :closed" + update,
+                "#s = :from AND paidCents = :paid AND reservedCents = :zero AND " + condition,
                 {
                     ":to": _s("FORGIVEN"),
                     ":from": _s("OPEN"),
                     ":at": _n(at),
                     ":forgiven": _n(forgiven),
                     ":by": _s(by),
+                    ":reason": _s(reason.value),
                     ":paid": _n(debt.paid_cents),
                     ":zero": _n(0),
                     ":closed": _s(closed_debt_index_key(debt.id, at)),
+                    **values,
                 },
             ),
-            self._customer_update(debt.customer_id, balance=-forgiven),
+            self._customer_update(debt.customer_id, balance=-forgiven, **customer),
             conflict=Conflict(
                 "La nota cambió o tiene un cobro en curso. Vuelve a intentarlo.", "DEBT_CHANGED"
             ),
+        )
+
+    # --- Notas en duda -----------------------------------------------------------
+
+    def dispute_debt(
+        self, debt: Debt, *, reason: DisputeReason, at: int, customer_name: str
+    ) -> None:
+        remaining = debt.remaining_cents
+        self._transact(
+            self._debt_update(
+                debt.id,
+                # Sin disponible, ninguna escritura que aparta puede tomar esta nota.
+                "SET disputedAt = :at, disputeReason = :reason, availableCents = :zero",
+                "#s = :open AND reservedCents = :zero AND paidCents = :paid AND "
+                "attribute_not_exists(disputedAt) AND attribute_not_exists(disputeResolvedAt)",
+                {
+                    ":open": _s("OPEN"),
+                    ":at": _n(at),
+                    ":reason": _s(reason.value),
+                    ":paid": _n(debt.paid_cents),
+                    ":zero": _n(0),
+                },
+            ),
+            self._customer_update(debt.customer_id, disputed=remaining, disputed_count=1),
+            {
+                "Put": {
+                    "TableName": self._table,
+                    "Item": {
+                        "PK": self._pk,
+                        "SK": _s(f"EVT#{_iso(at)}#DUDA-{debt.id}"),
+                        "entity": _s("CounterEvent"),
+                        "type": _s(DEBT_DISPUTED_EVENT),
+                        "customerName": _s(customer_name),
+                        "customerId": _s(debt.customer_id),
+                        "debtId": _s(debt.id),
+                        "chargeId": _s(""),
+                        "amountCents": _n(remaining),
+                        "createdAt": _n(at),
+                        TTL_ATTRIBUTE: _n(at + EVENT_RETENTION_SECONDS),
+                    },
+                }
+            },
+            conflict=Conflict(
+                "La nota cambió o tiene un cobro en curso. Vuelve a intentarlo.", "DEBT_CHANGED"
+            ),
+        )
+
+    def withdraw_dispute(self, debt: Debt) -> None:
+        remaining = debt.remaining_cents
+        self._transact(
+            self._debt_update(
+                debt.id,
+                "SET availableCents = :remaining REMOVE disputedAt, disputeReason",
+                f"#s = :open AND paidCents = :paid AND {_IN_DISPUTE}",
+                {":open": _s("OPEN"), ":paid": _n(debt.paid_cents), ":remaining": _n(remaining)},
+            ),
+            self._customer_update(debt.customer_id, disputed=-remaining, disputed_count=-1),
+            conflict=Conflict("Esta nota ya no está en duda.", "DEBT_NOT_DISPUTED"),
+        )
+
+    def keep_disputed_debt(self, debt: Debt, *, by: str, at: int) -> None:
+        remaining = debt.remaining_cents
+        self._transact(
+            self._debt_update(
+                debt.id,
+                "SET availableCents = :remaining, disputeResolvedAt = :at, "
+                "disputeResolution = :how, disputeResolvedBy = :by",
+                f"#s = :open AND paidCents = :paid AND {_IN_DISPUTE}",
+                {
+                    ":open": _s("OPEN"),
+                    ":paid": _n(debt.paid_cents),
+                    ":remaining": _n(remaining),
+                    ":at": _n(at),
+                    ":how": _s(DisputeResolution.KEPT.value),
+                    ":by": _s(by),
+                },
+            ),
+            self._customer_update(debt.customer_id, disputed=-remaining, disputed_count=-1),
+            conflict=Conflict("Esta nota ya no está en duda.", "DEBT_NOT_DISPUTED"),
+        )
+
+    @staticmethod
+    def _closing_dispute(
+        debt: Debt, resolution: DisputeResolution, *, by: str | None, at: int
+    ) -> tuple[str, str, dict[str, Any], dict[str, int]]:
+        """Lo que cerrar una nota le agrega a su transacción si estaba en duda:
+        qué guarda, qué exige, y cuánto baja lo que el cliente tiene en duda.
+
+        La condición fija el estado de la duda tal como se leyó: si cambió en
+        ese instante, la transacción no se escribe y el saldo en duda no se descuadra.
+        """
+        if not debt.in_dispute:
+            return "", _NOT_IN_DISPUTE, {}, {}
+        update = ", disputeResolvedAt = :at, disputeResolution = :how"
+        values: dict[str, Any] = {":how": _s(resolution.value)}
+        if by:
+            update += ", disputeResolvedBy = :resolver"
+            values[":resolver"] = _s(by)
+        return (
+            update,
+            _IN_DISPUTE,
+            values,
+            {"disputed": -debt.remaining_cents, "disputed_count": -1},
         )
 
     # --- Cobros ------------------------------------------------------------------
@@ -679,11 +808,13 @@ class DynamoDbLedger:
                 cursor=item["SK"].removeprefix("EVT#"),
                 type=item["type"],
                 customer_name=item.get("customerName", ""),
-                charge_id=item["chargeId"],
+                charge_id=item.get("chargeId", ""),
                 amount_cents=int(item["amountCents"]),
                 created_at=int(item["createdAt"]),
                 receipt_id=item.get("receiptId"),
                 origin=item.get("origin"),
+                customer_id=item.get("customerId"),
+                debt_id=item.get("debtId"),
             )
             for item in items
             if item["SK"] != f"EVT#{after}"
@@ -931,6 +1062,8 @@ class DynamoDbLedger:
         reserved: int = 0,
         own_charge: str | None = None,
         release_own_charge: bool = False,
+        disputed: int = 0,
+        disputed_count: int = 0,
     ) -> dict[str, Any]:
         """Suma al saldo y a lo apartado del cliente, en la misma transacción que sus notas.
 
@@ -941,6 +1074,9 @@ class DynamoDbLedger:
         update = "ADD balanceCents :balance, reservedCents :reserved"
         condition = _EXISTS
         values = {":balance": _n(balance), ":reserved": _n(reserved)}
+        if disputed or disputed_count:
+            update += ", disputedCents :disputed, disputedCount :disputes"
+            values |= {":disputed": _n(disputed), ":disputes": _n(disputed_count)}
         if own_charge:
             update += f" SET {CUSTOMER_CHARGE_ATTRIBUTE} = :own"
             condition += f" AND attribute_not_exists({CUSTOMER_CHARGE_ATTRIBUTE})"
@@ -1000,6 +1136,8 @@ def _customer(item: dict[str, Any]) -> Customer:
         created_at=int(item["createdAt"]),
         balance_cents=int(item.get("balanceCents", 0)),
         reserved_cents=int(item.get("reservedCents", 0)),
+        disputed_cents=int(item.get("disputedCents", 0)),
+        disputed_count=int(item.get("disputedCount", 0)),
         link_version=int(item.get("linkVersion", 1)),
         link_enabled=bool(item.get("linkEnabled", True)),
         link_shared_at=int(item["linkSharedAt"]) if "linkSharedAt" in item else None,
@@ -1019,6 +1157,9 @@ def _customer(item: dict[str, Any]) -> Customer:
 
 def _debt(item: dict[str, Any]) -> Debt:
     closed_at = item.get("closedAt")
+    disputed_at = item.get("disputedAt")
+    resolved_at = item.get("disputeResolvedAt")
+    available = item.get("availableCents")
     return Debt(
         id=item["debtId"],
         customer_id=item["customerId"],
@@ -1031,8 +1172,23 @@ def _debt(item: dict[str, Any]) -> Debt:
         reserved_cents=int(item.get("reservedCents", 0)),
         forgiven_cents=int(item.get("forgivenCents", 0)),
         forgiven_by=item.get("forgivenBy"),
+        forgive_reason=_forgive_reason(item),
         closed_at=int(closed_at) if closed_at is not None else None,
+        disputed_at=int(disputed_at) if disputed_at is not None else None,
+        dispute_reason=DisputeReason(item["disputeReason"]) if "disputeReason" in item else None,
+        dispute_resolved_at=int(resolved_at) if resolved_at is not None else None,
+        dispute_resolution=(
+            DisputeResolution(item["disputeResolution"]) if "disputeResolution" in item else None
+        ),
+        dispute_resolved_by=item.get("disputeResolvedBy"),
+        stored_available_cents=int(available) if available is not None else None,
     )
+
+
+def _forgive_reason(item: dict[str, Any]) -> ForgiveReason | None:
+    if item["status"] != DebtStatus.FORGIVEN.value:
+        return None
+    return ForgiveReason(item.get("forgiveReason", ForgiveReason.FORGIVEN.value))
 
 
 def _charge(item: dict[str, Any]) -> Charge:

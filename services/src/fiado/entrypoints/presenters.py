@@ -8,6 +8,7 @@ cobrar una parte. No recibe el celular completo, y las sumas de varios clientes
 from typing import Any
 
 from fiado.application.customers import CustomerDebts
+from fiado.application.disputes import DisputeList
 from fiado.application.exceptions import ExceptionTray, ExceptionView
 from fiado.application.links import AccountLink
 from fiado.application.paydays import TodayEntry, TodayList
@@ -37,6 +38,8 @@ def customer(item: Customer, actor: Actor) -> dict[str, Any]:
         "balanceCents": item.balance_cents,
         "reservedCents": item.reserved_cents,
         "availableCents": item.available_cents,
+        "disputedCents": item.disputed_cents,
+        "disputedCount": item.disputed_count,
         "payday": payday(item),
     }
     if actor.is_owner:
@@ -90,8 +93,61 @@ def debt(item: Debt) -> dict[str, Any]:
         "remainingCents": item.remaining_cents,
         "availableCents": item.available_cents,
         "status": item.status.value,
+        "forgiveReason": item.forgive_reason.value if item.forgive_reason else None,
         "createdAt": item.created_at,
         "closedAt": item.closed_at,
+        "dispute": dispute(item),
+    }
+
+
+def dispute(item: Debt) -> dict[str, Any] | None:
+    """La duda de una nota, como la ve la tienda. `None` si nunca la tuvo."""
+    if item.disputed_at is None:
+        return None
+    return {
+        "open": item.in_dispute,
+        "at": item.disputed_at,
+        "reason": item.dispute_reason.value if item.dispute_reason else None,
+        "cents": item.disputed_cents,
+        "resolvedAt": item.dispute_resolved_at,
+        "resolution": item.dispute_resolution.value if item.dispute_resolution else None,
+        "resolvedBy": item.dispute_resolved_by,
+    }
+
+
+def public_debt(item: Debt) -> dict[str, Any]:
+    """Una nota como la ve su cliente: sin quién la anotó ni quién resolvió su duda."""
+    resolved = item.dispute_resolved_at is not None
+    return {
+        "id": item.id,
+        "concept": item.concept,
+        "createdAt": item.created_at,
+        "amountCents": item.amount_cents,
+        "remainingCents": item.remaining_cents,
+        "inCharge": item.reserved_cents > 0,
+        "dispute": (
+            None
+            if item.disputed_at is None
+            else {
+                "open": item.in_dispute,
+                "reason": item.dispute_reason.value if item.dispute_reason else None,
+                "resolution": (
+                    item.dispute_resolution.value if resolved and item.dispute_resolution else None
+                ),
+            }
+        ),
+    }
+
+
+def dispute_list(item: DisputeList, actor: Actor) -> dict[str, Any]:
+    """«Notas en duda»: cada nota con su cliente. El total es de una sola lista."""
+    return {
+        "count": len(item.entries),
+        "totalCents": item.total_cents,
+        "disputes": [
+            {"customer": customer(each.customer, actor), "debt": debt(each.debt)}
+            for each in item.entries
+        ],
     }
 
 
@@ -137,6 +193,8 @@ def event(item: CounterEvent) -> dict[str, Any]:
         "createdAt": item.created_at,
         "receiptId": item.receipt_id,
         "origin": item.origin,
+        "customerId": item.customer_id,
+        "debtId": item.debt_id,
     }
 
 
@@ -208,18 +266,10 @@ def public_account(item: PublicAccount) -> dict[str, Any]:
             "balanceCents": item.customer.balance_cents,
             "reservedCents": item.customer.reserved_cents,
             "availableCents": item.customer.available_cents,
+            "disputedCents": item.customer.disputed_cents,
             "payday": payday(item.customer),
         },
-        "debts": [
-            {
-                "id": each.id,
-                "concept": each.concept,
-                "createdAt": each.created_at,
-                "amountCents": each.amount_cents,
-                "remainingCents": each.remaining_cents,
-            }
-            for each in item.debts
-        ],
+        "debts": [public_debt(each) for each in item.debts],
         "pendingCharges": [
             {
                 "id": each.id,

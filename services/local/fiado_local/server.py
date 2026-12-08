@@ -27,7 +27,7 @@ DEFAULT_PORT = 8787
 MAX_REQUEST_BYTES = 10 * 1024 * 1024  # el mismo tope que API Gateway
 _CORS = {
     "access-control-allow-origin": "*",
-    "access-control-allow-methods": "GET,POST,PUT,OPTIONS",
+    "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
     "access-control-allow-headers": "authorization,content-type,idempotency-key",
     "access-control-max-age": "3600",
 }
@@ -130,6 +130,9 @@ def make_handler(
 
         def do_PUT(self) -> None:  # noqa: N802
             self._dispatch("PUT")
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            self._dispatch("DELETE")
 
         def _dispatch(self, method: str) -> None:
             url = urlsplit(self.path)

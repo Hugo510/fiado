@@ -181,6 +181,42 @@ def forgive_debt(debt_id: str) -> Response:
     return _json({"debt": presenters.debt(debt)})
 
 
+@app.post("/api/debts/<debt_id>/settle-outside")
+def settle_debt_outside(debt_id: str) -> Response:
+    """«Se pagó por fuera»: cierra lo que falta sin que sea un pago. Dueño o empleado."""
+    actor = current_actor()
+    debt = bootstrap.customers().settle_outside(actor, debt_id)
+    logger.info(
+        "debt_settled_outside",
+        extra={"debt_id": debt.id, "cents": debt.forgiven_cents, "by": actor.user_id},
+    )
+    return _json({"debt": presenters.debt(debt)})
+
+
+@app.get("/api/disputes")
+def list_disputes() -> Response:
+    """Las notas que algún cliente no reconoce. Dueño y empleado."""
+    actor = current_actor()
+    return _json(presenters.dispute_list(bootstrap.disputes().list(), actor))
+
+
+@app.post("/api/debts/<debt_id>/dispute/resolve")
+def resolve_dispute(debt_id: str) -> Response:
+    """Resuelve una nota en duda: se mantiene, se cancela, se perdona lo que
+    falta o se pagó por fuera. Cancelar y perdonar son solo del dueño."""
+    actor = current_actor()
+    debt = bootstrap.disputes().resolve(actor, debt_id, _body().get("resolution"))
+    logger.info(
+        "dispute_resolved",
+        extra={
+            "debt_id": debt.id,
+            "resolution": debt.dispute_resolution.value if debt.dispute_resolution else None,
+            "by": actor.user_id,
+        },
+    )
+    return _json({"debt": presenters.debt(debt)})
+
+
 @app.post("/api/charges")
 def create_charge() -> Response:
     actor = current_actor()

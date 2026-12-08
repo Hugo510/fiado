@@ -21,6 +21,10 @@ class Customer:
     """Suma de lo que falta de sus notas. Cambia en la misma transacción que ellas."""
     reserved_cents: int = 0
     """Suma de lo apartado por sus cobros pendientes."""
+    disputed_cents: int = 0
+    """Suma de lo que falta de sus notas en duda. Sigue contando en su saldo."""
+    disputed_count: int = 0
+    """Cuántas de sus notas están en duda."""
     link_version: int = 1
     """Versión de su enlace de Mi cuenta. Subirla anula los enlaces anteriores."""
     link_enabled: bool = True
@@ -50,8 +54,8 @@ class Customer:
 
     @property
     def available_cents(self) -> int:
-        """Lo que se le puede cobrar ahora: lo que debe menos lo ya apartado."""
-        return self.balance_cents - self.reserved_cents
+        """Lo que se le puede cobrar ahora: lo que debe, menos lo apartado y lo que está en duda."""
+        return self.balance_cents - self.reserved_cents - self.disputed_cents
 
     @property
     def first_name(self) -> str:

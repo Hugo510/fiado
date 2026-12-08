@@ -203,6 +203,11 @@ def split_whole_debts(customer: Customer, debts: Sequence[Debt]) -> Split:
             raise ValidationError(
                 "Todas las notas deben ser del mismo cliente.", "DEBT_OF_ANOTHER_CUSTOMER"
             )
+        if debt.in_dispute:
+            raise Conflict(
+                "El cliente no reconoce una de esas notas. No entra en cobros mientras se revisa.",
+                "DEBT_DISPUTED",
+            )
         if debt.available_cents <= 0:
             raise Conflict("Una de las notas ya se está cobrando o está cerrada.", "DEBT_NOT_OPEN")
     return Split(tuple(Allocation(debt.id, debt.available_cents) for debt in debts))

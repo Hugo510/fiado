@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from fiado.application.ports import Ledger
 from fiado.domain.charges import Charge
 from fiado.domain.customers import Customer, new_customer
-from fiado.domain.debts import Debt, DebtStatus, new_debt
+from fiado.domain.debts import Debt, DebtStatus, ForgiveReason, new_debt
 from fiado.domain.errors import NotFound
 from fiado.domain.roles import Actor
 
@@ -74,8 +74,8 @@ class Customers:
         if debt is None:
             raise NotFound("No encontramos esa deuda.", "DEBT_NOT_FOUND")
         now = self._clock()
-        cancelled = debt.cancel(now)
-        self._ledger.cancel_debt(debt, at=now)
+        cancelled = debt.cancel(now, by=actor.user_id)
+        self._ledger.cancel_debt(debt, at=now, by=actor.user_id)
         return cancelled
 
     def forgive_debt(self, actor: Actor, debt_id: str) -> Debt:
@@ -88,6 +88,22 @@ class Customers:
         forgiven = debt.forgive(by=actor.user_id, at=now)
         self._ledger.forgive_debt(debt, by=actor.user_id, at=now)
         return forgiven
+
+    def settle_outside(self, actor: Actor, debt_id: str) -> Debt:
+        """«Se pagó por fuera»: cierra lo que falta de la nota sin que sea un pago.
+
+        Lo puede hacer el dueño o un empleado; queda quién y cuándo. No genera
+        comprobante ni cuenta como cobrado.
+        """
+        debt = self._ledger.get_debt(debt_id)
+        if debt is None:
+            raise NotFound("No encontramos esa deuda.", "DEBT_NOT_FOUND")
+        now = self._clock()
+        settled = debt.settle_outside(by=actor.user_id, at=now)
+        self._ledger.forgive_debt(
+            debt, by=actor.user_id, at=now, reason=ForgiveReason.SETTLED_OUTSIDE
+        )
+        return settled
 
     def _customer(self, customer_id: object) -> Customer:
         customer = self._ledger.get_customer(customer_id) if isinstance(customer_id, str) else None

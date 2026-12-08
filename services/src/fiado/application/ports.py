@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 from fiado.domain.charges import Charge, ChargeStatus
 from fiado.domain.customers import Customer
-from fiado.domain.debts import Debt
+from fiado.domain.debts import Debt, DisputeReason, ForgiveReason
 from fiado.domain.payday import Payday, PayRun, RunResult
 from fiado.domain.payments import PaymentNotification
 from fiado.domain.receipts import Receipt
@@ -87,6 +87,8 @@ class Settlement:
         return self.receipt.amount_cents
 
 
+DEBT_DISPUTED_EVENT = "DEBT_DISPUTED"
+"""El cliente dijo «No reconozco esta nota». Se avisa en el mostrador; no es un pago."""
 CHARGE_PAID_EVENT = "CHARGE_PAID"
 LATE_PAYMENT_EVENT = "LATE_PAYMENT_APPLIED"
 
@@ -279,6 +281,9 @@ class CounterEvent:
     receipt_id: str | None = None
     origin: str | None = None
     """De dónde salió el cobro: mostrador, cliente o día de pago."""
+    customer_id: str | None = None
+    debt_id: str | None = None
+    """La nota de la que habla un aviso de nota en duda."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,14 +438,43 @@ class Ledger(Protocol):
     def list_open_debts(self, customer_id: str) -> Sequence[Debt]:
         """Las notas abiertas del cliente, de la más antigua a la más reciente."""
 
-    def cancel_debt(self, debt: Debt, *, at: int) -> None:
-        """OPEN -> CANCELLED y baja el saldo. Solo sin pagos y sin nada apartado."""
+    def cancel_debt(self, debt: Debt, *, at: int, by: str | None = None) -> None:
+        """OPEN -> CANCELLED y baja el saldo. Solo sin pagos y sin nada apartado.
 
-    def forgive_debt(self, debt: Debt, *, by: str, at: int) -> None:
+        Si la nota estaba en duda, la misma transacción resuelve la duda y baja
+        lo que el cliente tenía en duda.
+        """
+
+    def forgive_debt(
+        self,
+        debt: Debt,
+        *,
+        by: str,
+        at: int,
+        reason: ForgiveReason = ForgiveReason.FORGIVEN,
+    ) -> None:
         """OPEN -> FORGIVEN: guarda lo perdonado y baja el saldo en una transacción.
 
-        `debt` es la nota tal como se leyó; `Conflict` si cambió o tiene algo apartado.
+        `debt` es la nota tal como se leyó; `Conflict` si cambió o tiene algo
+        apartado. Con `SETTLED_OUTSIDE` es «Se pagó por fuera». Si estaba en
+        duda, la misma transacción resuelve la duda.
         """
+
+    def dispute_debt(
+        self, debt: Debt, *, reason: DisputeReason, at: int, customer_name: str
+    ) -> None:
+        """Marca la nota en duda: deja de estar disponible para cobros, el cliente
+        sube lo que tiene en duda y sale el aviso de mostrador, todo o nada.
+
+        `Conflict` si ya no está abierta, tiene algo apartado, ya está en duda
+        o la tienda ya la resolvió.
+        """
+
+    def withdraw_dispute(self, debt: Debt) -> None:
+        """El cliente quita su duda y la nota vuelve a los cobros. `Conflict` si ya no lo está."""
+
+    def keep_disputed_debt(self, debt: Debt, *, by: str, at: int) -> None:
+        """«Sí es suya»: guarda quién y cuándo, y la nota vuelve a los cobros."""
 
     def reserve_charge(self, charge: Charge, *, idempotency_key: str | None) -> None:
         """Apartar: guarda el cobro PENDING y aparta sus asignaciones, todo o nada.

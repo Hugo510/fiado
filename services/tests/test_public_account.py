@@ -6,6 +6,7 @@ tests/e2e/test_mi_cuenta_api.py.
 
 import pytest
 
+from fiado.application.disputes import Disputes
 from fiado.application.links import Links
 from fiado.application.public_account import PublicAccess
 from fiado.application.rate_limits import PUBLIC_READS, RateLimiter
@@ -48,6 +49,12 @@ class Shop:
             limiter=RateLimiter(ledger=self.ledger, clock=lambda: world.now),
             clock=lambda: world.now,
             charges=lambda: world.charges,
+            disputes=lambda: self.disputes,
+        )
+        self.disputes = Disputes(
+            ledger=self.ledger,
+            clock=lambda: world.now,
+            expire_due_of=lambda customer_id: world.charges.expire_due_of(customer_id),
         )
 
     def customer(self, name: str, phone: str, *amounts: int):
@@ -98,6 +105,7 @@ def test_el_cliente_ve_solo_lo_suyo(shop: Shop) -> None:
         "balanceCents": 10_000,
         "reservedCents": 2_500,
         "availableCents": 7_500,
+        "disputedCents": 0,
         "payday": None,
     }
     assert [(d["concept"], d["amountCents"], d["remainingCents"]) for d in view["debts"]] == [

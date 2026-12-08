@@ -26,6 +26,10 @@ def balance_violations(
       la suma de sus cobros pendientes.
     - Lo apartado de cada nota es la suma de lo que le asignan los cobros pendientes.
     - Ninguna nota tiene pagado, apartado o perdonado fuera de sus límites.
+    - Lo que el cliente tiene en duda es la suma de lo que falta de sus notas en
+      duda, y son tantas como dice. Una nota en duda no tiene nada apartado.
+    - El disponible guardado de cada nota, que es la condición para apartar, es
+      cero si está en duda o cerrada, y si no, monto − pagado − perdonado − apartado.
     - El cobro propio que señala un cliente es su único cobro pendiente creado
       desde Mi cuenta; un cliente sin esa seña no tiene ninguno.
     - Lo pagado de cada nota es la suma de lo que le aplican los comprobantes:
@@ -34,6 +38,8 @@ def balance_violations(
     problems: list[str] = []
     remaining: dict[str, int] = defaultdict(int)
     reserved: dict[str, int] = defaultdict(int)
+    disputed: dict[str, int] = defaultdict(int)
+    disputed_count: dict[str, int] = defaultdict(int)
     reserved_by_debt: dict[str, int] = {}
     known_debts: set[str] = set()
     paid_by_debt: dict[str, int] = {}
@@ -61,6 +67,24 @@ def balance_violations(
             problems.append(f"{label}: tiene perdonado sin estar perdonada")
         if debt.status is not DebtStatus.OPEN and debt.reserved_cents:
             problems.append(f"{label}: está cerrada y tiene algo apartado")
+        if debt.in_dispute and debt.reserved_cents:
+            problems.append(f"{label}: está en duda y tiene algo apartado")
+        if debt.disputed_at is not None and debt.dispute_reason is None:
+            problems.append(f"{label}: está en duda sin motivo")
+        if debt.dispute_resolved_at is not None and (
+            debt.disputed_at is None or debt.dispute_resolution is None
+        ):
+            problems.append(f"{label}: tiene una duda resuelta a medias")
+        if (
+            debt.stored_available_cents is not None
+            and debt.stored_available_cents != debt.available_cents
+        ):
+            problems.append(
+                f"{label}: tiene guardado disponible {debt.stored_available_cents} "
+                f"y le corresponde {debt.available_cents}"
+            )
+        disputed[debt.customer_id] += debt.disputed_cents
+        disputed_count[debt.customer_id] += debt.in_dispute
         paid_by_debt[debt.id] = debt.paid_cents
         remaining[debt.customer_id] += debt.remaining_cents
         reserved[debt.customer_id] += debt.reserved_cents
@@ -123,6 +147,18 @@ def balance_violations(
                 f"{label}: apartado {customer.reserved_cents}, "
                 f"sus cobros pendientes suman {pending_by_customer[customer.id]}"
             )
+        if customer.disputed_cents != disputed[customer.id]:
+            problems.append(
+                f"{label}: en duda {customer.disputed_cents}, "
+                f"sus notas en duda suman {disputed[customer.id]}"
+            )
+        if customer.disputed_count != disputed_count[customer.id]:
+            problems.append(
+                f"{label}: dice {customer.disputed_count} notas en duda "
+                f"y tiene {disputed_count[customer.id]}"
+            )
+        if customer.available_cents < 0:
+            problems.append(f"{label}: apartado y en duda pasan de su saldo")
         expected = [customer.customer_charge_id] if customer.customer_charge_id else []
         if sorted(own_pending[customer.id]) != expected:
             problems.append(

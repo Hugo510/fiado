@@ -181,6 +181,28 @@ def cancel_charge(charge_id: str) -> Response:
     return _json({"charge": presenters.own_charge(found)})
 
 
+@app.post("/public/debts/<debt_id>/dispute")
+def dispute_debt(debt_id: str) -> Response:
+    """«No reconozco esta nota»: el cliente la pone en duda con un motivo de la lista."""
+    debt = bootstrap.public_access().dispute(_token(), debt_id, reason=_body().get("reason"))
+    logger.info(
+        "public_debt_disputed",
+        extra={
+            "debt_id": debt.id,
+            "reason": debt.dispute_reason.value if debt.dispute_reason else None,
+        },
+    )
+    return _json({"debt": presenters.public_debt(debt)}, 201)
+
+
+@app.delete("/public/debts/<debt_id>/dispute")
+def withdraw_dispute(debt_id: str) -> Response:
+    """El cliente quita su duda mientras la tienda no la haya resuelto."""
+    debt = bootstrap.public_access().withdraw_dispute(_token(), debt_id)
+    logger.info("public_dispute_withdrawn", extra={"debt_id": debt.id})
+    return _json({"debt": presenters.public_debt(debt)})
+
+
 @app.put("/public/payday")
 def set_payday() -> Response:
     """El cliente fija, cambia o quita su día de pago y su cobro automático."""

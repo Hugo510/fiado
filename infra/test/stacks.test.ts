@@ -290,11 +290,11 @@ test("API: la zona horaria y el abono mínimo llegan como configuración", () =>
   assert.throws(() => buildTestApp({ minPartialCents: "5" }), /minPartialCents/);
 });
 
-test("API: CORS acepta PUT y solo el origen del sitio cuando se conoce", () => {
+test("API: CORS acepta PUT y DELETE, y solo el origen del sitio cuando se conoce", () => {
   t.api.hasResourceProperties("AWS::ApiGatewayV2::Api", {
     CorsConfiguration: Match.objectLike({
       AllowOrigins: ["*"],
-      AllowMethods: ["GET", "POST", "PUT", "OPTIONS"],
+      AllowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     }),
   });
   const open = Annotations.fromStack(t.stacks.api).findWarning("*", Match.stringLikeRegexp("webUrl"));

@@ -67,6 +67,7 @@ def test_el_cliente_abre_su_enlace_sin_sesion_y_ve_solo_lo_suyo(api: Api, emit, 
         "balanceCents": 10_000,
         "reservedCents": 0,
         "availableCents": 10_000,
+        "disputedCents": 0,
         "payday": None,
     }
     assert [(d["concept"], d["remainingCents"]) for d in account["debts"]] == [("Nota 2", 10_000)]

@@ -22,6 +22,7 @@ from pathlib import Path
 
 from fiado.application.charges import Charges, ChargeSettings
 from fiado.application.customers import Customers
+from fiado.application.disputes import Disputes
 from fiado.application.exceptions import Exceptions
 from fiado.application.links import Links
 from fiado.application.paydays import Paydays
@@ -223,6 +224,16 @@ def public_access() -> PublicAccess:
         clock=_clock,
         charges=charges,
         paydays=paydays,
+        disputes=disputes,
+    )
+
+
+@cache
+def disputes() -> Disputes:
+    return Disputes(
+        ledger=ledger(),
+        clock=_clock,
+        expire_due_of=lambda customer_id: charges().expire_due_of(customer_id),
     )
 
 
@@ -367,6 +378,7 @@ def reset() -> None:
         settings,
         links,
         public_access,
+        disputes,
         paydays,
         simulated_clock,
         _link_key,
