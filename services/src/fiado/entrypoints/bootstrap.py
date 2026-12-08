@@ -12,6 +12,7 @@ redirige a DynamoDB Local con la variable estándar `AWS_ENDPOINT_URL_DYNAMODB`,
 que boto3 lee por su cuenta.
 """
 
+import itertools
 import os
 import secrets
 import time
@@ -19,6 +20,7 @@ from collections.abc import Callable
 from enum import StrEnum
 from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from fiado.application.charges import Charges, ChargeSettings
 from fiado.application.customers import Customers
@@ -37,6 +39,7 @@ from fiado.application.settings import Settings
 from fiado.application.summary import DEFAULT_TIMEZONE, Summaries, business_zone
 from fiado.application.telemetry import NoTelemetry, Telemetry
 from fiado.application.verify_payment import VerifyPeyPayment
+from fiado.demo_mode import DEMO_STORE_NAME, demo_mode_enabled, require_demo_store
 from fiado.domain.charges import DEFAULT_MIN_PARTIAL_CENTS
 from fiado.domain.ids import time_ordered_id
 from fiado.domain.links import LinkSigner
@@ -44,7 +47,25 @@ from fiado.domain.receipts import new_folio
 from fiado.domain.settings import StoreSettings
 from fiado.infrastructure.clock import SimulatedClock
 
+if TYPE_CHECKING:  # el paquete de demostración no se importa al cargar este módulo
+    from fiado.demo.payments import SimulatePayment
+    from fiado.demo.reset import ResetDemo
+    from fiado.demo.seed import DemoSeed, SeedMoment
+
 PAYMENTS_MODE_VARIABLE = "FIADO_PAYMENTS_MODE"
+
+
+@cache
+def demo_mode() -> bool:
+    """Si este despliegue es la tienda de demostración. Se decide al desplegar.
+
+    Con `DEMO_MODE` activo la aplicación solo atiende al negocio de
+    demostración: con cualquier otro identificador se niega a arrancar.
+    """
+    enabled = demo_mode_enabled()
+    if enabled:
+        require_demo_store(os.environ.get("STORE_ID", ""))
+    return enabled
 
 
 class PaymentsMode(StrEnum):
@@ -172,6 +193,8 @@ def _new_folio() -> str:
 
 
 def store_name() -> str:
+    if demo_mode():
+        return DEMO_STORE_NAME
     return os.environ.get("STORE_NAME") or "Mi negocio"
 
 
@@ -265,6 +288,7 @@ def _dynamodb() -> object:
 def ledger() -> Ledger:
     from fiado.infrastructure.dynamodb_ledger import DynamoDbLedger
 
+    demo_mode()  # con la demostración activa, solo el negocio de demostración
     return DynamoDbLedger(
         client=_dynamodb(), table_name=os.environ["TABLE_NAME"], store_id=os.environ["STORE_ID"]
     )
@@ -274,8 +298,11 @@ def ledger() -> Ledger:
 def payment_recorder() -> RecordPeyPayments:
     from fiado.infrastructure.dynamodb_payment_inbox import DynamoDbPaymentInbox
 
+    demo = demo_mode()
     return RecordPeyPayments(
-        inbox=DynamoDbPaymentInbox(client=_dynamodb(), table_name=os.environ["TABLE_NAME"]),
+        inbox=DynamoDbPaymentInbox(
+            client=_dynamodb(), table_name=os.environ["TABLE_NAME"], allow_demo=demo
+        ),
         ledger=ledger(),
         store_id=os.environ["STORE_ID"],
         clock=_clock,
@@ -283,6 +310,7 @@ def payment_recorder() -> RecordPeyPayments:
         new_folio=_new_folio,
         api_key_id=api_key_id,
         telemetry=telemetry(),
+        demo_mode=demo,
     )
 
 
@@ -340,10 +368,128 @@ def charges() -> Charges:
             web_url=os.environ.get("WEB_URL") or None,
             min_partial_cents=settings().min_partial_cents,
             payment_link_enabled=settings().payment_link_enabled,
+            **_demo_charge_rules(),
         ),
         clock=_clock,
         new_id=_new_id,
     )
+
+
+def _demo_charge_rules() -> dict[str, Any]:
+    """En la demostración, cada cobro nuevo pasa por su lista de celulares y su tope."""
+    if not demo_mode():
+        return {}
+    from fiado.demo.limits import (
+        DAILY_CHARGE_LIMIT_VARIABLE,
+        PUSH_ALLOWLIST_VARIABLE,
+        DemoChargeGuard,
+        parse_daily_limit,
+        parse_push_allowlist,
+    )
+
+    guard = DemoChargeGuard(
+        ledger=ledger(),
+        clock=_clock,
+        push_allowlist=parse_push_allowlist(os.environ.get(PUSH_ALLOWLIST_VARIABLE)),
+        daily_limit=parse_daily_limit(os.environ.get(DAILY_CHARGE_LIMIT_VARIABLE)),
+    )
+    return {"before_new_charge": guard}
+
+
+# --- Tienda de demostración ---------------------------------------------------------
+# Todo lo de abajo importa `fiado.demo`, que se niega a cargarse sin `DEMO_MODE`.
+
+
+@cache
+def simulate_payment() -> "SimulatePayment":
+    from fiado.demo.payments import SimulatePayment
+
+    return SimulatePayment(
+        ledger=ledger(),
+        recorder=payment_recorder(),
+        store_id=os.environ["STORE_ID"],
+        api_key_id=api_key_id,
+        clock=_clock,
+        new_token=lambda: secrets.token_hex(8),
+    )
+
+
+def _seed_moment(moment: int) -> "SeedMoment":
+    """Los casos de uso con el reloj detenido en `moment`, para sembrar el pasado."""
+    from fiado.demo.gateway import SeedPeyGateway
+    from fiado.demo.payments import SimulatePayment
+    from fiado.demo.seed import SeedMoment
+    from fiado.infrastructure.dynamodb_payment_inbox import DynamoDbPaymentInbox
+
+    def clock() -> int:
+        return moment
+
+    def new_id() -> str:
+        # Ordenado por el momento sembrado; dentro del mismo segundo, por turno.
+        return time_ordered_id(moment, f"{next(_seed_turn) % 4096:03x}{secrets.token_hex(5)}")
+
+    store_id = os.environ["STORE_ID"]
+    gateway = SeedPeyGateway(new_token=lambda: secrets.token_hex(8))
+    recorder = RecordPeyPayments(
+        inbox=DynamoDbPaymentInbox(
+            client=_dynamodb(), table_name=os.environ["TABLE_NAME"], allow_demo=True
+        ),
+        ledger=ledger(),
+        store_id=store_id,
+        clock=clock,
+        new_receipt_id=_new_receipt_id,
+        new_folio=_new_folio,
+        api_key_id=api_key_id,
+        telemetry=NoTelemetry(),
+        demo_mode=True,
+    )
+    seeded_charges = Charges(
+        ledger=ledger(),
+        pey=lambda: gateway,  # type: ignore[arg-type, return-value]
+        verifier=verify_pey_payment,
+        settings=ChargeSettings(
+            store_id=store_id, bank_account_id=lambda: None, min_partial_cents=lambda: 1
+        ),
+        clock=clock,
+        new_id=new_id,
+    )
+    return SeedMoment(
+        customers=Customers(ledger=ledger(), clock=clock, new_id=new_id),
+        charges=seeded_charges,
+        simulate=SimulatePayment(
+            ledger=ledger(),
+            recorder=recorder,
+            store_id=store_id,
+            api_key_id=api_key_id,
+            clock=clock,
+            new_token=lambda: secrets.token_hex(8),
+        ),
+        paydays=Paydays(
+            ledger=ledger(), charges=lambda: seeded_charges, settings=settings(), clock=clock
+        ),
+        disputes=Disputes(ledger=ledger(), clock=clock),
+    )
+
+
+_seed_turn = itertools.count()
+
+
+def demo_seed() -> "DemoSeed":
+    from fiado.demo.seed import DemoSeed
+
+    zone = business_zone(os.environ.get("STORE_TIMEZONE", "").strip() or None)
+    return DemoSeed(at=_seed_moment, clock=_clock, zone=zone)
+
+
+def reset_demo() -> "ResetDemo":
+    """Borra lo del negocio de demostración y lo vuelve a sembrar."""
+    from fiado.demo.reset import DemoPartition, ResetDemo
+
+    store_id = os.environ["STORE_ID"]
+    partition = DemoPartition(
+        client=_dynamodb(), table_name=os.environ["TABLE_NAME"], store_id=store_id
+    )
+    return ResetDemo(store_id=store_id, purge=partition.purge, seed=lambda: demo_seed().execute())
 
 
 @cache
@@ -370,6 +516,8 @@ def verify_pey_payment() -> VerifyPeyPayment:
 def reset() -> None:
     """Olvida los adaptadores construidos. Para pruebas que cambian el entorno."""
     for factory in (
+        demo_mode,
+        simulate_payment,
         telemetry,
         pey_gateway,
         payment_recorder,

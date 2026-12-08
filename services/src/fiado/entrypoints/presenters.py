@@ -230,6 +230,8 @@ def receipt(item: Receipt, store_name: str, share_token: str | None = None) -> d
         "balanceAfterCents": item.balance_after_cents,
         "chargeId": item.charge_id,
         "trackingKey": item.tracking_key,
+        # Un pago simulado nunca se presenta como confirmado por CoDi.
+        "demo": item.demo,
     }
 
 
@@ -264,10 +266,10 @@ def settings(item: StoreSettings) -> dict[str, Any]:
     }
 
 
-def public_account(item: PublicAccount) -> dict[str, Any]:
+def public_account(item: PublicAccount, *, demo: bool = False) -> dict[str, Any]:
     """Mi cuenta: solo lo del cliente. Sin celular completo, sin quién anotó, sin ids ajenos."""
     return {
-        "store": {"name": item.store_name},
+        "store": {"name": item.store_name, "demo": demo},
         "customer": {
             "firstName": item.customer.first_name,
             "phoneLast4": item.customer.phone[-4:],
@@ -300,6 +302,7 @@ def public_account(item: PublicAccount) -> dict[str, Any]:
                 "kind": each.kind.value,
                 "origin": each.origin.value,
                 "late": each.late,
+                "demo": each.demo,
             }
             for each in item.receipts
         ],
@@ -340,6 +343,7 @@ def own_receipt(item: OwnReceipt) -> dict[str, Any]:
         "origin": found.origin.value,
         "kind": found.kind.value,
         "late": found.late,
+        "demo": found.demo,
         "lines": [{"concept": line.concept, "cents": line.cents} for line in found.lines],
         "balanceAfterCents": found.balance_after_cents,
         "trackingKey": found.tracking_key,
@@ -358,6 +362,7 @@ def verified_receipt(item: VerifiedReceipt) -> dict[str, Any]:
         "customerFirstName": found.customer_first_name,
         "channel": found.channel.value,
         "late": found.late,
+        "demo": found.demo,
     }
 
 
@@ -376,6 +381,8 @@ def summary(item: DaySummary) -> dict[str, Any]:
         "outstandingCents": item.outstanding_cents,
         "owingCustomers": item.owing_customers,
         "openExceptions": item.open_exceptions,
+        "simulatedCents": item.simulated_cents,
+        "simulatedCount": item.simulated_count,
         "payments": [
             {
                 "transactionId": payment.transaction_id,
@@ -389,6 +396,7 @@ def summary(item: DaySummary) -> dict[str, Any]:
                 "folio": payment.folio,
                 "origin": payment.origin,
                 "late": payment.late,
+                "demo": payment.demo,
             }
             for payment in item.payments
         ],

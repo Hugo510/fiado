@@ -60,7 +60,7 @@ def test_el_cliente_abre_su_enlace_sin_sesion_y_ve_solo_lo_suyo(api: Api, emit, 
 
     assert status == 200, account
     assert headers["cache-control"] == "no-store" and headers["referrer-policy"] == "no-referrer"
-    assert account["store"] == {"name": "Mi negocio"}
+    assert account["store"] == {"name": "Mi negocio", "demo": False}
     assert account["customer"] == {
         "firstName": "Lupita",
         "phoneLast4": "0101",
@@ -89,6 +89,7 @@ def test_el_cliente_abre_su_enlace_sin_sesion_y_ve_solo_lo_suyo(api: Api, emit, 
         "storeName": "Mi negocio",
         "customerFirstName": "Lupita",
         "channel": "QR",
+        "demo": False,
         "late": False,
     }
 

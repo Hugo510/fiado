@@ -9,6 +9,7 @@ import { PastillaEstado } from "./PastillaEstado";
 /**
  * El comprobante de un pago confirmado por pey. Solo texto: sin logotipos de
  * CoDi, pey ni Banco de México. Lo que dice sale del servidor, nunca de la pantalla.
+ * El de un pago simulado (tienda de demostración) lo dice y no menciona a CoDi.
  */
 export function TarjetaComprobante({
   receipt,
@@ -20,20 +21,32 @@ export function TarjetaComprobante({
 }) {
   const own = voz === "cliente";
   const owes = (receipt.balanceAfterCents ?? 0) > 0;
+  const demo = receipt.demo === true;
   return (
     <article
       aria-label={`Comprobante ${receipt.folio}`}
       className="relative mt-4 grid gap-3 rounded-radio-lg border-(length:--borde-ancho) border-tinta bg-fondo px-5 pt-7 pb-5 relieve relieve-lg relieve-tinta-plana"
     >
       <p className="absolute inset-x-0 -top-4 flex justify-center">
-        <PastillaEstado tono="corriente">Pago confirmado por CoDi</PastillaEstado>
+        {/* Un pago simulado nunca se presenta como confirmado por CoDi. */}
+        {demo ? (
+          <PastillaEstado tono="espera">De demostración</PastillaEstado>
+        ) : (
+          <PastillaEstado tono="corriente">Pago confirmado por CoDi</PastillaEstado>
+        )}
       </p>
       <p className="text-center">
         <Money size="grande" acento cents={receipt.amountCents} />
       </p>
-      <p className="text-center text-tinta-suave">
-        El dinero llegó directo a la cuenta de {receipt.storeName}.
-      </p>
+      {demo ? (
+        <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-center text-etiqueta text-tinta">
+          Pago de demostración. No se movió dinero.
+        </p>
+      ) : (
+        <p className="text-center text-tinta-suave">
+          El dinero llegó directo a la cuenta de {receipt.storeName}.
+        </p>
+      )}
       {receipt.late && (
         <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-center text-etiqueta text-tinta">
           Recibido fuera de tiempo: llegó cuando {own ? "tu" : voz === "publico" ? "el" : "su"} cobro
@@ -47,7 +60,7 @@ export function TarjetaComprobante({
         <Dato nombre="Fecha">{dayAndTime(receipt.issuedAt)}</Dato>
         <Dato nombre="Cliente">{receipt.customerFirstName}</Dato>
         <Dato nombre="Forma de pago">
-          {paymentMethodLabel(receipt.channel, receipt.origin, voz)}
+          {paymentMethodLabel(receipt.channel, receipt.origin, voz, demo)}
         </Dato>
         {receipt.lines && (
           <div className="grid gap-1 py-2">

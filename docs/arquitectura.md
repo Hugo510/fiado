@@ -263,6 +263,34 @@ La bocina vive en la web y se alimenta de `GET /api/events`; no agrega rutas.
 
 El verificador del invariante comprueba que `oldestOpenDebtAt` es la fecha de la nota abierta más vieja del cliente y que `lastPaidAt` es la de su comprobante más reciente.
 
+### Tienda de demostración
+
+Es **otro despliegue** de la misma aplicación, no un ajuste: se sintetiza con `-c demoMode=true`, que cambia el nombre de los cuatro stacks (`FiadoDemo…`), así que tiene su propia tabla, su propio grupo de usuarios y su propio sitio. En esta entrega se sintetiza y se prueba en local; no se despliega.
+
+**Una sola variable, `DEMO_MODE`.** En AWS la fija CDK desde el contexto; en local, `npm run dev:demo`. Nada la cambia en caliente. Dos candados:
+
+1. El paquete `fiado.demo` (pago simulado, topes, siembra, restablecer, rutas, cuentas de prueba) lanza `DemoModeDisabled` al importarse sin `DEMO_MODE`. Nada fuera de él lo importa al cargar: las Lambdas normales arrancan sin tocarlo.
+2. Con `DEMO_MODE` activo, la aplicación solo atiende al negocio `tienda-de-demostracion`: con cualquier otro `STORE_ID` se niega a arrancar. CDK fija ese negocio y su nombre e ignora `storeId` y `storeName`.
+
+**`source = DEMO` no existe fuera de ese despliegue.** «Simular que el cliente pagó» arma el aviso que mandaría pey y lo entrega al mismo caso de uso que registra un pago real, con origen `DEMO` y transacción `DEMO-…`. El caso de uso y la bandeja de pagos rechazan ese origen (y cualquier pago marcado de demostración) si no es la demostración; un aviso de pey nunca produce un pago marcado, porque el campo no se lee de fuera. El comprobante guarda `demo` y lo dice en todas partes: «Pago de demostración. No se movió dinero.», «De demostración» en la comprobación pública, «Pago simulado» como forma de pago, y el corte lo suma aparte de lo cobrado. Nunca dice «confirmado por CoDi».
+
+**Lo que la demostración no deja hacer.** Antes de crear cualquier cobro, del origen que sea, corre una regla de la instalación (`ChargeSettings.before_new_charge`): la solicitud al celular solo sale a los números de `DEMO_PUSH_ALLOWLIST` (contexto `demoPushAllowlist`; vacía por defecto, y entonces ninguna sale, tampoco la del día de pago), y hay un tope diario de cobros (`DEMO_DAILY_CHARGE_LIMIT`, contexto `demoDailyChargeLimit`, 200 por defecto; cuenta en un renglón `RATE#DEMO#charges-day#<día UTC>`). El rechazo por celular no gasta el tope.
+
+**Restablecer.** `POST /api/demo/reset` (solo la dueña) y una función programada cada noche a las 3:00 (hora de la Ciudad de México) usan el mismo caso de uso: borran la partición del negocio y siembran de nuevo. Es la única lectura de una partición completa y el único permiso de borrado de la aplicación, y solo existe en esta variante. El identificador del negocio de demostración se exige tres veces: al construir el borrador, al construir el caso de uso y en cada llamada. La siembra usa los casos de uso normales con el reloj en el pasado y un pey de mentira que no sale a la red; deja seis clientes ficticios (celulares 55 5555 01xx), una nota en duda, un caso en «Por revisar», un pago de hoy y un cliente al que hoy le toca día de pago.
+
+**Rutas solo de la demostración**: `POST /api/charges/{id}/simulate-payment`, `POST /api/demo/reset` y `POST /public/charges/{id}/simulate` (exige el enlace firmado del cliente y cuenta en los mismos límites que crear un cobro). Las Lambdas las registran al cargar solo con `DEMO_MODE`, y API Gateway solo las tiene en esta variante. Una prueba de infra comprueba que la plantilla normal no trae `DEMO_MODE`, ni esas rutas, ni la función de restablecer, ni permiso de borrado.
+
+**La web no adivina.** Sabe que es la demostración porque lo dice el servidor: `store.demo` en `/api/me` y en Mi cuenta, `demo` en cada comprobante y, antes de entrar, `demo` en `/health`. Con eso muestra la franja fija, el botón de simular, «Restablecer la demostración» y la tarjeta «Recorrido», cuyo avance vive en el navegador (`fiado.recorrido`).
+
+**Cuentas de prueba.** En local son las dos identidades de desarrollo, sin contraseña. Para el despliegue, `npm run demo:accounts -- --user-pool-id <id>` crea dueña y empleado en Cognito y pide las dos contraseñas por entrada estándar (sin eco en terminal, o una por línea por tubería). No hay contraseñas en el repositorio, en fixtures ni en la página de entrada.
+
+Límites conocidos:
+
+- Un código real creado antes de restablecer y pagado después llega por el webhook sin su cobro: cae en «Por revisar» como `NO_ACTIVE_CHARGE`. El dinero sí se movió; se devuelve a mano.
+- Los renglones `WH#…` (entregas del webhook ya vistas) no son del negocio y no se borran: caducan solos.
+- Restablecer mientras alguien usa la tienda puede dejar a medias lo que esa persona estaba haciendo; el invariante de saldos se conserva porque todo se escribe en transacciones sobre lo que exista.
+- El tope diario cuenta por día UTC, no por día del negocio.
+
 ### Día de pago
 
 EventBridge Scheduler invoca cada 15 minutos una Lambda propia (`fiado.entrypoints.payday`). Primero vence los cobros caducados de todo el negocio: lee por el índice de pendientes solo los que ya pasaron su vigencia, en lotes de 25 y hasta 200 por ejecución, y suelta lo que apartaban. Las rutas públicas solo vencen los cobros del cliente del enlace (`Charges.expire_due_of`); no existe un índice de cobros por cliente, así que el proceso programado es quien garantiza que ningún cobro caducado dure más de 15 minutos. Después lee el índice del día de pago hasta hoy, avanza las fechas pasadas sin enviar nada y, para quien le toca hoy, manda la solicitud al celular si se cumplen las reglas de la sección 8 de `docs/fiado-de-dos-lados.md` (hora del negocio, fuera del horario de silencio, consentimiento, saldo disponible, menos de 2 intentos, sin cobro de día de pago pendiente y sin pago hoy). El intento se cuenta con una escritura condicional antes de llamar a pey; un 429 de pey lo devuelve y detiene la ejecución.

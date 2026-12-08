@@ -36,7 +36,7 @@ export function ShareAccountSheet({ open, customer, onClose }: Props) {
 }
 
 function ShareAccount({ customer, firstName }: { customer: Customer; firstName: string }) {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const toast = useToast();
   const path = `/api/customers/${encodeURIComponent(customer.id)}/link`;
   const loaded = useResource(`link:${customer.id}`, () => api<{ link: AccountLink }>(path));
@@ -93,6 +93,17 @@ function ShareAccount({ customer, firstName }: { customer: Customer; firstName: 
         <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
           El enlace de {firstName} está desactivado: no abre su cuenta hasta que lo actives.
         </p>
+      )}
+      {link.enabled && me?.store.demo && (
+        // En la demostración no hay otro celular a la mano: se abre aquí mismo.
+        <a
+          href={accountUrl(window.location.origin, link.token)}
+          target="_blank"
+          rel="noreferrer"
+          className={`${CLASE_ENLACE} justify-self-start`}
+        >
+          Abrir la cuenta de {firstName} en otra pestaña
+        </a>
       )}
       <p className="text-nota text-tinta-suave">
         Quien tenga el enlace ve el saldo, las notas y los pagos de {firstName}. No ve a otros

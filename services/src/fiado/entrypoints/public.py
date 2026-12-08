@@ -122,7 +122,7 @@ def account() -> Response:
     """Todo lo que muestra Mi cuenta, en una sola llamada."""
     found = bootstrap.public_access().account(_token())
     logger.info("public_account_read", extra={"customer_id": found.customer.id})
-    return _json(presenters.public_account(found))
+    return _json(presenters.public_account(found, demo=bootstrap.demo_mode()))
 
 
 def _body() -> dict[str, Any]:
@@ -237,3 +237,11 @@ def verify_receipt() -> Response:
     found = bootstrap.public_access().verify_receipt(_token())
     logger.info("public_receipt_verified", extra={"receipt_id": found.receipt.id})
     return _json({"receipt": presenters.verified_receipt(found)})
+
+
+# --- Tienda de demostración ---------------------------------------------------------
+
+if bootstrap.demo_mode():
+    from fiado.demo import routes as demo_routes
+
+    demo_routes.register_public(app, logger=logger, json=_json, token=_token)

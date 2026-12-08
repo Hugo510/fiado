@@ -1,5 +1,6 @@
 "use client";
 
+import { completeTourStep } from "@/lib/demo";
 import { Check, Plus } from "lucide-react";
 import { useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Avatar } from "@/components/ui/Avatar";
@@ -98,6 +99,7 @@ export function NewDebtSheet({
         body: { customerId: target.id, concept: what, amountCents: cents },
       });
       setSaved(true);
+      completeTourStep("anotar");
       window.setTimeout(() => {
         reset();
         onRecorded(debt, target);

@@ -45,8 +45,14 @@ export function paymentMethodLabel(
   channel: Channel,
   origin: Origin | null | undefined,
   voice: ReceiptVoice,
+  demo = false,
 ): string {
-  const how = channel === "PUSH" ? PUSH_BY_VOICE[voice] : CHANNEL_LABEL[channel];
+  // Un pago simulado no pasó por CoDi: su forma de pago no lo nombra.
+  const how = demo
+    ? "Pago simulado"
+    : channel === "PUSH"
+      ? PUSH_BY_VOICE[voice]
+      : CHANNEL_LABEL[channel];
   return origin ? `${how}, ${ORIGIN_BY_VOICE[voice][origin]}` : how;
 }
 

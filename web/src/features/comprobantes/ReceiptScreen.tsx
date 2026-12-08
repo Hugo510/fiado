@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
-import { CLASE_PRINCIPAL } from "@/components/ui/botones";
+import { CLASE_ENLACE, CLASE_PRINCIPAL } from "@/components/ui/botones";
 import { CompartirEnlace } from "@/components/ui/CompartirEnlace";
 import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { TarjetaComprobante } from "@/components/ui/TarjetaComprobante";
@@ -28,7 +28,7 @@ export function ReceiptScreen() {
 }
 
 function ReceiptView({ id, back }: { id: string; back: string | null }) {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const found = useResource(`receipt:${id}`, () =>
     api<{ receipt: Receipt }>(`/api/receipts/${encodeURIComponent(id)}`),
   );
@@ -58,6 +58,17 @@ function ReceiptView({ id, back }: { id: string; back: string | null }) {
             message={`Comprobante ${receipt.folio} de ${receipt.storeName}. Compruébalo aquí:`}
             action="Compartir comprobante"
           />
+          {me?.store.demo && (
+            // En la demostración, la comprobación pública queda a un toque.
+            <a
+              href={receiptUrl(window.location.origin, receipt.shareToken)}
+              target="_blank"
+              rel="noreferrer"
+              className={`${CLASE_ENLACE} justify-self-start`}
+            >
+              Comprobar este folio en otra pestaña
+            </a>
+          )}
         </section>
       )}
       <Link href={back ?? account} className={CLASE_PRINCIPAL}>

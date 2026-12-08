@@ -40,3 +40,15 @@ test("la forma de pago se dice según quién lee el comprobante", () => {
   assert.equal(paymentMethodLabel("QR", "COUNTER", "cliente"), "Código CoDi, en el mostrador");
   assert.equal(paymentMethodLabel("QR", null, "tienda"), "Código CoDi");
 });
+
+test("la forma de pago de un pago simulado no nombra a CoDi", () => {
+  for (const channel of ["QR", "PUSH", "LINK"]) {
+    for (const voice of ["tienda", "cliente", "publico"]) {
+      const label = paymentMethodLabel(channel, "COUNTER", voice, true);
+      assert.equal(label, "Pago simulado, en el mostrador");
+      assert.ok(!label.includes("CoDi"));
+    }
+  }
+  assert.equal(paymentMethodLabel("QR", null, "publico", true), "Pago simulado");
+  assert.equal(paymentMethodLabel("QR", "COUNTER", "tienda"), "Código CoDi, en el mostrador");
+});

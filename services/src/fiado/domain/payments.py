@@ -48,6 +48,8 @@ class PaymentNotification:
     num_ref: str | None = None
     store_id: str | None = None
     charge_id: str | None = None
+    demo: bool = False
+    """Pago simulado de la tienda de demostración: no se movió dinero."""
 
     @property
     def date_paid_seconds(self) -> int | None:

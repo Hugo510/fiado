@@ -4,7 +4,7 @@ import { Logo } from "@/components/Logo";
 /** Marco de las páginas que no piden sesión: privacidad y regreso de un pago. */
 export function PublicPage({ children }: { children: ReactNode }) {
   return (
-    <main className="ancho-contenido pt-safe pb-safe min-h-dvh px-5">
+    <main className="ancho-contenido pt-safe pb-safe min-h-pantalla px-5">
       <p className="flex min-h-toque items-center">
         <Logo className="h-7" />
       </p>

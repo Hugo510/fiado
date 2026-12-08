@@ -53,6 +53,9 @@ class ChargeSettings:
     """Abono mínimo vigente. Cobrar todo lo disponible no tiene mínimo."""
     payment_link_enabled: Callable[[], bool] = lambda: True
     """Si el dueño tiene encendido «Crear un link de pago». Se lee en cada cobro."""
+    before_new_charge: Callable[[Channel, Customer], None] = lambda channel, customer: None
+    """Reglas de la instalación sobre un cobro nuevo, antes de apartar nada. Si
+    lanza un error del dominio, el cobro no se crea."""
 
 
 class Charges:
@@ -264,6 +267,8 @@ class Charges:
         #    Si otra escritura cambió las notas, se vuelve a leer y se reintenta.
         for attempt in range(MAX_RESERVE_ATTEMPTS):
             customer, debts, split = split_now()
+            if attempt == 0:
+                self._settings.before_new_charge(channel, customer)
             charge = new_charge(
                 charge_id=self._new_id(),
                 customer=customer,

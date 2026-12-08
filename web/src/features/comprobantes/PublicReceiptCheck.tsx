@@ -1,9 +1,11 @@
 "use client";
 
+import { useEffect } from "react";
 import { PublicPage } from "@/components/PublicPage";
 import { ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { TarjetaComprobante } from "@/components/ui/TarjetaComprobante";
 import { ApiError, apiFetch } from "@/lib/api";
+import { completeTourStep, markDemoStore } from "@/lib/demo";
 import type { ReceiptCard } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
@@ -16,6 +18,12 @@ export function PublicReceiptCheck({ token }: { token: string }) {
     apiFetch<{ receipt: ReceiptCard }>("/public/receipt", { token }),
   );
   const missing = found.error instanceof ApiError && found.error.code === "RECEIPT_NOT_FOUND";
+  const demo = found.data?.receipt.demo === true;
+  useEffect(() => {
+    if (!demo) return;
+    markDemoStore(true);
+    completeTourStep("comprobar");
+  }, [demo]);
 
   return (
     <PublicPage>
@@ -27,7 +35,13 @@ export function PublicReceiptCheck({ token }: { token: string }) {
           </div>
         ) : found.data ? (
           <>
-            <p className="text-subtitulo text-verde">Válido. Este pago sí se recibió.</p>
+            {found.data.receipt.demo ? (
+              <p className="text-subtitulo">
+                De demostración. El comprobante existe, pero no se movió dinero.
+              </p>
+            ) : (
+              <p className="text-subtitulo text-verde">Válido. Este pago sí se recibió.</p>
+            )}
             <TarjetaComprobante voz="publico" receipt={found.data.receipt} />
           </>
         ) : missing ? (

@@ -1,5 +1,6 @@
 "use client";
 
+import { completeTourStep } from "@/lib/demo";
 import { useState, type FormEvent } from "react";
 import { BotonSecundario } from "@/components/ui/botones";
 import { ErrorNote } from "@/components/ui/Feedback";
@@ -38,6 +39,7 @@ export function FindReceipt() {
         `/api/receipts?folio=${encodeURIComponent(folio)}`,
       );
       setResult({ kind: "found", receipt: found.receipt });
+      completeTourStep("comprobar");
     } catch (failure) {
       const absent =
         failure instanceof ApiError &&

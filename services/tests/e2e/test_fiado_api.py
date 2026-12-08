@@ -163,6 +163,7 @@ def test_las_rutas_del_fiado_piden_usuario_y_dicen_quien_es(api: Api) -> None:
                 "name": "Mi negocio",
                 "minPartialCents": 1_000,
                 "paymentLinkEnabled": False,
+                "demo": False,
             },
         },
     )

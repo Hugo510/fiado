@@ -83,6 +83,10 @@ jobs:
       - name: Infra - cdk synth
         run: npm run synth
         working-directory: infra
+      # La tienda de demostración es otra variante de la misma aplicación.
+      - name: Infra - cdk synth (tienda de demostración)
+        run: npm run synth:demo
+        working-directory: infra
 
   e2e:
     name: Punta a punta (dos navegadores)
@@ -120,9 +124,18 @@ jobs:
         working-directory: e2e
       - name: Invariante de saldos tras los recorridos
         run: node scripts/py.mjs -m fiado_local.invariant
+      # El recorrido del jurado corre en un segundo entorno local, con DEMO_MODE,
+      # su propia tabla y sus propios puertos.
+      - name: Recorrido del jurado (tienda de demostración)
+        run: npx playwright test -c playwright.demo.config.ts --trace off
+        working-directory: e2e
+      - name: Invariante de saldos de la demostración
+        run: node scripts/py.mjs --demo -m fiado_local.invariant
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: e2e-resultados
-          path: e2e/test-results
+          path: |
+            e2e/test-results
+            e2e/test-results-demo
           retention-days: 7

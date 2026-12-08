@@ -3,6 +3,7 @@
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, type KeyboardEventHandler, type ReactNode } from "react";
 import { cx } from "@/lib/cx";
+import { useDemoStore } from "@/lib/demo";
 import { BotonCuadrado } from "./botones";
 
 interface SheetProps {
@@ -26,6 +27,7 @@ interface SheetProps {
 export function Sheet({ open, title, description, onClose, fill = false, onKeyDown, children }: SheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const demo = useDemoStore();
 
   useEffect(() => {
     const element = dialog.current;
@@ -46,12 +48,18 @@ export function Sheet({ open, title, description, onClose, fill = false, onKeyDo
       onKeyDown={onKeyDown}
       className="m-0 h-dvh max-h-none w-full max-w-none overflow-x-clip overflow-y-auto overscroll-contain bg-fondo p-0 text-tinta backdrop:bg-fondo-hundido open:animate-sheet amplio:m-auto amplio:h-fit amplio:max-h-[calc(100dvh-var(--espacio-5)*2)] amplio:max-w-md amplio:rounded-radio-lg amplio:border-(length:--borde-ancho) amplio:border-tinta"
     >
+      {/* La hoja tapa la franja de la demostración: la lleva también adentro. */}
+      {open && demo && (
+        <p className="sticky top-0 z-10 flex min-h-(--alto-franja) items-center justify-center bg-tinta px-3 pt-[env(safe-area-inset-top)] text-center text-nota leading-tight font-extrabold text-fondo amplio:rounded-t-[calc(var(--radio-lg)-var(--borde-ancho))]">
+          Tienda de demostración. Los datos son ficticios.
+        </p>
+      )}
       {open && (
         <div
           className={cx(
             "pt-safe pb-safe mx-auto flex w-full max-w-xl flex-col px-5",
             "apaisado:max-w-4xl apaisado:px-[max(var(--espacio-5),env(safe-area-inset-left),env(safe-area-inset-right))]",
-            fill && "min-h-dvh amplio:min-h-0",
+            fill && "min-h-pantalla amplio:min-h-0",
           )}
         >
           <div className="flex min-h-toque items-center justify-between gap-3">

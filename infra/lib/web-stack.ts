@@ -78,7 +78,7 @@ export class WebStack extends Stack {
       destinationBucket: bucket,
       sources: [
         // El config.json local de desarrollo nunca se sube; el de abajo lo sustituye.
-        s3deploy.Source.asset(props.webAssetPath, { exclude: ["config.json"] }),
+        s3deploy.Source.asset(props.webAssetPath, { exclude: ["config.json", "config.demo.json"] }),
         s3deploy.Source.jsonData("config.json", {
           apiUrl: props.apiUrl,
           region: this.region,

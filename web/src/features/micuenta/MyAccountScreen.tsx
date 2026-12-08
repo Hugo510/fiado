@@ -1,5 +1,6 @@
 "use client";
 
+import { completeTourStep, markDemoStore } from "@/lib/demo";
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -49,6 +50,14 @@ function Account({ token }: { token: string }) {
     () => apiFetch<PublicAccount>("/public/account", { token }),
     revision,
   );
+
+  // La franja y el recorrido de la demostración: lo dice el servidor.
+  const demo = account.data?.store.demo === true;
+  useEffect(() => {
+    if (!demo) return;
+    markDemoStore(true);
+    completeTourStep("cuenta");
+  }, [demo]);
 
   // Al volver a la pestaña (por ejemplo, desde la app del banco) se vuelve a consultar.
   useEffect(() => {

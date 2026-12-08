@@ -1,5 +1,6 @@
 "use client";
 
+import { completeTourStep } from "@/lib/demo";
 import { QrCode as QrIcon, Smartphone } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AvisoEspera } from "@/components/ui/AvisoEspera";
@@ -67,6 +68,7 @@ export function PayView({
         token={token}
         id={chargeId}
         storeName={account.store.name}
+        demo={account.store.demo === true}
         onBack={onBack}
         onReceipt={onReceipt}
         onAgain={async () => {
@@ -416,6 +418,7 @@ function ChargeProgress({
   token,
   id,
   storeName,
+  demo,
   onBack,
   onReceipt,
   onAgain,
@@ -424,6 +427,8 @@ function ChargeProgress({
   token: string;
   id: string;
   storeName: string;
+  /** La tienda de demostración: se puede simular el pago. */
+  demo: boolean;
   onBack: () => void;
   onReceipt: (receiptId: string) => void;
   onAgain: () => Promise<void>;
@@ -437,6 +442,7 @@ function ChargeProgress({
   const [cancelling, setCancelling] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
   const [checkedWithoutPayment, setCheckedWithoutPayment] = useState(false);
+  const [simulating, setSimulating] = useState(false);
 
   const data = charge.data;
   const pending = data?.status === "PENDING";
@@ -486,7 +492,9 @@ function ChargeProgress({
   if (!data) return <LoadError error={charge.error} onRetry={() => void charge.reload()} />;
 
   if (data.status === "PAID") {
-    return <Paid token={token} charge={data} onBack={onBack} onReceipt={onReceipt} />;
+    return (
+      <Paid token={token} charge={data} demo={demo} onBack={onBack} onReceipt={onReceipt} />
+    );
   }
   if (data.status !== "PENDING") {
     return <Closed charge={data} onAgain={onAgain} onBack={onBack} />;
@@ -521,6 +529,22 @@ function ChargeProgress({
     } catch (failure) {
       setActionError(failure);
       setCancelling(false);
+    }
+  };
+
+  // Solo en la tienda de demostración. Exige el mismo enlace que crear el cobro.
+  const simulate = async () => {
+    if (simulating) return;
+    setSimulating(true);
+    setActionError(null);
+    try {
+      await apiFetch(`${path}/simulate`, { method: "POST", token, body: {} });
+      completeTourStep("pagar");
+      await charge.reload();
+    } catch (failure) {
+      setActionError(failure);
+    } finally {
+      setSimulating(false);
     }
   };
 
@@ -595,9 +619,23 @@ function ChargeProgress({
         <BotonPrincipal busy={checking} disabled={cancelling} onClick={() => void check()}>
           Ya pagué, revisar
         </BotonPrincipal>
+        {demo && (
+          <div className="grid gap-1">
+            <BotonSecundario
+              busy={simulating}
+              disabled={checking || cancelling}
+              onClick={() => void simulate()}
+            >
+              Simular que el cliente pagó
+            </BotonSecundario>
+            <p className="text-center text-nota text-tinta-suave">
+              Solo en la demostración. No se mueve dinero.
+            </p>
+          </div>
+        )}
         <button
           type="button"
-          disabled={cancelling || checking}
+          disabled={cancelling || checking || simulating}
           aria-busy={cancelling || undefined}
           onClick={() => void cancel()}
           className={`${CLASE_ENLACE} justify-self-center`}
@@ -612,11 +650,13 @@ function ChargeProgress({
 function Paid({
   token,
   charge,
+  demo,
   onBack,
   onReceipt,
 }: {
   token: string;
   charge: OwnCharge;
+  demo: boolean;
   onBack: () => void;
   onReceipt: (receiptId: string) => void;
 }) {
@@ -637,7 +677,13 @@ function Paid({
         </h1>
         <Money size="grande" cents={charge.amountCents} />
         <p>
-          Confirmado por CoDi
+          {/* En la demostración se espera al comprobante para saber si fue simulado:
+              un pago simulado nunca dice «confirmado por CoDi». */}
+          {found?.demo
+            ? "Pago de demostración. No se movió dinero."
+            : demo && !found
+              ? "Pago registrado"
+              : "Confirmado por CoDi"}
           {found && (
             <>
               {" · "}

@@ -39,7 +39,7 @@ export function SummaryScreen() {
 }
 
 function Summary() {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const { revision } = useMostrador();
   const [day, setDay] = useState<string | null>(null); // null: hoy, según el servidor
   const summary = useResource(
@@ -105,6 +105,23 @@ function Summary() {
             )}
           </section>
 
+          {(data.simulatedCount ?? 0) > 0 && (
+            // Lo simulado va aparte: bajó notas, pero no es dinero cobrado.
+            <section
+              aria-label="Pagos simulados"
+              className="grid gap-1 rounded-radio border-(length:--borde-ancho) border-amarillo bg-amarillo-tenue p-3"
+            >
+              <p className="text-etiqueta font-black">Simulado en la demostración</p>
+              <Money cents={data.simulatedCents ?? 0} className="text-titular" />
+              <p className="text-nota">
+                {data.simulatedCount === 1
+                  ? "1 pago de demostración."
+                  : `${data.simulatedCount} pagos de demostración.`}{" "}
+                No se movió dinero y no cuenta en lo cobrado.
+              </p>
+            </section>
+          )}
+
           <div className="flex flex-wrap gap-2">
             <Tile
               label="Fiado anotado"
@@ -135,7 +152,9 @@ function Summary() {
                   {data.exceptionCount === 1
                     ? "Llegó 1 pago que no saldó ninguna nota."
                     : `Llegaron ${data.exceptionCount} pagos que no saldaron ninguna nota.`}{" "}
-                  El dinero ya está en tu cuenta.
+                  {me?.store.demo
+                    ? "En la demostración los pagos simulados no mueven dinero."
+                    : "El dinero ya está en tu cuenta."}
                 </p>
               )}
               <Link href="/excepciones/" className={`${CLASE_ENLACE} text-tinta underline`}>
@@ -168,6 +187,7 @@ function Summary() {
                       <span className="text-nota text-tinta-suave">
                         {clockTime(payment.paidAt)} · {CHANNEL_LABEL[payment.channel]}
                         {payment.late && " · fuera de tiempo"}
+                        {payment.demo && " · de demostración"}
                       </span>
                       {payment.receiptId && payment.folio && (
                         <Link

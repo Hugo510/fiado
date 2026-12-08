@@ -31,7 +31,7 @@ class DaySummary:
     date: str
     is_today: bool
     collected_cents: int
-    """Suma de los comprobantes del día."""
+    """Suma de los comprobantes del día, sin los pagos de demostración."""
     collected_count: int
     collected_by_origin: Mapping[str, int]
     """Lo cobrado según de dónde salió el cobro: mostrador, cliente o día de pago."""
@@ -50,6 +50,9 @@ class DaySummary:
     """Casos por revisar en la bandeja, de cualquier día."""
     payments: Sequence[PaymentRecord]
     """Pagos del día, del más reciente al más antiguo."""
+    simulated_cents: int = 0
+    """Pagos de demostración del día: bajaron notas, pero no se movió dinero."""
+    simulated_count: int = 0
 
 
 class Summaries:
@@ -69,7 +72,10 @@ class Summaries:
         start = self._midnight(chosen)
         end = self._midnight(chosen + timedelta(days=1))
 
-        receipts = self._ledger.list_receipts_issued_between(start, end)
+        every_receipt = self._ledger.list_receipts_issued_between(start, end)
+        # Lo simulado en la tienda de demostración nunca se suma a lo cobrado.
+        receipts = [receipt for receipt in every_receipt if not receipt.demo]
+        simulated = [receipt for receipt in every_receipt if receipt.demo]
         unsettled = [
             record
             for record in self._ledger.list_exceptions_created_between(start, end)
@@ -97,8 +103,9 @@ class Summaries:
                 folio=receipt.folio,
                 origin=receipt.origin.value,
                 late=receipt.late,
+                demo=receipt.demo,
             )
-            for receipt in receipts
+            for receipt in every_receipt
         ] + [
             PaymentRecord(
                 transaction_id=record.transaction_id or "",
@@ -127,6 +134,8 @@ class Summaries:
             owing_customers=len(owing),
             open_exceptions=self._ledger.count_open_exceptions(),
             payments=payments,
+            simulated_cents=sum(receipt.amount_cents for receipt in simulated),
+            simulated_count=len(simulated),
         )
 
     def _midnight_span(self, day: str) -> int:

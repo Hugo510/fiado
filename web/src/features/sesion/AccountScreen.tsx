@@ -7,6 +7,7 @@ import { BotonSecundario, TRAZO } from "@/components/ui/botones";
 import { CLASE_FILA } from "@/components/ui/FilaCliente";
 import { StoreSettingsSection } from "@/features/ajustes/StoreSettingsSection";
 import { BocinaSettings } from "@/features/bocina/BocinaSettings";
+import { ResetDemoSection } from "@/features/demo/ResetDemoSection";
 import { cx } from "@/lib/cx";
 import { useSession } from "./SessionProvider";
 
@@ -36,6 +37,8 @@ function Account() {
         <BocinaSettings />
 
         {isOwner && <StoreSettingsSection />}
+
+        <ResetDemoSection />
 
         <Link href="/privacidad/" className={cx(CLASE_FILA, "pl-3")}>
           <span className="flex-1 text-nombre">Aviso de privacidad</span>

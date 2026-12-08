@@ -25,7 +25,7 @@ export function SignInScreen() {
   if (status === "loading" || status === "signedIn") return <Splash />;
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-5">
+    <main className="mx-auto flex min-h-pantalla w-full max-w-md flex-col px-5">
       <div className="pt-safe flex flex-1 flex-col justify-center gap-5 py-5">
         <header className="grid animate-rise gap-3">
           <h1>

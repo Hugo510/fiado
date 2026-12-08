@@ -19,6 +19,7 @@ from fiado.application.ports import (
     ExceptionStatus,
     IdempotencyKeyUsed,
     OutsideClosure,
+    PaymentSource,
     ReceiptPage,
 )
 from fiado.domain.charges import (
@@ -1039,6 +1040,7 @@ class DynamoDbLedger:
             date_paid=int(date_paid) if date_paid is not None else None,
             num_ref=item.get("numRef"),
             charge_id=item.get("chargeId"),
+            demo=item.get("source") == PaymentSource.DEMO.value,
         )
 
     def resolve_exception(self, exception_id: str, *, note: str, by: str, at: int) -> None:

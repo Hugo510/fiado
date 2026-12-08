@@ -18,4 +18,6 @@ cdk.context.json
 # Entorno local
 .local/
 web/public/config.json
+web/public/config.demo.json
+web/.next-demo/
 !.env.example

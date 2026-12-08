@@ -19,6 +19,7 @@ import { TarjetaCodigo } from "@/components/ui/TarjetaCodigo";
 import { useToast } from "@/components/ui/Toasts";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
+import { completeTourStep } from "@/lib/demo";
 import { formatCents } from "@/lib/money";
 import { countdown } from "@/lib/time";
 import type { Charge, Customer } from "@/lib/types";
@@ -84,6 +85,8 @@ function ChargeView({
   const [verifyError, setVerifyError] = useState<unknown>(null);
   const [checkedWithoutPayment, setCheckedWithoutPayment] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [simulating, setSimulating] = useState(false);
+  const demo = me?.store.demo === true;
 
   const data = charge.data;
   const pending = data?.status === "PENDING";
@@ -148,6 +151,22 @@ function ChargeView({
       setVerifyError(failure);
     } finally {
       setCancelling(false);
+    }
+  };
+
+  // Solo en la tienda de demostración: el pago entra como uno real, sin mover dinero.
+  const simulate = async () => {
+    if (simulating) return;
+    setSimulating(true);
+    setVerifyError(null);
+    try {
+      await api(`${path}/simulate-payment`, { method: "POST", body: {} });
+      completeTourStep("pagar");
+      await charge.reload();
+    } catch (failure) {
+      setVerifyError(failure);
+    } finally {
+      setSimulating(false);
     }
   };
 
@@ -229,9 +248,23 @@ function ChargeView({
               Verificar el pago de {formatCents(data.amountCents)}
             </BotonPrincipal>
           )}
+          {demo && (
+            <div className="grid gap-1">
+              <BotonSecundario
+                busy={simulating}
+                disabled={verifying || cancelling}
+                onClick={() => void simulate()}
+              >
+                Simular que el cliente pagó
+              </BotonSecundario>
+              <p className="text-center text-nota text-tinta-suave">
+                Solo en la demostración. No se mueve dinero.
+              </p>
+            </div>
+          )}
           <button
             type="button"
-            disabled={cancelling || verifying}
+            disabled={cancelling || verifying || simulating}
             aria-busy={cancelling || undefined}
             onClick={() => void cancel()}
             className={`${CLASE_ENLACE} justify-self-center`}
