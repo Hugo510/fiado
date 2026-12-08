@@ -6,7 +6,9 @@
 //   3. Escribe web/public/config.json apuntando a la API local.
 //   4. Arranca la API local y Next.js, y los detiene juntos con Ctrl+C.
 //
-// Opciones: --no-web (solo API), --no-docker (DynamoDB Local ya está en marcha).
+// Opciones: --no-web (solo API), --no-docker (DynamoDB Local ya está en marcha),
+// --demo (la tienda de demostración: segundo entorno, con sus puertos, su tabla
+// y DEMO_MODE; puede correr junto al normal).
 import { spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
@@ -23,6 +25,19 @@ import { ROOT, SERVICES, findPython, pythonEnv } from "./python.mjs";
 const flags = new Set(process.argv.slice(2));
 const WEB = path.join(ROOT, "web");
 const ENV_FILE = path.join(ROOT, ".env.local");
+const DEMO = flags.has("--demo");
+const DEMO_ENV_FILE = path.join(ROOT, ".env.demo.local");
+// Lo que distingue al entorno de demostración. El negocio no se elige.
+const DEMO_OVERRIDES = {
+  DEMO_MODE: "1",
+  STORE_ID: "tienda-de-demostracion",
+  STORE_NAME: "Abarrotes de Demostración",
+  TABLE_NAME: "fiado-demo-local",
+  LOCAL_API_PORT: "8788",
+  LOCAL_WEB_PORT: "3100",
+  PEY_SIMULATOR_STATE: ".local/pey-simulator-demo.json",
+  FIADO_SIMULATED_CLOCK: ".local/reloj-demo.json",
+};
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 
 function log(message) {
@@ -84,6 +99,31 @@ if (!env.FIADO_SIMULATED_CLOCK) {
   env = readEnv(ENV_FILE);
 }
 if (env.FIADO_ENV !== "local") fail("FIADO_ENV debe ser 'local' en .env.local.");
+if (env.DEMO_MODE && env.DEMO_MODE !== "0") {
+  fail("DEMO_MODE no va en .env.local: la demostración se arranca con `npm run dev:demo`.");
+}
+// El entorno de demostración vive en su propio archivo, generado en cada
+// arranque: lo de .env.local más lo que lo distingue. Los comandos lo eligen
+// con FIADO_ENV_FILE.
+const processEnv = {};
+if (DEMO) {
+  env = {
+    DEMO_PUSH_ALLOWLIST: "",
+    DEMO_DAILY_CHARGE_LIMIT: "",
+    ...env,
+    ...DEMO_OVERRIDES,
+    // Puertos y lista de celulares se pueden cambiar desde la terminal.
+    ...(process.env.DEMO_API_PORT ? { LOCAL_API_PORT: process.env.DEMO_API_PORT } : {}),
+    ...(process.env.DEMO_WEB_PORT ? { LOCAL_WEB_PORT: process.env.DEMO_WEB_PORT } : {}),
+  };
+  writeFileSync(
+    DEMO_ENV_FILE,
+    `# Generado por \`npm run dev:demo\`. No lo edites: cambia .env.local.\n${Object.entries(env)
+      .map(([key, value]) => `${key}=${value}`)
+      .join("\n")}\n`,
+  );
+  processEnv.FIADO_ENV_FILE = DEMO_ENV_FILE;
+}
 const apiPort = Number(env.LOCAL_API_PORT || 8787);
 const webPort = Number(env.LOCAL_WEB_PORT || 3000);
 const dynamoPort = Number(new URL(env.AWS_ENDPOINT_URL_DYNAMODB).port || 8000);
@@ -104,15 +144,26 @@ await waitForPort(dynamoPort).catch((error) => fail(`DynamoDB Local: ${error.mes
 const python = findPython();
 const table = spawnSync(python, ["-m", "fiado_local.table"], {
   cwd: SERVICES,
-  env: pythonEnv(),
+  env: pythonEnv(processEnv),
   stdio: "inherit",
 });
 if (table.status !== 0) fail("No pude crear la tabla. ¿Instalaste las dependencias de services/?");
+if (DEMO) {
+  // La demostración siempre arranca recién sembrada.
+  const seeded = spawnSync(python, ["-m", "fiado_local.demo"], {
+    cwd: SERVICES,
+    env: pythonEnv(processEnv),
+    stdio: "inherit",
+  });
+  if (seeded.status !== 0) fail("No pude sembrar la tienda de demostración.");
+}
 
 // 3. Configuración de la web: misma forma que el config.json que genera CDK.
 mkdirSync(path.join(WEB, "public"), { recursive: true });
+// La demostración tiene su propio archivo: los dos entornos comparten web/public.
+const configName = DEMO ? "config.demo.json" : "config.json";
 writeFileSync(
-  path.join(WEB, "public", "config.json"),
+  path.join(WEB, "public", configName),
   `${JSON.stringify(
     {
       apiUrl: `http://localhost:${apiPort}`,
@@ -147,7 +198,7 @@ function shutdown(code = 0) {
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 
-start("API", python, ["-m", "fiado_local.server"], { cwd: SERVICES, env: pythonEnv() });
+start("API", python, ["-m", "fiado_local.server"], { cwd: SERVICES, env: pythonEnv(processEnv) });
 await waitForPort(apiPort).catch((error) => fail(`API local: ${error.message}`));
 
 if (!flags.has("--no-web")) {
@@ -155,8 +206,20 @@ if (!flags.has("--no-web")) {
   start("Web", npm, ["run", "dev", "--", "--port", String(webPort)], {
     cwd: WEB,
     shell: process.platform === "win32",
+    // Dos servidores de Next.js sobre la misma carpeta necesitan su propia
+    // carpeta de compilación y su propio config.json.
+    ...(DEMO
+      ? {
+          env: {
+            ...process.env,
+            FIADO_NEXT_DIST: ".next-demo",
+            NEXT_PUBLIC_FIADO_CONFIG: `/${configName}`,
+          },
+        }
+      : {}),
   });
   log(`Web en http://localhost:${webPort}`);
 }
 log(`API en http://localhost:${apiPort} (pagos: ${env.FIADO_PAYMENTS_MODE}). Ctrl+C para detener.`);
 log("Usuarios de desarrollo: 'Bearer dev-owner' y 'Bearer dev-employee'.");
+if (DEMO) log("Tienda de demostración: DEMO_MODE activo, recién sembrada. `npm run demo:reset` la restablece.");

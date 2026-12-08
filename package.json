@@ -5,13 +5,17 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:api": "node scripts/dev.mjs --no-web",
+    "dev:demo": "node scripts/dev.mjs --demo",
     "dev:down": "docker compose down",
+    "demo:reset": "node scripts/py.mjs --demo -m fiado_local.demo",
+    "demo:accounts": "node scripts/py.mjs --demo-accounts -m fiado.demo.accounts",
     "db:reset": "node scripts/py.mjs -m fiado_local.table --reset",
     "check:saldos": "node scripts/py.mjs -m fiado_local.invariant",
     "emit": "node scripts/py.mjs -m fiado_local.emit",
     "payday": "node scripts/py.mjs -m fiado_local.payday",
     "invoke": "node scripts/py.mjs -m fiado_local.invoke",
     "test:services": "node scripts/py.mjs -m pytest",
-    "test:e2e": "npm --prefix e2e test"
+    "test:e2e": "npm --prefix e2e test",
+    "test:e2e:demo": "npm --prefix e2e run test:demo"
   }
 }

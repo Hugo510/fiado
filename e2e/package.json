@@ -5,6 +5,7 @@
   "description": "Recorridos de punta a punta con dos navegadores, contra el entorno local y el simulador de pey.",
   "scripts": {
     "test": "playwright test",
+    "test:demo": "playwright test -c playwright.demo.config.ts",
     "test:ui": "playwright test --ui"
   },
   "devDependencies": {

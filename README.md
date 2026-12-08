@@ -59,6 +59,18 @@ del simulador de pey (`.local/pey-simulator.json`), para que no queden cobros
 sin contraparte. Si la tabla ya existía, el simulador se conserva.
 `npm run dev:api` arranca sin la web.
 
+### Tienda de demostración en local
+
+```bash
+npm run dev:demo      # API en :8788, web en :3100, tabla fiado-demo-local, DEMO_MODE activo
+npm run demo:reset    # la deja recién sembrada (lo mismo que el botón de la dueña)
+npm run test:e2e:demo # el recorrido del jurado, de punta a punta
+```
+
+Es un segundo entorno que puede correr junto al normal: genera `.env.demo.local` a partir de `.env.local` con lo que lo distingue (`DEMO_MODE=1`, el negocio `tienda-de-demostracion`, su tabla, sus puertos, su simulador y su reloj) y arranca recién sembrado. `DEMO_MODE` no va en `.env.local`. Para probar la solicitud al celular, pon en `.env.local` `DEMO_PUSH_ALLOWLIST=5555550101` (celulares de 10 dígitos separados por comas; vacía, ninguna sale) y, si quieres, `DEMO_DAILY_CHARGE_LIMIT`.
+
+Se entra con las dos identidades de desarrollo; no hay contraseñas. Lo que cambia frente a la tienda normal está en [docs/arquitectura.md](docs/arquitectura.md#tienda-de-demostración).
+
 ### Qué cambia entre local y AWS
 
 Los handlers no saben dónde corren. Lo que cambia son los adaptadores, que elige
@@ -169,6 +181,13 @@ en `web/src/app/globals.css`:
 | `/mostrador/` | Modo mostrador: pantalla sin navegación para dejar el teléfono junto a la caja. El último pago en grande, los cinco anteriores y el estado de la bocina; sin saldos, totales ni notas en duda. Mantiene la pantalla encendida si el navegador lo permite | Dueño y empleado |
 | `/cuenta/` | Sesión y bocina de cobros de este dispositivo (voz, campanita o silencio; decir el nombre o solo el monto; «Probar la bocina»). El dueño ve además los Ajustes del negocio: Mi cuenta encendida o apagada, el link de pago al cobrar (apagado por defecto), el abono mínimo y las horas del cobro automático del día de pago | Dueño y empleado |
 
+En la tienda de demostración todas las pantallas llevan arriba la franja
+«Tienda de demostración. Los datos son ficticios.», la libreta muestra el
+recorrido de cinco pasos, las pantallas de cobro ofrecen «Simular que el
+cliente pagó» y Cuenta le da a la dueña «Restablecer la demostración». Nada de
+eso existe sin `DEMO_MODE`: la web lo sabe porque se lo dice el servidor
+(`/health` y `GET /api/me`), no por una variable de compilación.
+
 En el buscador de la libreta también se puede anotar de prisa: al escribir a
 quién, cuánto y qué («lupita 45 pan») aparece un botón que anota ese fiado con
 un toque. No usa IA ni rutas nuevas: llama al mismo `POST /api/debts`.
@@ -213,6 +232,20 @@ Todas las rutas bajo `/api` exigen usuario. En local son `Bearer dev-owner`
 | `GET /api/summary?date=` | Corte del día: lee solo los comprobantes, notas y excepciones de ese día, por rango de llave | Dueño |
 | `GET /api/dashboard` | «Fiado en la calle»: total, antigüedad, quién debe más, la semana, cómo cobró, quién anotó y cobró, notas en duda y lo que se cerró con CoDi y por fuera. No lee las notas del negocio | Dueño |
 | `GET /api/events?since=` | Avisos para el mostrador: pagos (`partial` si fue abono), notas en duda y casos «Por revisar». Trae `now`, la hora del servidor. Sin `since` devuelve solo el cursor de arranque. | Ambos |
+
+Solo en la tienda de demostración (con `DEMO_MODE`; sin él responden 404 porque
+ni la ruta ni el módulo existen):
+
+| Ruta | Qué hace | Rol |
+| --- | --- | --- |
+| `POST /api/charges/{id}/simulate-payment` | Paga un cobro pendiente sin pey ni dinero. Baja las notas y deja un comprobante con origen `DEMO`, marcado «De demostración» | Ambos |
+| `POST /public/charges/{id}/simulate` | Lo mismo desde Mi cuenta. Exige el enlace firmado del cliente, que el cobro sea suyo y el mismo límite que consultar un cobro | Sin sesión: quien tenga el enlace |
+| `POST /api/demo/reset` | Borra el negocio de demostración y lo vuelve a sembrar. Exige `{"storeId": "tienda-de-demostracion"}`; con otro negocio responde 400 `DEMO_STORE_REQUIRED` | Dueño |
+
+En la demostración, `POST /api/charges` con `PUSH` a un celular fuera de
+`DEMO_PUSH_ALLOWLIST` responde 409 `DEMO_PUSH_NOT_ALLOWED`, y pasado el tope de
+cobros del día (`DEMO_DAILY_CHARGE_LIMIT`, 200 por defecto) responde 429
+`DEMO_DAILY_LIMIT`.
 
 ```bash
 API=http://localhost:8787
@@ -516,6 +549,7 @@ cd ../infra
 npm run typecheck
 npm test
 npm run synth
+npm run synth:demo   # la variante de demostración (-c demoMode=true)
 
 # De punta a punta, con dos navegadores (tendero y oficina) y el simulador de pey.
 # Levanta la API y la web locales si no están ya en marcha.
@@ -523,6 +557,7 @@ cd ../e2e
 npm ci
 npx playwright install chromium   # una sola vez
 npm test
+npm run test:demo    # el recorrido del jurado, en el entorno de demostración (:8788 y :3100)
 ```
 
 Los recorridos de punta a punta usan Playwright (`e2e/`). Necesitan DynamoDB
@@ -558,6 +593,30 @@ npm run deploy           # cdk deploy --all
 Al terminar, `FiadoWeb.SiteUrl` es la dirección HTTPS del sitio y
 `FiadoApi.ApiUrl` la de la API. `GET <ApiUrl>/health` debe responder
 `{"status": "ok", "service": "fiado"}`.
+
+### Desplegar la tienda de demostración
+
+En esta entrega la variante solo se sintetiza (`npm run synth:demo` en `infra/`); no se ha desplegado. Cuando se despliegue:
+
+```bash
+cd infra
+npx cdk deploy --all -c demoMode=true \
+  -c webUrl=https://<sitio de la demostración> \
+  -c demoPushAllowlist=<celulares autorizados, separados por comas> \
+  -c demoDailyChargeLimit=200
+```
+
+- Son otros stacks (`FiadoDemoData`, `FiadoDemoAuth`, `FiadoDemoApi`, `FiadoDemoWeb`): otra tabla, otro grupo de usuarios y otro sitio. `storeId` y `storeName` se ignoran: el negocio es siempre `tienda-de-demostracion`.
+- La lista de celulares se pasa al desplegar y nunca se escribe en el repositorio. Sin ella, toda solicitud al celular se rechaza con un mensaje.
+- Los secretos de pey se cargan a mano, igual que en el despliegue normal.
+- Las cuentas de prueba se crean con un comando que pide las contraseñas por entrada estándar; no se pasan como argumento ni se guardan en ningún archivo:
+
+  ```bash
+  npm run demo:accounts -- --user-pool-id <id del grupo de usuarios de FiadoDemoAuth>
+  ```
+
+  Pide primero la de la dueña y después la del empleado (al menos 10 caracteres, con minúscula y número, distintas entre sí). Volver a correrlo las cambia.
+- La demostración se restablece sola cada noche a las 3:00 (hora de la Ciudad de México) y la dueña puede restablecerla desde Cuenta.
 
 ## Puesta en marcha con pey
 
