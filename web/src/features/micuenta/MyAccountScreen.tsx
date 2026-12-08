@@ -24,6 +24,7 @@ import { clockTime, dayOfMonth } from "@/lib/time";
 import type { OwnReceipt, PublicAccount } from "@/lib/types";
 import { useFragment } from "@/lib/useFragment";
 import { useResource } from "@/lib/useResource";
+import { OwnDebts } from "./OwnDebts";
 import { PayView } from "./PayView";
 
 /**
@@ -152,9 +153,11 @@ function Account({ token }: { token: string }) {
       ) : (
         customer.balanceCents > 0 && (
           <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
-            {pendingCharges.some((charge) => charge.origin === "PAYDAY")
-              ? "Hoy es tu día de pago: el cobro ya llegó a tu celular. Acéptalo en la app de tu banco."
-              : "La tienda ya tiene un cobro en curso por todo lo que debes. Págalo ahí, o espera a que venza para pagar desde aquí."}
+            {pendingCharges.length === 0
+              ? "Lo que debes está en duda. Podrás pagar desde aquí cuando la tienda lo revise."
+              : pendingCharges.some((charge) => charge.origin === "PAYDAY")
+                ? "Hoy es tu día de pago: el cobro ya llegó a tu celular. Acéptalo en la app de tu banco."
+                : "La tienda ya tiene un cobro en curso por todo lo que debes. Págalo ahí, o espera a que venza para pagar desde aquí."}
           </p>
         )
       )}
@@ -208,35 +211,13 @@ function Account({ token }: { token: string }) {
         </section>
       )}
 
-      <section aria-labelledby="tus-notas">
-        <h2 id="tus-notas" className="pb-2 text-etiqueta text-tinta-suave">
-          Tus notas
-        </h2>
-        {debts.length === 0 ? (
-          <EmptyState title="No tienes notas por pagar">
-            Cuando te fíen algo en la tienda, aparecerá aquí.
-          </EmptyState>
-        ) : (
-          <ul className="divide-y-(length:--borde-ancho) divide-borde rounded-radio border-(length:--borde-ancho) border-borde">
-            {debts.map((debt) => (
-              <li key={debt.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 p-3">
-                <span className="grid min-w-32 flex-1">
-                  <span className="text-nombre break-words">{debt.concept}</span>
-                  <span className="text-nota text-tinta-suave">{dayOfMonth(debt.createdAt)}</span>
-                </span>
-                <span className="grid justify-items-end">
-                  <Money cents={debt.amountCents} />
-                  {debt.remainingCents < debt.amountCents && (
-                    <span className="text-nota font-extrabold text-paprika">
-                      Faltan {formatCents(debt.remainingCents)}
-                    </span>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <OwnDebts
+        token={token}
+        debts={debts}
+        disputedCents={customer.disputedCents}
+        onChanged={account.reload}
+        onInvalidLink={() => setInvalid(true)}
+      />
 
       <section aria-labelledby="tus-pagos">
         <h2 id="tus-pagos" className="pb-2 text-etiqueta text-tinta-suave">

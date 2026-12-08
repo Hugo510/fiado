@@ -63,11 +63,11 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Entidad | PK | SK | Atributos principales |
 | --- | --- | --- | --- |
 | Negocio | `STORE#<storeId>` | `META` | nombre, `bankAccountId` de pey, fecha de alta |
-| Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo (`balanceCents`) y apartado por cobros vigentes (`reservedCents`), en centavos. De su enlace de Mi cuenta: `linkVersion`, `linkEnabled`, `linkSharedAt` y `linkLastSeenDay`. `customerChargeId`: el cobro pendiente que el cliente creó desde Mi cuenta, si tiene uno |
+| Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo (`balanceCents`) apartado por cobros vigentes (`reservedCents`) y en duda (`disputedCents`, `disputedCount`), en centavos. De su enlace de Mi cuenta: `linkVersion`, `linkEnabled`, `linkSharedAt` y `linkLastSeenDay`. `customerChargeId`: el cobro pendiente que el cliente creó desde Mi cuenta, si tiene uno |
 | Corrida de día de pago | `STORE#<storeId>` | `PAYRUN#<fecha>#<customerId>` | intentos automáticos de esa fecha (máximo 2), último cobro y resultado (`SENT`, `FAILED`); caduca a los 90 días |
 | Configuración | `STORE#<storeId>` | `SETTINGS` | `publicAccountEnabled`, `minPartialCents`, `linkIdleDays`, `paydayHour`, `paydayRetryHour`, `paydayPushValiditySeconds`. Lo que no está guardado sale de la configuración de la instalación |
 | Contador de límite | `STORE#<storeId>` | `RATE#<sujeto>#<acción>#<ventana>` | llamadas de esa ventana; caduca solo. El sujeto es el cliente o, al comprobar un comprobante, `RCPT:<id>` |
-| Deuda | `STORE#<storeId>` | `DEBT#<debtId>` | `customerId`, concepto, monto en centavos, pagado (`paidCents`), apartado (`reservedCents`), perdonado (`forgivenCents`), disponible (`availableCents`), estado, quién la anotó, fechas |
+| Deuda | `STORE#<storeId>` | `DEBT#<debtId>` | `customerId`, concepto, monto en centavos, pagado (`paidCents`), apartado (`reservedCents`), perdonado (`forgivenCents`), disponible (`availableCents`), estado, quién la anotó, fechas. Si se perdonó: `forgiveReason` (`FORGIVEN` o `SETTLED_OUTSIDE`). Si el cliente la puso en duda: `disputedAt`, `disputeReason` y, al resolverla, `disputeResolvedAt`, `disputeResolution`, `disputeResolvedBy` |
 | Cobro | `STORE#<storeId>` | `CHARGE#<chargeId>` | `customerId`, asignaciones (nota y centavos, máximo 20), monto, canal, origen (`COUNTER`, `CUSTOMER`, `PAYDAY`), tipo (`FULL` o `PARTIAL`), referencia de pey, estado, vigencia |
 | Pago | `STORE#<storeId>` | `PAY#<transactionId>` | `chargeId`, monto recibido, `datePaid`, `numRef`, tipo de evento, `receiptId` y folio si saldó |
 | Comprobante | `STORE#<storeId>` | `RCPT#<receiptId>` | folio, cliente y su nombre de pila, monto, fecha de registro y de pago, canal, origen, tipo, cómo se aplicó (`CHARGE`, `LATE`, `ADDITIONAL`), fuera de tiempo, líneas (nota, concepto, centavos), saldo después, `transactionId`, `chargeId`. El id empieza con la fecha de registro, así que ordena por tiempo |
@@ -119,6 +119,9 @@ Todas las rutas bajo `/api` exigen un token de Cognito. La ruta del webhook no l
 | `POST /api/debts` | Anota un fiado | Ambos |
 | `POST /api/debts/{id}/cancel` | Cancela una deuda abierta, sin pagos ni apartado | Dueño |
 | `POST /api/debts/{id}/forgive` | Perdona el resto de una nota con pago parcial | Dueño |
+| `POST /api/debts/{id}/settle-outside` | «Se pagó por fuera»: cierra lo que falta sin que sea un pago. No genera comprobante ni cuenta como cobrado; guarda quién y cuándo | Ambos |
+| `GET /api/disputes` | Notas en duda con su cliente. Lee solo a los clientes que tienen alguna | Ambos |
+| `POST /api/debts/{id}/dispute/resolve` | Resuelve una nota en duda con `resolution`: `KEPT` (sí es suya) o `SETTLED_OUTSIDE`, cualquiera; `CANCELLED` o `FORGIVEN`, solo el dueño | Ambos |
 | `POST /api/charges` | Crea un cobro con `debtIds` (todo lo disponible de esas notas) o con `customerId` y `amountCents` (abono, primero a la nota más vieja). Canal: `PUSH`, `QR` o `LINK` | Ambos |
 | `POST /api/charges/{id}/cancel` | Cancela un cobro pendiente y suelta lo apartado | Ambos |
 | `GET /api/charges/{id}` | Estado del cobro | Ambos |
@@ -225,6 +228,14 @@ Desde «Pagar desde su celular» esta función también crea cobros. Por eso lee
 El cliente tiene un solo cobro propio pendiente. La transacción que aparta escribe `customerChargeId` en el cliente con la condición de que no exista; las transacciones que saldan, vencen o cancelan ese cobro lo quitan. El verificador del invariante comprueba que la seña y los cobros pendientes de origen `CUSTOMER` coinciden.
 
 El enlace de un comprobante (`/comprobante/#r=<comprobanteId>.<firma>`) usa la misma llave y no lleva versión: no se puede anular. Su comprobación pública devuelve solo folio, fecha, monto, negocio, nombre de pila, canal y si llegó fuera de tiempo.
+
+### Notas en duda
+
+Desde Mi cuenta el cliente puede decir que no reconoce una nota. La misma transacción marca la nota (`disputedAt`, `disputeReason`), deja su `availableCents` guardado en 0, suma `disputedCents` y `disputedCount` en el cliente y escribe el aviso de mostrador `DEBT_DISPUTED`. Toda escritura que aparta una nota exige `availableCents` suficiente, así que ningún cobro, de ningún origen (mostrador, Mi cuenta, día de pago, pago tardío o adicional), puede tomar una nota en duda. Lo disponible del cliente es saldo menos apartado menos en duda.
+
+La tienda la resuelve: «sí es suya» la deja abierta y le devuelve su disponible (`amount − paid − forgiven − reserved`); cancelar, perdonar lo que falta o «se pagó por fuera» la cierran. Queda quién y cuándo (`disputeResolvedBy`, `disputeResolvedAt`, `disputeResolution`). El cliente puede quitar su duda antes de eso; una vez resuelta no puede volver a marcarla. El verificador del invariante comprueba que lo en duda del cliente es la suma de sus notas en duda, que una nota en duda no tiene nada apartado ni disponible, y que el disponible guardado de toda nota coincide con el calculado.
+
+«Se pagó por fuera» usa el mecanismo de perdonar (`FORGIVEN` con `forgiveReason = SETTLED_OUTSIDE`): no es un pago, no genera comprobante ni aviso de mostrador y no cuenta como cobrado.
 
 ### Día de pago
 

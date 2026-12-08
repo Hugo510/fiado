@@ -10,12 +10,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Check, X } from "lucide-react";
+import { Check, CircleQuestionMark, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Money } from "@/components/ui/Money";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { cx } from "@/lib/cx";
+import { disputeNoticeText } from "@/lib/disputes";
+import { formatCents } from "@/lib/money";
 import { soundEnabled } from "@/lib/preferences";
 import type { CounterEvent } from "@/lib/types";
 import { playPaidChime } from "./chime";
@@ -23,7 +25,11 @@ import { playPaidChime } from "./chime";
 const POLL_MS = 2500;
 /** Un pago que saldó su cobro, o uno tardío o adicional que bajó notas del cliente. */
 const PAID_EVENTS: ReadonlySet<string> = new Set(["CHARGE_PAID", "LATE_PAYMENT_APPLIED"]);
+/** Un cliente puso una nota en duda desde su celular. No es un pago: no suena. */
+const DISPUTED_EVENT = "DEBT_DISPUTED";
 const NOTICE_MS = 7000;
+/** La duda pide leerla con calma: su aviso dura más. */
+const DISPUTE_NOTICE_MS = 12000;
 /** Pantallas con pestañas abajo: ahí el aviso se acomoda encima de la barra. */
 const TAB_PATHS: ReadonlySet<string> = new Set(["/", "/corte", "/cuenta"]);
 
@@ -38,7 +44,7 @@ function alreadyOnScreen(notice: CounterEvent, pathname: string): boolean {
 }
 
 interface Mostrador {
-  /** Sube con cada pago: las pantallas lo usan para recargar lo que muestran. */
+  /** Sube con cada pago o nota en duda: las pantallas lo usan para recargar lo que muestran. */
   readonly revision: number;
   /** Último pago avisado, para que la pantalla de cobro lo reconozca al instante. */
   readonly lastPaidChargeId: string | null;
@@ -78,8 +84,16 @@ export function MostradorProvider({ children }: { children: ReactNode }) {
           if (stopped) return;
           cursor.current = news.cursor;
           const paid = news.events.filter((event) => PAID_EVENTS.has(event.type));
+          const disputed = news.events.filter((event) => event.type === DISPUTED_EVENT);
+          if (disputed.length > 0) {
+            setNotices((current) => [...current, ...disputed].slice(-3));
+            navigator.vibrate?.(200);
+            disputed.forEach((event) =>
+              window.setTimeout(() => dismiss(event.cursor), DISPUTE_NOTICE_MS),
+            );
+          }
+          if (paid.length > 0 || disputed.length > 0) setRevision((current) => current + 1);
           if (paid.length > 0) {
-            setRevision((current) => current + 1);
             const settled = paid.filter((event) => event.type === "CHARGE_PAID");
             if (settled.length > 0) setLastPaidChargeId(settled[settled.length - 1].chargeId);
             setNotices((current) => [...current, ...paid].slice(-3));
@@ -123,6 +137,9 @@ export function MostradorProvider({ children }: { children: ReactNode }) {
         )}
       >
         {visible.map((notice) => {
+          if (notice.type === DISPUTED_EVENT) {
+            return <DisputeNotice key={notice.cursor} notice={notice} dismiss={dismiss} />;
+          }
           const detail = [
             notice.origin === "CUSTOMER" && "Desde su celular",
             notice.origin === "PAYDAY" && "En su día de pago",
@@ -176,6 +193,57 @@ export function MostradorProvider({ children }: { children: ReactNode }) {
         })}
       </div>
     </MostradorContext.Provider>
+  );
+}
+
+/** Aviso de una nota en duda: amarillo y sin palomita, para que no se lea como pago. */
+function DisputeNotice({
+  notice,
+  dismiss,
+}: {
+  notice: CounterEvent;
+  dismiss: (cursor: string) => void;
+}) {
+  const text = (
+    <>
+      <span
+        aria-hidden
+        className="grid size-9 shrink-0 place-items-center rounded-radio-sm bg-fondo text-tinta"
+      >
+        <CircleQuestionMark className="size-5" strokeWidth={3} />
+      </span>
+      <span className="grid min-w-0 flex-1 py-2">
+        <span className="text-nombre font-black break-words">
+          {disputeNoticeText(notice.customerName, formatCents(notice.amountCents))}
+        </span>
+        <span className="text-nota font-extrabold break-words">
+          {notice.customerId ? "Nota en duda · Ver su cuenta" : "Nota en duda"}
+        </span>
+      </span>
+    </>
+  );
+  return (
+    <div className="pointer-events-auto flex w-full max-w-md animate-rise items-stretch rounded-radio border-(length:--borde-ancho) border-tinta bg-amarillo-tenue text-tinta">
+      {notice.customerId ? (
+        <Link
+          href={`/cliente/?id=${encodeURIComponent(notice.customerId)}`}
+          onClick={() => dismiss(notice.cursor)}
+          className="flex min-h-toque min-w-0 flex-1 items-center gap-3 rounded-radio pl-3"
+        >
+          {text}
+        </Link>
+      ) : (
+        <p className="flex min-h-toque min-w-0 flex-1 items-center gap-3 pl-3">{text}</p>
+      )}
+      <button
+        type="button"
+        aria-label="Cerrar el aviso"
+        onClick={() => dismiss(notice.cursor)}
+        className="grid min-h-toque w-12 shrink-0 place-items-center rounded-radio"
+      >
+        <X className="size-5" strokeWidth={3.2} aria-hidden />
+      </button>
+    </div>
   );
 }
 

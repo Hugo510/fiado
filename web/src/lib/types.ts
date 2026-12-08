@@ -27,6 +27,9 @@ export interface Customer {
   readonly reservedCents: number;
   /** Lo que se le puede cobrar ahora: saldo menos lo apartado. */
   readonly availableCents: number;
+  /** Lo que suman sus notas en duda: no entra en ningún cobro mientras la tienda las revisa. */
+  readonly disputedCents: number;
+  readonly disputedCount: number;
   readonly payday: Payday | null;
   /** Solo para el dueño. */
   readonly phone?: string;
@@ -67,6 +70,36 @@ export interface TodayList {
 
 export type DebtStatus = "OPEN" | "PAID" | "CANCELLED" | "FORGIVEN";
 
+/** Por qué el cliente no reconoce una nota. */
+export type DisputeReason = "NOT_ME" | "WRONG_AMOUNT" | "ALREADY_PAID";
+/** Cómo cerró la tienda una duda. `KEPT` es «sí es suya»: la nota sigue abierta. */
+export type DisputeResolution = "KEPT" | "CANCELLED" | "FORGIVEN" | "SETTLED_OUTSIDE";
+
+/** La duda de una nota, como la ve la tienda. */
+export interface DebtDispute {
+  /** Sigue en duda: la tienda aún no la resuelve. */
+  readonly open: boolean;
+  readonly at: number;
+  readonly reason: DisputeReason | null;
+  /** Lo que la duda saca de lo cobrable. */
+  readonly cents: number;
+  readonly resolvedAt: number | null;
+  readonly resolution: DisputeResolution | null;
+  readonly resolvedBy: string | null;
+}
+
+/** Una nota en duda con su cliente, en «Notas en duda». */
+export interface DisputeEntry {
+  readonly customer: Customer;
+  readonly debt: Debt;
+}
+
+export interface DisputeList {
+  readonly count: number;
+  readonly totalCents: number;
+  readonly disputes: readonly DisputeEntry[];
+}
+
 export interface Debt {
   readonly id: string;
   readonly customerId: string;
@@ -82,8 +115,12 @@ export interface Debt {
   /** Lo que todavía puede entrar en un cobro nuevo. */
   readonly availableCents: number;
   readonly status: DebtStatus;
+  /** Con `FORGIVEN`: se perdonó (`FORGIVEN`) o se pagó por fuera (`SETTLED_OUTSIDE`). */
+  readonly forgiveReason: "FORGIVEN" | "SETTLED_OUTSIDE" | null;
   readonly createdAt: number;
   readonly closedAt: number | null;
+  /** `null` si el cliente nunca la puso en duda. */
+  readonly dispute: DebtDispute | null;
 }
 
 export interface Allocation {
@@ -121,7 +158,10 @@ export type Origin = "COUNTER" | "CUSTOMER" | "PAYDAY";
 
 export interface CounterEvent {
   readonly cursor: string;
-  /** `CHARGE_PAID`, o `LATE_PAYMENT_APPLIED` si el pago no saldó su cobro. */
+  /**
+   * `CHARGE_PAID`, `LATE_PAYMENT_APPLIED` si el pago no saldó su cobro, o
+   * `DEBT_DISPUTED` si un cliente puso una nota en duda (no es un pago).
+   */
   readonly type: string;
   readonly customerName: string;
   readonly chargeId: string;
@@ -129,6 +169,8 @@ export interface CounterEvent {
   readonly createdAt: number;
   readonly receiptId: string | null;
   readonly origin: Origin | null;
+  readonly customerId: string | null;
+  readonly debtId: string | null;
 }
 
 export interface ReceiptLine {
@@ -186,6 +228,22 @@ export interface StoreSettings {
   readonly paymentLinkEnabled: boolean;
 }
 
+/** Una nota como la ve su cliente en Mi cuenta. */
+export interface PublicDebt {
+  readonly id: string;
+  readonly concept: string;
+  readonly createdAt: number;
+  readonly amountCents: number;
+  readonly remainingCents: number;
+  /** Un cobro en curso ya la tiene apartada: no se puede poner en duda. */
+  readonly inCharge: boolean;
+  readonly dispute: {
+    readonly open: boolean;
+    readonly reason: DisputeReason | null;
+    readonly resolution: DisputeResolution | null;
+  } | null;
+}
+
 /** Mi cuenta: lo que el cliente ve con su enlace. */
 export interface PublicAccount {
   readonly store: { readonly name: string };
@@ -195,15 +253,10 @@ export interface PublicAccount {
     readonly balanceCents: number;
     readonly reservedCents: number;
     readonly availableCents: number;
+    readonly disputedCents: number;
     readonly payday: Payday | null;
   };
-  readonly debts: readonly {
-    readonly id: string;
-    readonly concept: string;
-    readonly createdAt: number;
-    readonly amountCents: number;
-    readonly remainingCents: number;
-  }[];
+  readonly debts: readonly PublicDebt[];
   readonly pendingCharges: readonly {
     readonly id: string;
     readonly amountCents: number;

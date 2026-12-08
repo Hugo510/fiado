@@ -18,9 +18,12 @@ import { ChargeSheet } from "@/features/cobros/ChargeSheet";
 import { PartialAmountSheet } from "@/features/cobros/PartialAmountSheet";
 import { CustomerReceipts } from "@/features/comprobantes/CustomerReceipts";
 import { PaydaySheet, PaydaySummary, type PaydayBody } from "@/features/diadepago/PaydaySheet";
+import { ResolveDisputeSheet } from "@/features/dudas/ResolveDisputeSheet";
+import { SettleOutsideSheet } from "@/features/dudas/SettleOutsideSheet";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { cx } from "@/lib/cx";
+import { closedDebtLabel, disputeReasonLabel } from "@/lib/disputes";
 import { formatCents } from "@/lib/money";
 import { relativeDay } from "@/lib/time";
 import type { Charge, Customer, Debt } from "@/lib/types";
@@ -70,6 +73,8 @@ function CustomerAccount({ id }: { id: string }) {
   const [partCents, setPartCents] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState<Debt | null>(null);
   const [forgiving, setForgiving] = useState<Debt | null>(null);
+  const [settlingOutside, setSettlingOutside] = useState<Debt | null>(null);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
 
   const debts = account.data?.debts;
   const open = useMemo(() => (debts ?? []).filter((debt) => debt.status === "OPEN"), [debts]);
@@ -85,6 +90,9 @@ function CustomerAccount({ id }: { id: string }) {
   }
   const { customer, pendingCharges } = account.data;
   const available = customer.availableCents;
+  const firstName = customer.name.split(" ")[0];
+  // Si el cliente quitó la duda mientras la hoja estaba abierta, la hoja se cierra sola.
+  const resolving = open.find((debt) => debt.id === resolvingId && debt.dispute?.open) ?? null;
 
   const savePayday = async (body: PaydayBody) => {
     const saved = await api<{ customer: Customer }>(
@@ -121,6 +129,13 @@ function CustomerAccount({ id }: { id: string }) {
         )}
       </section>
 
+      {customer.disputedCents > 0 && (
+        <p className="mb-3 rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
+          En duda: {formatCents(customer.disputedCents)}. No entra en ningún cobro hasta que
+          revises {customer.disputedCount === 1 ? "la nota" : "las notas"}.
+        </p>
+      )}
+
       {open.length > 0 ? (
         <BotonSecundario
           onClick={() => setNoting(true)}
@@ -133,7 +148,7 @@ function CustomerAccount({ id }: { id: string }) {
           onClick={() => setNoting(true)}
           icon={<Plus className="size-5 shrink-0" strokeWidth={3.6} aria-hidden />}
         >
-          Anotar fiado a {customer.name.split(" ")[0]}
+          Anotar fiado a {firstName}
         </BotonPrincipal>
       )}
 
@@ -173,6 +188,7 @@ function CustomerAccount({ id }: { id: string }) {
         ) : (
           <ul className="grid gap-2">
             {open.map((debt, index) => {
+              const inDispute = debt.dispute?.open === true;
               const canCharge = debt.availableCents > 0;
               const checked = canCharge && !excluded.has(debt.id);
               const detail = (
@@ -185,6 +201,18 @@ function CustomerAccount({ id }: { id: string }) {
                         <PastillaEstado tono="espera">
                           En cobro: {formatCents(debt.reservedCents)}
                         </PastillaEstado>
+                      </span>
+                    )}
+                    {inDispute && (
+                      <span className="pt-1">
+                        <PastillaEstado tono="espera">
+                          En duda · {disputeReasonLabel(debt.dispute?.reason ?? null, "store")}
+                        </PastillaEstado>
+                      </span>
+                    )}
+                    {debt.dispute?.resolution === "KEPT" && (
+                      <span className="text-nota text-tinta-suave">
+                        Estuvo en duda: se revisó y sí es suya
                       </span>
                     )}
                   </span>
@@ -216,22 +244,48 @@ function CustomerAccount({ id }: { id: string }) {
                       {detail}
                     </label>
                   ) : (
-                    // Toda la nota está en un cobro en curso: no puede entrar en otro.
+                    // En duda o toda en un cobro en curso: no puede entrar en otro cobro.
                     <div className={cx(CLASE_FILA, "flex-wrap pl-3")}>{detail}</div>
                   )}
-                  {isOwner && debt.reservedCents === 0 && (
+                  {inDispute ? (
                     <button
                       type="button"
-                      onClick={() => (debt.paidCents > 0 ? setForgiving(debt) : setCancelling(debt))}
-                      aria-label={
-                        debt.paidCents > 0
-                          ? `Perdonar el resto de la nota ${debt.concept}`
-                          : `Cancelar nota ${debt.concept}`
-                      }
+                      onClick={() => setResolvingId(debt.id)}
+                      aria-label={`Resolver la duda de la nota ${debt.concept}`}
                       className={`${CLASE_ENLACE} justify-self-start pl-3`}
                     >
-                      {debt.paidCents > 0 ? "Perdonar el resto" : "Cancelar nota"}
+                      Resolver la duda
                     </button>
+                  ) : (
+                    debt.reservedCents === 0 && (
+                      <span className="flex flex-wrap gap-x-5 pl-3">
+                        {isOwner && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              debt.paidCents > 0 ? setForgiving(debt) : setCancelling(debt)
+                            }
+                            aria-label={
+                              debt.paidCents > 0
+                                ? `Perdonar el resto de la nota ${debt.concept}`
+                                : `Cancelar nota ${debt.concept}`
+                            }
+                            className={CLASE_ENLACE}
+                          >
+                            {debt.paidCents > 0 ? "Perdonar el resto" : "Cancelar nota"}
+                          </button>
+                        )}
+                        {/* No es un cobro: vive en la nota, nunca en la pantalla de cobro. */}
+                        <button
+                          type="button"
+                          onClick={() => setSettlingOutside(debt)}
+                          aria-label={`Se pagó por fuera la nota ${debt.concept}`}
+                          className={CLASE_ENLACE}
+                        >
+                          Se pagó por fuera
+                        </button>
+                      </span>
+                    )
                   )}
                 </li>
               );
@@ -259,15 +313,9 @@ function CustomerAccount({ id }: { id: string }) {
                     cents={debt.amountCents}
                     className={cx(debt.status === "CANCELLED" && "text-tinta-suave line-through")}
                   />
-                  {debt.status === "PAID" ? (
-                    <PastillaEstado tono="corriente">Pagado</PastillaEstado>
-                  ) : debt.status === "FORGIVEN" ? (
-                    <PastillaEstado tono="neutral">
-                      Pagó {formatCents(debt.paidCents)}, se perdonó el resto
-                    </PastillaEstado>
-                  ) : (
-                    <PastillaEstado tono="neutral">Cancelado</PastillaEstado>
-                  )}
+                  <PastillaEstado tono={debt.status === "PAID" ? "corriente" : "neutral"}>
+                    {closedDebtLabel({ ...debt, paidText: formatCents(debt.paidCents) })}
+                  </PastillaEstado>
                 </span>
               </li>
             ))}
@@ -331,7 +379,7 @@ function CustomerAccount({ id }: { id: string }) {
         open={settingPayday}
         payday={customer.payday}
         who="store"
-        firstName={customer.name.split(" ")[0]}
+        firstName={firstName}
         phoneHint={customer.phoneMasked}
         onSave={savePayday}
         onClose={() => setSettingPayday(false)}
@@ -382,6 +430,33 @@ function CustomerAccount({ id }: { id: string }) {
         onForgiven={() => {
           setForgiving(null);
           toast("Se perdonó el resto de la nota");
+          void account.reload();
+        }}
+      />
+      <SettleOutsideSheet
+        debt={settlingOutside}
+        onClose={() => setSettlingOutside(null)}
+        onSettled={() => {
+          setSettlingOutside(null);
+          toast("Nota cerrada: se pagó por fuera");
+          void account.reload();
+        }}
+      />
+      <ResolveDisputeSheet
+        debt={resolving}
+        firstName={firstName}
+        onClose={() => setResolvingId(null)}
+        onResolved={(resolution) => {
+          setResolvingId(null);
+          toast(
+            resolution === "KEPT"
+              ? "La nota se mantiene y ya se puede cobrar"
+              : resolution === "CANCELLED"
+                ? "Nota cancelada"
+                : resolution === "FORGIVEN"
+                  ? "Se perdonó lo que faltaba"
+                  : "Nota cerrada: se pagó por fuera",
+          );
           void account.reload();
         }}
       />

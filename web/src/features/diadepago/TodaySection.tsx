@@ -83,6 +83,11 @@ export function TodaySection() {
               <span className="grid min-w-32 flex-1 justify-items-start gap-1">
                 <span className="text-nombre break-words">{each.customer.name}</span>
                 <PastillaEstado tono={TONE[each.status]}>{todayStatusLabel(each)}</PastillaEstado>
+                {each.customer.disputedCount > 0 && (
+                  <span className="text-nota text-tinta-suave">
+                    Tiene {each.customer.disputedCount === 1 ? "una nota" : "notas"} en duda
+                  </span>
+                )}
               </span>
               {each.customer.balanceCents > 0 && <Money cents={each.customer.balanceCents} />}
               <ChevronRight className="size-5 shrink-0 text-tinta" strokeWidth={TRAZO} aria-hidden />

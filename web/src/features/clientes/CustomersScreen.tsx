@@ -13,6 +13,7 @@ import { Filtro } from "@/components/ui/Filtro";
 import { Money } from "@/components/ui/Money";
 import { TarjetaPorCobrar } from "@/components/ui/TarjetaPorCobrar";
 import { useToast } from "@/components/ui/Toasts";
+import { DisputesSection } from "@/features/dudas/DisputesSection";
 import { TodaySection } from "@/features/diadepago/TodaySection";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
@@ -202,6 +203,12 @@ function Customers({
 
       <div className="grid gap-3">
         {/* Si la libreta no cargó, su error ya lo dice: «Hoy cobran» no lo repite. */}
+        {/* Lo que pide atención va primero: las dudas, luego a quién le toca hoy. */}
+        {all && (
+          <DisputesSection
+            expected={all.reduce((sum, customer) => sum + customer.disputedCount, 0)}
+          />
+        )}
         {!failed && <TodaySection />}
         {all && all.length > 0 && (
           <h2 className="pt-1 text-etiqueta text-tinta-suave">Todos los clientes</h2>

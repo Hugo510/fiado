@@ -191,6 +191,9 @@ Todas las rutas bajo `/api` exigen usuario. En local son `Bearer dev-owner`
 | `POST /api/debts` | Anota un fiado: `customerId`, `concept`, `amountCents` | Ambos |
 | `POST /api/debts/{id}/cancel` | Cancela una deuda abierta, sin pagos ni apartado | Dueño |
 | `POST /api/debts/{id}/forgive` | Perdona el resto de una nota con pago parcial | Dueño |
+| `POST /api/debts/{id}/settle-outside` | «Se pagó por fuera»: cierra lo que falta sin que sea un pago. No genera comprobante ni cuenta como cobrado; guarda quién y cuándo | Ambos |
+| `GET /api/disputes` | Notas en duda con su cliente. Lee solo a los clientes que tienen alguna | Ambos |
+| `POST /api/debts/{id}/dispute/resolve` | Resuelve una nota en duda con `resolution`: `KEPT` (sí es suya) o `SETTLED_OUTSIDE`, cualquiera; `CANCELLED` o `FORGIVEN`, solo el dueño | Ambos |
 | `POST /api/charges` | Cobra con `debtIds` (todo lo disponible de esas notas) o con `customerId` y `amountCents` (abono), más `channel` (`QR`, `PUSH` o `LINK`) | Ambos |
 | `POST /api/charges/{id}/cancel` | Cancela un cobro pendiente y suelta lo apartado | Ambos |
 | `GET /api/charges/{id}` | Estado del cobro. Lo marca vencido si ya pasó su vigencia. | Ambos |
@@ -276,6 +279,8 @@ Rutas públicas, en una función Lambda aparte y sin Cognito:
 | `POST /public/charges/{id}/verify` | «Ya pagué, revisar»: pregunta a pey y registra por el mismo camino que el aviso |
 | `POST /public/charges/{id}/cancel` | Cancela el cobro que el cliente creó y suelta lo apartado |
 | `PUT /public/payday` | El cliente fija, cambia o quita su día de pago y su cobro automático. Encenderlo aquí es su consentimiento. 10 cambios cada 10 minutos |
+| `POST /public/debts/{id}/dispute` | «No la reconozco»: pone una nota suya en duda con `reason` (`NOT_ME`, `WRONG_AMOUNT`, `ALREADY_PAID`). 5 al día. No se puede si la nota está en un cobro en curso |
+| `DELETE /public/debts/{id}/dispute` | Quita su duda mientras la tienda no la haya resuelto |
 | `GET /public/receipts/{id}` | Uno de sus comprobantes, completo. El de otro cliente responde igual que uno que no existe |
 | `GET /public/receipt` | Comprueba un comprobante con el token de su enlace (`<comprobanteId>.<firma>`). Devuelve folio, fecha, monto, negocio, nombre de pila, canal y si llegó fuera de tiempo; nunca las notas ni el saldo |
 
