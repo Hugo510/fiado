@@ -1,6 +1,12 @@
 import * as path from "node:path";
 import { App, type Environment } from "aws-cdk-lib";
-import { ApiStack } from "./api-stack";
+import {
+  ApiStack,
+  DEFAULT_DEMO_DAILY_CHARGE_LIMIT,
+  DEMO_STORE_ID,
+  DEMO_STORE_NAME,
+  type DemoSettings,
+} from "./api-stack";
 import { AuthStack } from "./auth-stack";
 import { DataStack } from "./data-stack";
 import { WebStack } from "./web-stack";
@@ -28,10 +34,14 @@ export interface FiadoStacks {
 /** Arma los cuatro stacks y sus dependencias: Datos e Identidad, luego API, luego Web. */
 export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks {
   const { env } = props;
+  const demo = demoSettings(app);
+  // La demostración es otro despliegue, con sus propios stacks y su propia tabla:
+  // nunca se sintetiza encima del negocio real.
+  const prefix = demo ? "FiadoDemo" : "Fiado";
 
-  const data = new DataStack(app, "FiadoData", { env });
-  const auth = new AuthStack(app, "FiadoAuth", { env });
-  const api = new ApiStack(app, "FiadoApi", {
+  const data = new DataStack(app, `${prefix}Data`, { env });
+  const auth = new AuthStack(app, `${prefix}Auth`, { env });
+  const api = new ApiStack(app, `${prefix}Api`, {
     env,
     table: data.table,
     userPool: auth.userPool,
@@ -39,16 +49,18 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
     servicesSourcePath: props.servicesSourcePath ?? path.join(REPO_ROOT, "services", "src"),
     layerRequirementsPath:
       props.layerRequirementsPath ?? path.join(REPO_ROOT, "services", "layer"),
-    storeId: contextString(app, "storeId") ?? "main",
+    // En la demostración el negocio no se elige: es siempre el de demostración.
+    storeId: demo ? DEMO_STORE_ID : (contextString(app, "storeId") ?? "main"),
     webhookSecretFormat: webhookSecretFormat(app),
-    storeName: contextString(app, "storeName"),
+    storeName: demo ? DEMO_STORE_NAME : contextString(app, "storeName"),
+    demo,
     peyApiKeyId: contextString(app, "peyApiKeyId"),
     webUrl: httpsUrl(app, "webUrl"),
     publicConcurrency: publicConcurrency(app),
     storeTimezone: contextString(app, "storeTimezone"),
     minPartialCents: minPartialCents(app),
   });
-  const web = new WebStack(app, "FiadoWeb", {
+  const web = new WebStack(app, `${prefix}Web`, {
     env,
     apiUrl: api.apiUrl,
     userPool: auth.userPool,
@@ -57,6 +69,41 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
   });
 
   return { data, auth, api, web };
+}
+
+/**
+ * Contexto `demoMode`: "true" sintetiza la tienda de demostración. Con él valen
+ * `demoPushAllowlist` (celulares de 10 dígitos separados por comas; vacía por
+ * defecto) y `demoDailyChargeLimit` (tope diario de cobros; 200 por defecto).
+ * Esos dos contextos sin `demoMode` son un error: no se ignoran en silencio.
+ */
+function demoSettings(app: App): DemoSettings | undefined {
+  const mode = contextString(app, "demoMode") ?? "false";
+  if (mode !== "true" && mode !== "false") {
+    throw new Error(`demoMode debe ser "true" o "false", no "${mode}"`);
+  }
+  const allowlist = contextString(app, "demoPushAllowlist");
+  const limit = contextString(app, "demoDailyChargeLimit");
+  if (mode === "false") {
+    if (allowlist !== undefined || limit !== undefined) {
+      throw new Error("demoPushAllowlist y demoDailyChargeLimit solo valen con demoMode=true");
+    }
+    return undefined;
+  }
+  const pushAllowlist = (allowlist ?? "")
+    .split(",")
+    .map((phone) => phone.trim())
+    .filter((phone) => phone !== "");
+  for (const phone of pushAllowlist) {
+    if (!/^\d{10}$/.test(phone)) {
+      throw new Error("demoPushAllowlist debe traer celulares de 10 dígitos separados por comas");
+    }
+  }
+  const dailyChargeLimit = limit === undefined ? DEFAULT_DEMO_DAILY_CHARGE_LIMIT : Number(limit);
+  if (!Number.isInteger(dailyChargeLimit) || dailyChargeLimit < 1) {
+    throw new Error(`demoDailyChargeLimit debe ser un entero mayor a cero, no "${limit}"`);
+  }
+  return { pushAllowlist, dailyChargeLimit };
 }
 
 /** Contexto `peyWebhookSecretFormat`: "base64" (por defecto, el estándar) o "text". */

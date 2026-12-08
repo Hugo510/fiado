@@ -490,3 +490,119 @@ test("Web: el config.json local de desarrollo no se sube al bucket", () => {
   assert.equal(staged.length, 1);
   assert.equal(fs.existsSync(path.join(staged[0], "config.json")), false);
 });
+
+// --- Tienda de demostración -----------------------------------------------------
+
+type Resources = Record<string, { Type: string; Properties: Record<string, any> }>;
+
+function apiResources(context: Record<string, string> = {}): Resources {
+  return (Template.fromStack(buildTestApp(context).api).toJSON() as { Resources: Resources })
+    .Resources;
+}
+
+function routesOf(resources: Resources): Record<string, { handler: string; auth: boolean }> {
+  const handlerOf = (route: { Properties: Record<string, any> }) => {
+    const integrationId = route.Properties.Target["Fn::Join"][1][1].Ref as string;
+    const functionId = resources[integrationId].Properties.IntegrationUri["Fn::GetAtt"][0];
+    return resources[functionId].Properties.Handler as string;
+  };
+  return Object.fromEntries(
+    Object.values(resources)
+      .filter((resource) => resource.Type === "AWS::ApiGatewayV2::Route")
+      .map((route) => [
+        route.Properties.RouteKey,
+        { handler: handlerOf(route), auth: route.Properties.AuthorizationType === "JWT" },
+      ]),
+  );
+}
+
+function functions(resources: Resources) {
+  return Object.values(resources).filter((resource) => resource.Type === "AWS::Lambda::Function");
+}
+
+test("Demostración apagada: la plantilla normal no tiene nada de la demostración", () => {
+  const resources = apiResources();
+  const text = JSON.stringify(resources);
+
+  for (const forbidden of ["DEMO_MODE", "DEMO_PUSH_ALLOWLIST", "DEMO_DAILY_CHARGE_LIMIT"]) {
+    assert.ok(!text.includes(forbidden), `la plantilla normal trae ${forbidden}`);
+  }
+  assert.ok(!text.includes("demo_reset"), "existe la función de restablecer");
+  assert.ok(!text.includes("simulate"), "existe una ruta de pago simulado");
+  assert.ok(!text.includes("/api/demo"), "existe una ruta de demostración");
+  // Ninguna función puede borrar de la tabla.
+  assert.ok(!text.includes("dynamodb:DeleteItem") && !text.includes("dynamodb:BatchWriteItem"));
+  assert.equal(
+    Object.values(resources).filter((r) => r.Type === "AWS::Scheduler::Schedule").length,
+    1,
+  );
+  // demoMode=false es lo mismo que no decir nada.
+  assert.deepEqual(apiResources({ demoMode: "false" }), resources);
+});
+
+test("Demostración: DEMO_MODE, negocio fijo, rutas propias y restablecimiento nocturno", () => {
+  const stacks = buildTestApp({ demoMode: "true", storeId: "otro-negocio", storeName: "Otro" });
+  const resources = (Template.fromStack(stacks.api).toJSON() as { Resources: Resources })
+    .Resources;
+
+  // Otro despliegue: stacks y tabla propios, nunca encima del negocio real.
+  assert.deepEqual(
+    [stacks.data, stacks.auth, stacks.api, stacks.web].map((stack) => stack.stackName),
+    ["FiadoDemoData", "FiadoDemoAuth", "FiadoDemoApi", "FiadoDemoWeb"],
+  );
+  // El negocio no se elige, y toda función que toca la tabla lleva DEMO_MODE.
+  for (const fn of functions(resources)) {
+    const variables = fn.Properties.Environment?.Variables ?? {};
+    if (!("TABLE_NAME" in variables)) continue;
+    assert.equal(variables.DEMO_MODE, "1", fn.Properties.Handler);
+    assert.equal(variables.STORE_ID, "tienda-de-demostracion", fn.Properties.Handler);
+    if ("STORE_NAME" in variables) assert.equal(variables.STORE_NAME, "Abarrotes de Demostración");
+  }
+  // La lista de celulares nace vacía y el tope es 200.
+  const api = functions(resources).find((fn) => fn.Properties.Handler.endsWith("api.handler"));
+  assert.equal(api?.Properties.Environment.Variables.DEMO_PUSH_ALLOWLIST, "");
+  assert.equal(api?.Properties.Environment.Variables.DEMO_DAILY_CHARGE_LIMIT, "200");
+
+  const normal = readJson("routes.json");
+  const demo = readJson("routes.demo.json");
+  assert.deepEqual(routesOf(resources), { ...normal, ...demo });
+  assert.deepEqual(Object.keys(demo).sort(), [
+    "POST /api/charges/{id}/simulate-payment",
+    "POST /api/demo/reset",
+    "POST /public/charges/{id}/simulate",
+  ]);
+
+  const template = Template.fromStack(stacks.api);
+  template.hasResourceProperties("AWS::Lambda::Function", {
+    Handler: "fiado.entrypoints.demo_reset.handler",
+  });
+  template.hasResourceProperties("AWS::Scheduler::Schedule", {
+    ScheduleExpression: "cron(0 3 * * ? *)",
+    ScheduleExpressionTimezone: "America/Mexico_City",
+  });
+  // La función nocturna no lee ningún secreto.
+  const reset = functions(resources).find((fn) =>
+    fn.Properties.Handler.endsWith("demo_reset.handler"),
+  );
+  assert.ok(!JSON.stringify(reset?.Properties.Environment.Variables).includes("SECRET"));
+});
+
+test("Demostración: la lista de celulares y el tope se pasan al desplegar y se validan", () => {
+  const resources = apiResources({
+    demoMode: "true",
+    demoPushAllowlist: "5555550101, 5555550102",
+    demoDailyChargeLimit: "50",
+  });
+  for (const handler of ["api.handler", "public.handler", "payday.handler"]) {
+    const fn = functions(resources).find((each) => each.Properties.Handler.endsWith(handler));
+    assert.equal(fn?.Properties.Environment.Variables.DEMO_PUSH_ALLOWLIST, "5555550101,5555550102");
+    assert.equal(fn?.Properties.Environment.Variables.DEMO_DAILY_CHARGE_LIMIT, "50");
+  }
+
+  assert.throws(() => buildTestApp({ demoMode: "si" }), /demoMode/);
+  assert.throws(() => buildTestApp({ demoMode: "true", demoPushAllowlist: "555" }), /10 dígitos/);
+  assert.throws(() => buildTestApp({ demoMode: "true", demoDailyChargeLimit: "0" }), /entero/);
+  // Sin demoMode, esos contextos no se ignoran en silencio.
+  assert.throws(() => buildTestApp({ demoPushAllowlist: "5555550101" }), /demoMode=true/);
+  assert.throws(() => buildTestApp({ demoDailyChargeLimit: "10" }), /demoMode=true/);
+});

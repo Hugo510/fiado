@@ -5,6 +5,7 @@ import {
   SecretValue,
   Stack,
   type StackProps,
+  TimeZone,
 } from "aws-cdk-lib";
 import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpUserPoolAuthorizer } from "aws-cdk-lib/aws-apigatewayv2-authorizers";
@@ -60,7 +61,38 @@ export interface ApiStackProps extends StackProps {
   readonly storeTimezone?: string;
   /** Abono mínimo de la instalación, en centavos. Sin él, el de la especificación ($10.00). */
   readonly minPartialCents?: number;
+  /**
+   * Solo en el despliegue de la tienda de demostración. Con él las funciones
+   * reciben `DEMO_MODE`, existen las rutas de pago simulado y de restablecer, y
+   * la función del restablecimiento nocturno. Sin él, nada de eso se crea.
+   */
+  readonly demo?: DemoSettings;
 }
+
+export interface DemoSettings {
+  /** Celulares a los que sí sale la solicitud al celular. Vacía: a ninguno. */
+  readonly pushAllowlist: readonly string[];
+  /** Tope diario de cobros nuevos de la demostración. */
+  readonly dailyChargeLimit: number;
+}
+
+/** El único negocio de un despliegue de demostración (igual que en services). */
+export const DEMO_STORE_ID = "tienda-de-demostracion";
+export const DEMO_STORE_NAME = "Abarrotes de Demostración";
+export const DEFAULT_DEMO_DAILY_CHARGE_LIMIT = 200;
+/** Hora local a la que la demostración se restablece sola cada noche. */
+export const DEMO_RESET_HOUR = 3;
+export const DEMO_RESET_TIMEZONE = "America/Mexico_City";
+
+/** Rutas de la Lambda de API que solo existen en la demostración. */
+export const DEMO_API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = [
+  [apigwv2.HttpMethod.POST, "/api/charges/{id}/simulate-payment"],
+  [apigwv2.HttpMethod.POST, "/api/demo/reset"],
+];
+/** Rutas de la Lambda pública que solo existen en la demostración. */
+export const DEMO_PUBLIC_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = [
+  [apigwv2.HttpMethod.POST, "/public/charges/{id}/simulate"],
+];
 
 /** Espacio de nombres de las métricas propias (lo fija `EmfTelemetry` en services). */
 export const METRICS_NAMESPACE = "Fiado";
@@ -169,11 +201,25 @@ export class ApiStack extends Stack {
       "PythonDependencies",
       props.layerRequirementsPath,
     );
+    if (props.demo && props.storeId !== DEMO_STORE_ID) {
+      throw new Error(`La demostración solo se despliega para el negocio "${DEMO_STORE_ID}"`);
+    }
+    // `DEMO_MODE` va en todas las funciones que tocan la tabla: con él, cada una
+    // se niega a arrancar si el negocio no es el de demostración.
+    const demoMode: Record<string, string> = props.demo ? { DEMO_MODE: "1" } : {};
     // Lo que el negocio configura y leen las funciones que atienden personas o cobran.
     const storeSettings: Record<string, string> = {
       ...(props.storeName ? { STORE_NAME: props.storeName } : {}),
       ...(props.storeTimezone ? { STORE_TIMEZONE: props.storeTimezone } : {}),
       ...(props.minPartialCents ? { MIN_PARTIAL_CENTS: String(props.minPartialCents) } : {}),
+      // Reglas de la demostración sobre un cobro nuevo, de cualquier origen.
+      ...(props.demo
+        ? {
+            ...demoMode,
+            DEMO_PUSH_ALLOWLIST: props.demo.pushAllowlist.join(","),
+            DEMO_DAILY_CHARGE_LIMIT: String(props.demo.dailyChargeLimit),
+          }
+        : {}),
     };
     const common = {
       runtime: PYTHON_RUNTIME,
@@ -187,6 +233,8 @@ export class ApiStack extends Stack {
       handler: "fiado.entrypoints.health.handler",
       memorySize: 256,
       timeout: Duration.seconds(5),
+      // Solo en la demostración: la ruta de salud lo dice para la página de entrada.
+      ...(props.demo ? { environment: { DEMO_MODE: "1" } } : {}),
     });
 
     const webhookFn = new lambda.Function(this, "WebhookFunction", {
@@ -201,6 +249,7 @@ export class ApiStack extends Stack {
         PEY_WEBHOOK_SECRET_FORMAT: props.webhookSecretFormat,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-webhook",
+        ...demoMode,
         ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
       },
     });
@@ -342,6 +391,48 @@ export class ApiStack extends Stack {
       }),
     });
 
+    // --- Tienda de demostración --------------------------------------------------
+    // Nada de este bloque existe en un despliegue normal.
+    if (props.demo) {
+      // «Restablecer la demostración» borra la partición del negocio de
+      // demostración: es el único permiso de borrado de toda la aplicación.
+      const resetActions = [
+        "dynamodb:Query",
+        "dynamodb:BatchWriteItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:GetItem",
+        "dynamodb:BatchGetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+      ];
+      props.table.grant(apiFn, "dynamodb:BatchWriteItem", "dynamodb:DeleteItem");
+      const demoResetFn = new lambda.Function(this, "DemoResetFunction", {
+        ...common,
+        handler: "fiado.entrypoints.demo_reset.handler",
+        layers: [dependencies],
+        timeout: Duration.minutes(2),
+        retryAttempts: 1,
+        environment: {
+          TABLE_NAME: props.table.tableName,
+          STORE_ID: props.storeId,
+          // La siembra no llama a pey: esta función no lee ninguna llave ni secreto.
+          POWERTOOLS_SERVICE_NAME: "fiado-demo-reset",
+          ...storeSettings,
+          ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
+        },
+      });
+      props.table.grant(demoResetFn, ...resetActions);
+      new scheduler.Schedule(this, "DemoResetSchedule", {
+        description: "Fiado: restablecimiento nocturno de la tienda de demostración",
+        schedule: scheduler.ScheduleExpression.cron({
+          minute: "0",
+          hour: String(DEMO_RESET_HOUR),
+          timeZone: TimeZone.of(DEMO_RESET_TIMEZONE),
+        }),
+        target: new LambdaInvoke(demoResetFn, { retryAttempts: 2 }),
+      });
+    }
+
     // --- Alarmas ----------------------------------------------------------------
     // Avisan a un tema sin suscriptores: quien opere la instalación se suscribe
     // después del despliegue. Sin datos no hay alarma: una tienda sin
@@ -417,6 +508,7 @@ export class ApiStack extends Stack {
         PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId.secretArn,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-pey-ops",
+        ...demoMode,
       },
     });
     peyApiKey.grantRead(peyOpsFn);
@@ -485,7 +577,9 @@ export class ApiStack extends Stack {
     const apiIntegration = new HttpLambdaIntegration("ApiIntegration", apiFn, {
       scopePermissionToRoute: false,
     });
-    for (const [method, routePath] of API_ROUTES) {
+    const apiRoutes = props.demo ? [...API_ROUTES, ...DEMO_API_ROUTES] : API_ROUTES;
+    const publicRoutes = props.demo ? [...PUBLIC_ROUTES, ...DEMO_PUBLIC_ROUTES] : PUBLIC_ROUTES;
+    for (const [method, routePath] of apiRoutes) {
       this.httpApi.addRoutes({
         path: routePath,
         methods: [method],
@@ -499,7 +593,7 @@ export class ApiStack extends Stack {
       scopePermissionToRoute: false,
     });
     const publicRouteSettings: Record<string, unknown> = {};
-    for (const [method, routePath] of PUBLIC_ROUTES) {
+    for (const [method, routePath] of publicRoutes) {
       const routes = this.httpApi.addRoutes({
         path: routePath,
         methods: [method],
