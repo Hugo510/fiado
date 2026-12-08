@@ -509,8 +509,15 @@ Los recorridos de punta a punta usan Playwright (`e2e/`). Necesitan DynamoDB
 Local en marcha (`docker compose up -d`) y, al terminar, `npm run check:saldos`
 debe responder «Los saldos cuadran».
 
+`e2e/tests/accesibilidad.spec.ts` revisa con axe-core (`@axe-core/playwright`,
+reglas WCAG 2.1 A y AA) las pantallas de la tienda y del cliente, con sus hojas
+abiertas. Es una revisión automática: no sustituye a la prueba con lector de
+pantalla.
+
 Si vienes de una versión anterior, recrea la tabla local con `npm run db:reset`:
-el modelo de notas y cobros cambió y no hay lectura compatible.
+el modelo de notas y cobros cambió y no hay lectura compatible. Los casos de
+«Por revisar» abiertos se cuentan ahora por un índice que los casos viejos no
+tienen.
 
 `npm run synth` construye además la capa de dependencias de las Lambdas con
 `pip` para Linux ARM64, sin Docker. Las versiones están en
@@ -595,7 +602,10 @@ pertenece a un cobro del fiado, lo acompaña una excepción `NO_ACTIVE_CHARGE`.
 
 Configuración opcional por contexto de CDK (`npm run deploy -- -c clave=valor`):
 `storeName` (nombre del negocio en la aplicación), `peyApiKeyId` (rechaza avisos
-de otra llave) y `webUrl` (dirección HTTPS del sitio, habilita el link de pago).
+de otra llave), `webUrl` (dirección HTTPS del sitio, habilita el link de pago),
+`storeTimezone` (zona horaria del negocio, `America/Mexico_City` si no se
+indica) y `minPartialCents` (abono mínimo en centavos, 1000 si no se indica;
+la dueña puede cambiarlo después en Ajustes).
 
 **El despliegue real exige `webUrl`.** Con él, CORS acepta solo el origen del
 sitio. Sin él, `cdk synth` pasa pero CORS queda abierto a cualquier origen y
@@ -610,6 +620,32 @@ ráfaga de 20, común a todos los clientes.
 
 La llave con la que se firman los enlaces (`LinkSigningKey`) la genera Secrets
 Manager al desplegar; no hay que cargarla a mano.
+
+### Métricas y alarmas
+
+Las Lambdas publican métricas en CloudWatch, en el espacio `Fiado`, escritas en
+el registro con formato EMF (Powertools); en local no se publica nada. Todas
+llevan la dimensión `service` (`fiado-api`, `fiado-webhook`, `fiado-public`,
+`fiado-payday`). Ninguna lleva datos de clientes.
+
+| Métrica | Dimensión extra | Qué cuenta |
+| --- | --- | --- |
+| `PaymentSettled` | `origin` (`COUNTER`, `CUSTOMER`, `PAYDAY`) | Pagos saldados |
+| `LatePaymentApplied` | | Pagos tardíos o adicionales que sí se aplicaron |
+| `PaymentException` | `reason` | Pagos que fueron a «Por revisar» |
+| `PaydayPushSent` y `PaydayPushFailed` | | Solicitudes del día de pago enviadas y fallidas |
+| `ExceptionsOpenOverOneDay` | | Casos de «Por revisar» abiertos hace más de un día (cada 15 minutos) |
+| `PublicResponse4xx` y `PublicResponse429` | | Respuestas de error de las rutas `/public` |
+| `PeyLatency` (milisegundos) y `PeyError` | `operation` | Cada llamada a pey |
+| `WebhookServerError` | | Respuestas 5xx del webhook |
+
+Cinco alarmas avisan al tema de SNS `FiadoApi.AlarmTopicArn`: errores de la
+Lambda del webhook, respuestas 5xx del webhook, errores del proceso del día de
+pago, mensajes en su cola de fallos y casos sin resolver por más de un día.
+**El tema se crea sin suscriptores**: para recibir los avisos hay que suscribir
+un correo o un teléfono después del despliegue, por ejemplo
+`aws sns subscribe --topic-arn <AlarmTopicArn> --protocol email --notification-endpoint <correo>`.
+Sin datos, las alarmas no suenan: una tienda sin movimiento no es una falla.
 
 ## Convenciones
 

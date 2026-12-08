@@ -101,6 +101,7 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Comprobante por folio | Lectura de `FOLIO#<folio>` y luego de `RCPT#<receiptId>` |
 | Abrir Mi cuenta | Lectura por llave del cliente y de `SETTINGS`; notas abiertas y comprobantes por el índice 1; cobros en curso por el índice de pendientes |
 | Contar una llamada pública | `UpdateItem` con `ADD` sobre el contador de la ventana |
+| Cuántos casos de «Por revisar» siguen abiertos, y cuántos llevan más de un día | Índice 1: `GSI1PK = EXCOPEN`, `GSI1SK = <fecha>#<sujeto>`, solo mientras el caso está abierto; se cuenta con una consulta `COUNT`, sin leer los casos. Resolver el caso lo saca del índice |
 | Corte del día | Tres consultas por rango de llave sobre `PK`: comprobantes `RCPT#` (lo cobrado), notas `DEBT#` (lo fiado) y excepciones `EXC#` del día. Los ids de comprobantes y notas empiezan con su fecha, así que el rango del día (medianoche a medianoche en la zona del negocio) se pide directo; nada lee la tabla completa |
 
 El saldo del cliente se actualiza en la misma transacción que la deuda y el pago, para que nunca queden desfasados. Apartar, saldar y soltar son cada una una sola transacción con condiciones y hasta 3 intentos; el detalle está en `docs/fiado-de-dos-lados.md`, sección 4.4. El verificador `npm run check:saldos` comprueba el invariante: saldo del cliente = suma de lo que falta de sus notas, y apartado del cliente = suma de lo apartado de sus notas = suma de sus cobros pendientes; lo pagado de cada nota = suma de las líneas de sus comprobantes, y cada folio apunta a un solo comprobante.
@@ -228,7 +229,7 @@ El enlace de un comprobante (`/comprobante/#r=<comprobanteId>.<firma>`) usa la m
 
 EventBridge Scheduler invoca cada 15 minutos una Lambda propia (`fiado.entrypoints.payday`). Lee el índice del día de pago hasta hoy, avanza las fechas pasadas sin enviar nada y, para quien le toca hoy, manda la solicitud al celular si se cumplen las reglas de la sección 8 de `docs/fiado-de-dos-lados.md` (hora del negocio, fuera del horario de silencio, consentimiento, saldo disponible, menos de 2 intentos, sin cobro de día de pago pendiente y sin pago hoy). El intento se cuenta con una escritura condicional antes de llamar a pey; un 429 de pey lo devuelve y detiene la ejecución.
 
-La función lee la llave y la cuenta de pey y escribe en la tabla lo mismo que la API al cobrar; no conoce el secreto del webhook ni la llave de enlaces, y no puede borrar ni recorrer la tabla. La invocación es asíncrona: si la función falla, Lambda reintenta una vez y deja el evento en una cola SQS de fallos; ahí llegan también los eventos que el programador no logra entregar tras 2 reintentos. Un evento con más de 15 minutos se descarta, porque la siguiente ejecución ya hace su trabajo. La alarma sobre esa cola llega con el paso de cierre.
+La función lee la llave y la cuenta de pey y escribe en la tabla lo mismo que la API al cobrar; no conoce el secreto del webhook ni la llave de enlaces, y no puede borrar ni recorrer la tabla. La invocación es asíncrona: si la función falla, Lambda reintenta una vez y deja el evento en una cola SQS de fallos; ahí llegan también los eventos que el programador no logra entregar tras 2 reintentos. Un evento con más de 15 minutos se descarta, porque la siguiente ejecución ya hace su trabajo. Una alarma vigila esa cola.
 
 El reloj es un puerto: los casos de uso reciben una función que da segundos Unix. En AWS es el del sistema. En local puede llevar un desfase guardado en un archivo, que comparten la API y los comandos; `bootstrap` se niega a usarlo dentro de Lambda.
 
@@ -272,6 +273,12 @@ Convenciones:
 - Commits con Conventional Commits.
 - Cada Lambda recibe solo los permisos que usa. La de webhook no puede leer la llave de pey; la de API no puede leer el secreto del webhook.
 - La dirección de la API y los identificadores de Cognito llegan a la aplicación web como configuración generada en el despliegue, no escritos a mano.
+
+### Métricas y alarmas
+
+Los casos de uso reciben un puerto de telemetría (`application/telemetry.py`). En Lambda lo implementa Powertools con el formato EMF de CloudWatch (espacio `Fiado`, dimensión `service`); en local es un doble que no publica nada. Se cuentan pagos saldados por origen, pagos tardíos aplicados, excepciones por motivo, solicitudes del día de pago enviadas y fallidas, respuestas 4xx y 429 de las rutas públicas, latencia y errores de cada llamada a pey, y respuestas 5xx del webhook. El proceso del día de pago publica además, en cada ejecución, cuántos casos de «Por revisar» llevan más de un día abiertos.
+
+Cinco alarmas de CloudWatch avisan a un tema de SNS sin suscriptores (se suscribe a mano después del despliegue): errores de la Lambda del webhook, 5xx del webhook, errores del proceso del día de pago, mensajes en su cola de fallos y casos sin resolver por más de un día. Faltar datos no dispara ninguna.
 
 ## Seguridad, datos personales y costos
 
