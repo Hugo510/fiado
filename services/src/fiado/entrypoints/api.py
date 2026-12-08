@@ -447,14 +447,18 @@ def retry_exception(exception_id: str) -> Response:
 @app.get("/api/events")
 def events() -> Response:
     """Novedades para el mostrador. Sin `since` no devuelve historia: solo el
-    punto desde el cual preguntar la próxima vez."""
+    punto desde el cual preguntar la próxima vez.
+
+    `now` es la hora del servidor: la bocina mide contra ella la edad de cada
+    aviso, no contra el reloj del teléfono."""
     current_actor()
     since = (app.current_event.query_string_parameters or {}).get("since")
+    # La misma hora que usan los avisos: en local puede ser la del reloj simulado.
+    server_now = bootstrap.now()
     if not since:
-        # La misma hora que usan los avisos: en local puede ser la del reloj simulado.
-        moment = datetime.fromtimestamp(bootstrap.now(), tz=UTC)
+        moment = datetime.fromtimestamp(server_now, tz=UTC)
         now = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-        return _json({"events": [], "cursor": now})
+        return _json({"events": [], "cursor": now, "now": server_now})
     if len(since) > 120 or any(character in since for character in "\n\r\x00"):
         raise ValidationError("El cursor no es válido.", "INVALID_CURSOR")
     found = bootstrap.ledger().list_events(after=since)
@@ -462,5 +466,6 @@ def events() -> Response:
         {
             "events": [presenters.event(item) for item in found],
             "cursor": found[-1].cursor if found else since,
+            "now": server_now,
         }
     )

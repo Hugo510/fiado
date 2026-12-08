@@ -35,8 +35,8 @@ class FakeDynamoDb:
             raise self.fail_with
         puts = [item["Put"] for item in TransactItems]
         keys = [(put["Item"]["PK"]["S"], put["Item"]["SK"]["S"]) for put in puts]
-        # Entregas y pagos son condicionales; las excepciones (EXC#) no.
-        conditional = [not key[1].startswith("EXC#") for key in keys]
+        # Entregas y pagos son condicionales; las excepciones (EXC#) y su aviso (EVT#) no.
+        conditional = [not key[1].startswith(("EXC#", "EVT#")) for key in keys]
         for put, expected in zip(puts, conditional, strict=True):
             assert (put.get("ConditionExpression") == "attribute_not_exists(PK)") is expected
         reasons = [
@@ -211,6 +211,11 @@ def test_pago_con_excepcion_escribe_la_excepcion_en_la_misma_transaccion(
     assert exception["transactionId"] == {"S": QR_TX}
     assert exception["amountCents"] == {"N": "15050"}
     assert "expiresAt" not in exception
+    # El mostrador se entera con un aviso propio, que no trae cliente y caduca solo.
+    [notice] = [item for key, item in db.items.items() if key[1].startswith("EVT#")]
+    assert notice["type"] == {"S": "PAYMENT_HELD"}
+    assert notice["amountCents"] == {"N": "15050"}
+    assert "customerName" not in notice and "expiresAt" in notice
 
 
 def test_pago_repetido_no_abre_otra_excepcion(
@@ -243,6 +248,7 @@ def test_entrega_mal_formada_guarda_entrega_y_excepcion_una_sola_vez(
     assert set(db.items) == {
         ("WH#msg_9", "WH"),
         ("STORE#tienda-demo", f"{EXCEPTION_SK_PREFIX}WH#msg_9"),
+        ("STORE#tienda-demo", "EVT#2027-01-15T08:00:00Z#REV-WH-msg_9"),
     }
     exception = db.items[("STORE#tienda-demo", f"{EXCEPTION_SK_PREFIX}WH#msg_9")]
     assert exception["reason"] == {"S": "MALFORMED_EVENT"}

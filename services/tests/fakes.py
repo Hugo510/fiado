@@ -14,6 +14,7 @@ from standardwebhooks.webhooks import Webhook
 
 from fiado.application.ports import (
     DEBT_DISPUTED_EVENT,
+    PAYMENT_HELD_EVENT,
     CounterEvent,
     Delivery,
     ExceptionNote,
@@ -32,7 +33,13 @@ from fiado.application.ports import (
 )
 from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
-from fiado.domain.charges import Charge, ChargeOrigin, ChargeStatus, CustomerChargePending
+from fiado.domain.charges import (
+    Charge,
+    ChargeKind,
+    ChargeOrigin,
+    ChargeStatus,
+    CustomerChargePending,
+)
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt, DisputeReason, ForgiveReason, oldest_open_at
 from fiado.domain.errors import Conflict, NotFound
@@ -490,6 +497,7 @@ class InMemoryLedger:
                 created_at=received_at,
                 receipt_id=receipt.id,
                 origin=receipt.origin.value,
+                partial=receipt.kind is ChargeKind.PARTIAL,
             )
         )
 
@@ -595,12 +603,28 @@ class InMemoryPaymentInbox:
             charge_id=note.charge_id or (payment.charge_id if payment else None),
             channel=payment.channel.value if payment else None,
         )
+        tag = payment.transaction_id if payment else subject.replace("WH#", "WH-")
+        self.ledger.events.append(
+            CounterEvent(
+                cursor=f"{iso(received_at)}#REV-{tag}",
+                type=PAYMENT_HELD_EVENT,
+                customer_name="",
+                charge_id="",
+                amount_cents=payment.amount_cents if payment else 0,
+                created_at=received_at,
+            )
+        )
 
     def amounts(self) -> dict[str, int]:
         return {key[1]: stored.payment.amount_cents for key, stored in self.payments.items()}
 
     def reasons(self) -> list[str]:
         return [note.reason.value for _, _, note in self.exceptions]
+
+
+def paid_events(ledger: InMemoryLedger) -> list[CounterEvent]:
+    """Avisos de pagos aplicados. Un caso «Por revisar» deja su propio aviso, que no es un pago."""
+    return [event for event in ledger.events if event.type != PAYMENT_HELD_EVENT]
 
 
 FAKE_API_KEY_ID = "01LLAVEFICTICIA00000000001"

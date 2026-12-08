@@ -201,6 +201,8 @@ def event(item: CounterEvent) -> dict[str, Any]:
         "origin": item.origin,
         "customerId": item.customer_id,
         "debtId": item.debt_id,
+        "partial": item.partial,
+        "demo": item.demo,
     }
 
 

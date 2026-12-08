@@ -894,6 +894,8 @@ class DynamoDbLedger:
                 origin=item.get("origin"),
                 customer_id=item.get("customerId"),
                 debt_id=item.get("debtId"),
+                partial=bool(item.get("partial", False)),
+                demo=bool(item.get("demo", False)),
             )
             for item in items
             if item["SK"] != f"EVT#{after}"

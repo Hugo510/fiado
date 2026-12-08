@@ -164,7 +164,7 @@ def test_webhook_sin_metadata_y_conciliacion_con_metadata_dejan_un_solo_pago(
 
     assert first.recorded == (QR_TX,)
     assert second.duplicates == (QR_TX,)
-    assert {key for key in _items(client, table) if not key[1].startswith("EXC#")} == {
+    assert {key for key in _items(client, table) if not key[1].startswith(("EXC#", "EVT#"))} == {
         ("WH#msg_1", "WH"),
         ("STORE#tienda-demo", f"PAY#{QR_TX}"),
     }

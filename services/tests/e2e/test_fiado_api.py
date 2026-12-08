@@ -134,6 +134,11 @@ def _items(dynamodb_table, prefix: str) -> list[dict]:
     return [item for item in items if item["SK"]["S"].startswith(prefix)]
 
 
+def _paid_events(dynamodb_table) -> list[dict]:
+    """Avisos de pagos aplicados; un caso «Por revisar» deja su propio aviso, que no es un pago."""
+    return [e for e in _items(dynamodb_table, "EVT#") if e["type"]["S"] != "PAYMENT_HELD"]
+
+
 def _reference(dynamodb_table, charge_id: str) -> str:
     [charge] = [c for c in _items(dynamodb_table, "CHARGE#") if c["chargeId"]["S"] == charge_id]
     return charge["peyReference"]["S"]
@@ -326,7 +331,7 @@ def test_caso_1_aviso_repetido_no_tiene_efecto(api: Api, emit, dynamodb_table) -
 
     assert api.balance(customer_id) == 0
     assert len(_items(dynamodb_table, "PAY#")) == 1
-    assert len(_items(dynamodb_table, "EVT#")) == 1
+    assert len(_paid_events(dynamodb_table)) == 1
     assert _reasons(dynamodb_table) == []
 
 
@@ -345,7 +350,7 @@ def test_caso_2_segundo_pago_mayor_a_lo_disponible_abre_excepcion_y_ninguna_deud
     assert exception["amountCents"] == {"N": "5000"}
     assert api.debt_statuses(customer_id, debts) == ["PAID", "OPEN"]
     assert api.balance(customer_id) == 700, "el saldo bajó una sola vez"
-    assert len(_items(dynamodb_table, "EVT#")) == 1
+    assert len(_paid_events(dynamodb_table)) == 1
 
 
 def test_caso_3_monto_distinto_deja_el_cobro_pendiente(api: Api, emit, dynamodb_table) -> None:
@@ -391,7 +396,7 @@ def test_caso_4_cobro_inexistente_y_pago_tardio_de_un_cobro_vencido(
     assert api.charge_status(charge["id"]) == "EXPIRED"
     [receipt] = api.get(f"/api/customers/{customer_id}/receipts")[1]["receipts"]
     assert (receipt["appliedAs"], receipt["late"], receipt["amountCents"]) == ("LATE", True, 5_000)
-    [event] = _items(dynamodb_table, "EVT#")
+    [event] = _paid_events(dynamodb_table)
     assert event["type"] == {"S": "LATE_PAYMENT_APPLIED"}
 
 
@@ -449,7 +454,7 @@ def test_dos_avisos_simultaneos_del_mismo_cobro_saldan_una_sola_vez(
     assert len(_items(dynamodb_table, "PAY#")) == 2
     assert _reasons(dynamodb_table) == ["OVERPAYMENT"]
     assert api.balance(customer_id) == 0
-    assert len(_items(dynamodb_table, "EVT#")) == 1
+    assert len(_paid_events(dynamodb_table)) == 1
 
 
 # --- Abonos ------------------------------------------------------------------------

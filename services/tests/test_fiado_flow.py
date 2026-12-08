@@ -24,6 +24,7 @@ from tests.fakes import (
     DEFAULT_STORE,
     FAKE_NOW,
     InMemoryPaymentInbox,
+    paid_events,
     recorder,
     signed_request,
     webhook_use_case,
@@ -166,7 +167,7 @@ def test_sin_webhook_verificar_pago_salda_por_el_mismo_camino(world: World) -> N
     assert world.charges.verify(charge.id).status is ChargeStatus.PAID
     late = world.deliver(world.pey.webhook_event(charge.pey_reference))
     assert late.status is WebhookStatus.DUPLICATE
-    assert world.balance(customer) == 0 and len(world.ledger.events) == 1
+    assert world.balance(customer) == 0 and len(paid_events(world.ledger)) == 1
 
 
 def test_verificar_un_cobro_sin_pago_lo_deja_pendiente(world: World) -> None:
@@ -193,7 +194,7 @@ def test_caso_1_mismo_webhook_id_o_mismo_transaction_id_no_tienen_efecto(world: 
     assert same_transaction.status is WebhookStatus.DUPLICATE
     assert len(world.inbox.payments) == 1 and world.inbox.exceptions == []
     assert world.balance(customer) == 0, "el saldo bajó una sola vez"
-    assert len(world.ledger.events) == 1, "un solo aviso en mostrador"
+    assert len(paid_events(world.ledger)) == 1, "un solo aviso en mostrador"
 
 
 # --- Caso 2: otro transactionId para un cobro ya pagado ----------------------------
@@ -219,7 +220,7 @@ def test_caso_2_segundo_pago_mayor_a_lo_disponible_abre_excepcion_y_ninguna_deud
     assert world.statuses([*debts, other_customer_debt]) == [DebtStatus.PAID, DebtStatus.OPEN]
     assert world.balance(customer) == 700
     assert world.charges.get(charge.id).transaction_id != second.recorded[0]
-    assert len(world.ledger.events) == 1
+    assert len(paid_events(world.ledger)) == 1
 
 
 def test_caso_2_dos_pagos_del_mismo_cobro_en_un_solo_aviso(world: World) -> None:
@@ -271,7 +272,7 @@ def test_caso_3_monto_distinto_se_guarda_y_el_cobro_sigue_pendiente(
     assert world.inbox.reasons() == ["AMOUNT_MISMATCH"]
     assert world.charges.get(charge.id).status is ChargeStatus.PENDING
     assert world.reserved(debts) == [5_000]
-    assert world.balance(customer) == 5_000 and world.ledger.events == []
+    assert world.balance(customer) == 5_000 and paid_events(world.ledger) == []
 
     # El cobro sigue vivo: el pago correcto todavía lo salda.
     world.deliver(world.pey.pay(charge.pey_reference))
@@ -378,7 +379,7 @@ def test_caso_5_api_key_ajena_se_registra_como_excepcion_y_no_salda(world: World
     assert world.inbox.reasons() == ["FOREIGN_API_KEY"]
     assert world.charges.get(charge.id).status is ChargeStatus.PENDING
     assert world.reserved(debts) == [5_000]
-    assert world.balance(customer) == 5_000 and world.ledger.events == []
+    assert world.balance(customer) == 5_000 and paid_events(world.ledger) == []
 
 
 # --- Caso 6: firma inválida --------------------------------------------------------
