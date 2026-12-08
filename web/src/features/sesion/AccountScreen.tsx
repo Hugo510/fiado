@@ -5,11 +5,9 @@ import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { BotonSecundario, TRAZO } from "@/components/ui/botones";
 import { CLASE_FILA } from "@/components/ui/FilaCliente";
-import { Interruptor } from "@/components/ui/Interruptor";
 import { StoreSettingsSection } from "@/features/ajustes/StoreSettingsSection";
-import { playPaidChime } from "@/features/mostrador/chime";
+import { BocinaSettings } from "@/features/bocina/BocinaSettings";
 import { cx } from "@/lib/cx";
-import { useSound } from "@/lib/preferences";
 import { useSession } from "./SessionProvider";
 
 /** Cuenta: quién usa la aplicación, preferencias del dispositivo y salida. */
@@ -23,7 +21,6 @@ export function AccountScreen() {
 
 function Account() {
   const { me, isOwner, signOut } = useSession();
-  const [sound, setSound] = useSound();
 
   return (
     <>
@@ -36,16 +33,7 @@ function Account() {
           <p className="text-etiqueta">{isOwner ? "Dueño" : "Empleado"}</p>
         </section>
 
-        <Interruptor
-          className="rounded-radio border-(length:--borde-ancho) border-borde p-3"
-          title="Sonido al recibir un pago"
-          note="Una campanita cuando el cliente paga, además del aviso en pantalla."
-          checked={sound}
-          onChange={(enabled) => {
-            setSound(enabled);
-            if (enabled) playPaidChime();
-          }}
-        />
+        <BocinaSettings />
 
         {isOwner && <StoreSettingsSection />}
 

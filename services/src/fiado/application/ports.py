@@ -95,6 +95,8 @@ DEBT_DISPUTED_EVENT = "DEBT_DISPUTED"
 """El cliente dijo «No reconozco esta nota». Se avisa en el mostrador; no es un pago."""
 CHARGE_PAID_EVENT = "CHARGE_PAID"
 LATE_PAYMENT_EVENT = "LATE_PAYMENT_APPLIED"
+PAYMENT_HELD_EVENT = "PAYMENT_HELD"
+"""Un pago se guardó en «Por revisar». No es un cobro saldado: la bocina no lo lee."""
 
 
 def counter_event_type(settlement: Settlement) -> str:
@@ -301,6 +303,10 @@ class CounterEvent:
     customer_id: str | None = None
     debt_id: str | None = None
     """La nota de la que habla un aviso de nota en duda."""
+    partial: bool = False
+    """El pago fue un abono: la bocina dice «abonó» en vez de «pagó»."""
+    demo: bool = False
+    """El pago es simulado, de la tienda de demostración."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -9,6 +9,7 @@ from typing import Any
 from botocore.exceptions import ClientError
 
 from fiado.application.ports import (
+    PAYMENT_HELD_EVENT,
     Delivery,
     ExceptionNote,
     InboxResult,
@@ -18,8 +19,9 @@ from fiado.application.ports import (
     StoredPayment,
     counter_event_type,
 )
-from fiado.domain.charges import ChargeOrigin
+from fiado.domain.charges import ChargeKind, ChargeOrigin
 from fiado.infrastructure.dynamodb_receipts import folio_item, receipt_item
+from fiado.infrastructure.event_keys import event_sort_key
 
 OPEN_EXCEPTIONS_INDEX_KEY = "EXCOPEN"
 """Partición del índice 1 con los casos de «Por revisar» que siguen abiertos."""
@@ -72,6 +74,8 @@ class DynamoDbPaymentInbox:
                         {"webhookId": delivery.id, "eventType": delivery.event_type},
                     )
                     ops.append(("effect", None, {"Put": put}))
+                    held = self._held_event_put(store_id, f"WH-{delivery.id}", received_at, 0)
+                    ops.append(("effect", None, {"Put": held}))
             for position, item in enumerate(pending):
                 put = self._payment_put(item, delivery, source, received_at)
                 ops.append(("payment", position, {"Put": put}))
@@ -93,6 +97,13 @@ class DynamoDbPaymentInbox:
                         amount_cents=item.payment.amount_cents,
                     )
                     ops.append(("effect", position, {"Put": put}))
+                    held = self._held_event_put(
+                        item.store_id,
+                        item.payment.transaction_id,
+                        received_at,
+                        item.payment.amount_cents,
+                    )
+                    ops.append(("effect", position, {"Put": held}))
                 if item.settlement:
                     ops += [
                         ("settle", position, op)
@@ -294,20 +305,20 @@ class DynamoDbPaymentInbox:
                 }
             }
         )
-        moment = datetime.fromtimestamp(received_at, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         ops.append(
             {
                 "Put": {
                     "TableName": self._table,
                     "Item": {
                         "PK": key,
-                        "SK": {"S": f"EVT#{moment}#{stored.payment.transaction_id}"},
+                        "SK": {"S": event_sort_key(received_at, stored.payment.transaction_id)},
                         "entity": {"S": "CounterEvent"},
                         "type": {"S": counter_event_type(settlement)},
                         "customerName": {"S": settlement.customer_name},
                         "chargeId": {"S": charge.id},
                         "receiptId": {"S": receipt.id},
                         "origin": {"S": receipt.origin.value},
+                        "partial": {"BOOL": receipt.kind is ChargeKind.PARTIAL},
                         "amountCents": {"N": str(amount)},
                         "createdAt": {"N": str(received_at)},
                         TTL_ATTRIBUTE: {"N": str(received_at + EVENT_RETENTION_SECONDS)},
@@ -327,6 +338,23 @@ class DynamoDbPaymentInbox:
             TTL_ATTRIBUTE: {"N": str(received_at + DELIVERY_RETENTION_SECONDS)},
         }
         return {"TableName": self._table, "Item": item, "ConditionExpression": _NOT_EXISTS}
+
+    def _held_event_put(
+        self, store_id: str, subject: str, received_at: int, amount_cents: int
+    ) -> dict[str, Any]:
+        """Aviso de mostrador de un caso «Por revisar»: sin cliente, porque no se aplicó."""
+        return {
+            "TableName": self._table,
+            "Item": {
+                "PK": {"S": f"STORE#{store_id}"},
+                "SK": {"S": event_sort_key(received_at, f"REV-{subject}")},
+                "entity": {"S": "CounterEvent"},
+                "type": {"S": PAYMENT_HELD_EVENT},
+                "amountCents": {"N": str(amount_cents)},
+                "createdAt": {"N": str(received_at)},
+                TTL_ATTRIBUTE: {"N": str(received_at + EVENT_RETENTION_SECONDS)},
+            },
+        }
 
     def _exception_put(
         self,

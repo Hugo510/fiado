@@ -74,7 +74,7 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Cierre por fuera | `STORE#<storeId>` | `CLOSEOUT#<fecha>#<debtId>` | centavos que faltaban, fecha, quién la cerró y su etiqueta. Se escribe en la misma transacción que cierra la nota con «Se pagó por fuera» |
 | Folio | `STORE#<storeId>` | `FOLIO#<folio>` | `receiptId`. Se escribe con condición de que no exista: garantiza que el folio sea único |
 | Excepción | `STORE#<storeId>` | `EXC#<fecha>#<transactionId>` o `EXC#<fecha>#WH#<webhook-id>` | motivo, monto, `chargeId` si se conoce, estado de conciliación |
-| Evento de mostrador | `STORE#<storeId>` | `EVT#<fecha>#<id>` | tipo, nombre del cliente, `chargeId`; caduca solo |
+| Evento de mostrador | `STORE#<storeId>` | `EVT#<segundo>#<milésimas>-<sujeto>` | tipo (`CHARGE_PAID`, `LATE_PAYMENT_APPLIED`, `DEBT_DISPUTED`, `PAYMENT_HELD`), nombre del cliente, `chargeId`, monto, `partial` si fue abono; caduca a las 24 horas. Las milésimas ordenan los avisos de un mismo segundo como se escribieron |
 | Entrega de webhook | `WH#<webhook-id>` | `WH` | fecha de recepción; caduca sola |
 
 ### Estados
@@ -97,7 +97,7 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Contar un intento automático | `UpdateItem` sobre `PAYRUN#<fecha>#<customerId>` con la condición de que los intentos sean los que se leyeron: dos ejecuciones simultáneas no mandan dos solicitudes |
 | Saber si un pago ya se procesó | Escritura de `PAY#<transactionId>` con condición de que no exista |
 | Saber si una entrega de webhook ya llegó | Escritura de `WH#<webhook-id>` con condición de que no exista |
-| Novedades para el mostrador | Consulta de `EVT#` posteriores a la última fecha vista |
+| Novedades para el mostrador | Consulta de `EVT#` posteriores al último aviso visto. La web pide con 10 segundos de traslape y descarta los que ya vio, para no perder un aviso confirmado un instante tarde |
 | Comprobantes de un cliente | Índice 1: `GSI1PK = CUST#<customerId>`, `GSI1SK = RCPT#<fecha>#<id>`, del más reciente al más viejo, paginado de 20 en 20 |
 | Comprobante por folio | Lectura de `FOLIO#<folio>` y luego de `RCPT#<receiptId>` |
 | Abrir Mi cuenta | Lectura por llave del cliente y de `SETTINGS`; notas abiertas y comprobantes por el índice 1; cobros en curso por el índice de pendientes |
@@ -127,7 +127,7 @@ Todas las rutas bajo `/api` exigen un token de Cognito. La ruta del webhook no l
 | `POST /api/charges` | Crea un cobro con `debtIds` (todo lo disponible de esas notas) o con `customerId` y `amountCents` (abono, primero a la nota más vieja). Canal: `PUSH`, `QR` o `LINK` | Ambos |
 | `POST /api/charges/{id}/cancel` | Cancela un cobro pendiente y suelta lo apartado | Ambos |
 | `GET /api/charges/{id}` | Estado del cobro | Ambos |
-| `GET /api/events?since=` | Novedades para el mostrador | Ambos |
+| `GET /api/events?since=` | Novedades para el mostrador, con la hora del servidor (`now`) | Ambos |
 | `GET /api/customers/{id}/receipts?cursor=` | Comprobantes del cliente, paginados | Ambos |
 | `GET /api/receipts/{id}` | Un comprobante | Ambos |
 | `GET /api/receipts?folio=` | Comprobante por folio; 404 si no existe | Ambos |
@@ -239,6 +239,18 @@ Desde Mi cuenta el cliente puede decir que no reconoce una nota. La misma transa
 La tienda la resuelve: «sí es suya» la deja abierta y le devuelve su disponible (`amount − paid − forgiven − reserved`); cancelar, perdonar lo que falta o «se pagó por fuera» la cierran. Queda quién y cuándo (`disputeResolvedBy`, `disputeResolvedAt`, `disputeResolution`). El cliente puede quitar su duda antes de eso; una vez resuelta no puede volver a marcarla. El verificador del invariante comprueba que lo en duda del cliente es la suma de sus notas en duda, que una nota en duda no tiene nada apartado ni disponible, y que el disponible guardado de toda nota coincide con el calculado.
 
 «Se pagó por fuera» usa el mecanismo de perdonar (`FORGIVEN` con `forgiveReason = SETTLED_OUTSIDE`): no es un pago, no genera comprobante ni aviso de mostrador y no cuenta como cobrado.
+
+### Bocina de cobros y modo mostrador
+
+La bocina vive en la web y se alimenta de `GET /api/events`; no agrega rutas.
+
+- **Qué dice.** Solo pagos aplicados (`CHARGE_PAID`, `LATE_PAYMENT_APPLIED`). El monto en palabras y la frase son funciones puras (`web/src/lib/bocina.ts`) con su tabla de casos, de un centavo a $999,999,999.99. Por defecto dice solo el monto («Pago recibido. Cien pesos.»); quien usa el dispositivo activa el nombre de pila («Lupita pagó cien pesos», «Lupita abonó cien pesos»). Un pago de demostración se anuncia como «Pago de demostración», nunca como recibido.
+- **Una sola vez, en orden y sin leer lo viejo.** Cada dispositivo guarda los avisos que ya atendió. La edad se mide contra `now`, la hora del servidor: un pago con más de 60 segundos se muestra y no se lee. Las frases se encolan en la fila de `speechSynthesis`, así que no se enciman.
+- **Sin voz en español** (o si la voz falla) suena la campanita. En campanita suena una vez por tanda; en silencio, nada.
+- **«Por revisar».** Al guardar una excepción, la misma transacción escribe un aviso `PAYMENT_HELD`, sin cliente. Suena distinto, sale en tinta sobre amarillo y no se lee en voz alta.
+- **Activación.** Los navegadores exigen un toque antes de permitir audio y voz: «Activar la bocina» aparece hasta que se toca una vez en la sesión. El estado se dice con palabras: «Bocina encendida: cada pago suena aquí» o «Bocina en pausa: revisa la lista».
+- **Modo mostrador** (`/mostrador/`). Pide los avisos desde el inicio del día con el mismo `since` y los muestra sin leerlos. No enseña saldos, totales ni notas en duda. Usa `navigator.wakeLock` para mantener la pantalla encendida y lo vuelve a pedir al regresar a la pestaña.
+- **Soporte.** `speechSynthesis` y `navigator.wakeLock` son del navegador, sin librerías; ambos piden HTTPS o localhost y ninguno funciona con la pantalla bloqueada. Las versiones de iOS quedan por confirmar en teléfono.
 
 ### Fiado en la calle
 

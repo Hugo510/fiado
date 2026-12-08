@@ -162,8 +162,9 @@ export type Origin = "COUNTER" | "CUSTOMER" | "PAYDAY";
 export interface CounterEvent {
   readonly cursor: string;
   /**
-   * `CHARGE_PAID`, `LATE_PAYMENT_APPLIED` si el pago no saldó su cobro, o
-   * `DEBT_DISPUTED` si un cliente puso una nota en duda (no es un pago).
+   * `CHARGE_PAID`, `LATE_PAYMENT_APPLIED` si el pago no saldó su cobro,
+   * `DEBT_DISPUTED` si un cliente puso una nota en duda (no es un pago) o
+   * `PAYMENT_HELD` si un pago quedó en «Por revisar» (no se aplicó).
    */
   readonly type: string;
   readonly customerName: string;
@@ -174,6 +175,17 @@ export interface CounterEvent {
   readonly origin: Origin | null;
   readonly customerId: string | null;
   readonly debtId: string | null;
+  /** Fue un abono: el cliente sigue debiendo. */
+  readonly partial?: boolean;
+  /** Pago simulado de la tienda de demostración. */
+  readonly demo?: boolean;
+}
+
+/** `now` es la hora del servidor: contra ella se mide la edad de cada aviso. */
+export interface CounterNews {
+  readonly events: CounterEvent[];
+  readonly cursor: string;
+  readonly now?: number;
 }
 
 export interface ReceiptLine {

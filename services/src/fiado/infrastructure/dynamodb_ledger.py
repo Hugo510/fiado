@@ -65,6 +65,7 @@ from fiado.infrastructure.dynamodb_receipts import (
     receipt_range,
     receipt_sort_key,
 )
+from fiado.infrastructure.event_keys import event_sort_key
 
 IDEMPOTENCY_RETENTION_SECONDS = 24 * 60 * 60
 CLOSED_DEBTS_PAGE = 50
@@ -620,7 +621,7 @@ class DynamoDbLedger:
                     "TableName": self._table,
                     "Item": {
                         "PK": self._pk,
-                        "SK": _s(f"EVT#{_iso(at)}#DUDA-{debt.id}"),
+                        "SK": _s(event_sort_key(at, f"DUDA-{debt.id}")),
                         "entity": _s("CounterEvent"),
                         "type": _s(DEBT_DISPUTED_EVENT),
                         "customerName": _s(customer_name),
@@ -894,6 +895,8 @@ class DynamoDbLedger:
                 origin=item.get("origin"),
                 customer_id=item.get("customerId"),
                 debt_id=item.get("debtId"),
+                partial=bool(item.get("partial", False)),
+                demo=bool(item.get("demo", False)),
             )
             for item in items
             if item["SK"] != f"EVT#{after}"
