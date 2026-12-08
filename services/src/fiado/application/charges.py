@@ -38,6 +38,8 @@ MAX_RESERVE_ATTEMPTS = 3
 """Vueltas ante una escritura simultánea sobre las mismas notas: se vuelve a leer."""
 SWEEP_BATCH = 25
 """Cobros vencidos que suelta un barrido. Lo que falte queda para el siguiente."""
+SWEEP_ROUNDS = 8
+"""Lotes que da el proceso programado en una ejecución: hasta 200 cobros vencidos."""
 _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
@@ -49,6 +51,8 @@ class ChargeSettings:
     """Dirección HTTPS del sitio, a donde vuelve el cliente tras pagar un link."""
     min_partial_cents: Callable[[], int] = lambda: DEFAULT_MIN_PARTIAL_CENTS
     """Abono mínimo vigente. Cobrar todo lo disponible no tiene mínimo."""
+    payment_link_enabled: Callable[[], bool] = lambda: True
+    """Si el dueño tiene encendido «Crear un link de pago». Se lee en cada cobro."""
 
 
 class Charges:
@@ -97,6 +101,11 @@ class Charges:
         ):
             raise Conflict(
                 "El link de pago todavía no está disponible en esta instalación.",
+                "CHANNEL_UNAVAILABLE",
+            )
+        if charge_channel is Channel.LINK and not self._settings.payment_link_enabled():
+            raise Conflict(
+                "El link de pago está apagado. El dueño puede encenderlo en Cuenta.",
                 "CHANNEL_UNAVAILABLE",
             )
         by_amount = debt_ids is None
@@ -339,6 +348,20 @@ class Charges:
         )
         expired = [self._expire_if_due(charge) for charge in due]
         return sum(1 for charge in expired if charge.status is ChargeStatus.EXPIRED)
+
+    def sweep_all_expired(self, *, max_batches: int = SWEEP_ROUNDS) -> int:
+        """El barrido del proceso programado: lotes hasta que no quede nada vencido.
+
+        Cada lote lee solo los pendientes ya vencidos, por su índice. Con un tope
+        de lotes por ejecución; lo que falte lo suelta la siguiente.
+        """
+        total = 0
+        for _ in range(max_batches):
+            expired = self.sweep_expired()
+            total += expired
+            if expired == 0:
+                break
+        return total
 
     def expire_due_of(self, customer_id: str) -> int:
         """Suelta solo los cobros vencidos de un cliente. Es lo que usan las rutas públicas.

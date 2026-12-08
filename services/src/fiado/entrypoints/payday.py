@@ -1,9 +1,9 @@
 """Lambda del día de pago: la dispara el programador cada 15 minutos.
 
-Cada ejecución avanza las fechas pasadas y manda las solicitudes automáticas
-que tocan en ese momento. En los registros solo van cuentas, nunca nombres ni
-celulares. Si falla, el programador reintenta y lo que no pudo entregar queda
-en su cola de fallos.
+Cada ejecución vence los cobros caducados del negocio, avanza las fechas
+pasadas y manda las solicitudes automáticas que tocan en ese momento. En los
+registros solo van cuentas, nunca nombres ni celulares. Si falla, el
+programador reintenta y lo que no pudo entregar queda en su cola de fallos.
 """
 
 from dataclasses import asdict
@@ -24,6 +24,9 @@ logger = Logger(service="fiado-payday")
 
 
 def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
+    # Primero se sueltan los cobros caducados de todo el negocio: lo que apartaban
+    # vuelve a estar disponible antes de mandar las solicitudes de hoy.
+    expired = bootstrap.charges().sweep_all_expired()
     report = bootstrap.paydays().run()
     telemetry = bootstrap.telemetry()
     # Siempre se emiten, también en cero: una alarma distingue «nada que mandar» de «no corrió».
@@ -32,6 +35,6 @@ def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
     # Esta función es lo único que corre sola: aquí se mide lo que lleva más de un día sin revisar.
     stale = bootstrap.ledger().count_open_exceptions(before=bootstrap.now() - ONE_DAY_SECONDS)
     telemetry.count(EXCEPTIONS_OPEN_OVER_ONE_DAY, stale)
-    summary = asdict(report) | {"stale_exceptions": stale}
+    summary = asdict(report) | {"stale_exceptions": stale, "expired_charges": expired}
     logger.info("payday_run", extra=summary)
     return summary

@@ -67,6 +67,12 @@ class TodayEntry:
     """Hora del siguiente intento automático, si queda alguno."""
     charge: Charge | None
     """El cobro de día de pago en curso, si lo hay."""
+    attempts: int = 0
+    """Solicitudes automáticas que ya salieron hoy: la segunda es el «segundo cobro»."""
+    sent_at: int | None = None
+    """Cuándo salió su último cobro de hoy, automático o mandado a mano."""
+    paid_at: int | None = None
+    """Cuándo pagó hoy."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,7 +244,7 @@ class Paydays:
         )
         if cheap is not None:
             return _Outcome.SKIPPED
-        run, paid_today, pending = self._state(customer, moment)
+        run, paid_at, pending = self._state(customer, moment)
         if pending is None:
             # Su cobro anterior pudo vencer recién: lo disponible se vuelve a leer.
             customer = self._ledger.get_customer(customer.id) or customer
@@ -246,7 +252,7 @@ class Paydays:
             auto_push=customer.auto_push,
             available_cents=customer.available_cents,
             run=run,
-            paid_today=paid_today,
+            paid_today=paid_at is not None,
             charge_pending=pending is not None,
             local_time=moment.local_time,
             hours=moment.settings.payday_hours,
@@ -291,14 +297,14 @@ class Paydays:
         for customer in self._ledger.list_paydays(until=moment.day, limit=RUN_BATCH):
             if not self._due_today(customer, moment):
                 continue
-            run, paid_today, pending = self._state(customer, moment)
+            run, paid_at, pending = self._state(customer, moment)
             # Sin saldo no aparece, salvo quien ya pagó hoy: el tendero quiere verlo.
-            if customer.balance_cents <= 0 and not paid_today:
+            if customer.balance_cents <= 0 and paid_at is None:
                 continue
             status = today_status(
                 auto_push=customer.auto_push,
                 run=run,
-                paid_today=paid_today,
+                paid_today=paid_at is not None,
                 charge_pending=pending is not None,
             )
             scheduled = (
@@ -306,7 +312,18 @@ class Paydays:
                 if status is TodayStatus.SCHEDULED
                 else None
             )
-            entries.append(TodayEntry(customer, status, scheduled, pending))
+            sent_at = pending.created_at if pending else run.updated_at
+            entries.append(
+                TodayEntry(
+                    customer,
+                    status,
+                    scheduled,
+                    pending,
+                    attempts=run.attempts,
+                    sent_at=sent_at if run.last_charge_id else None,
+                    paid_at=paid_at,
+                )
+            )
         entries.sort(key=lambda entry: entry.customer.name.casefold())
         return TodayList(moment.day, entries)
 
@@ -336,14 +353,17 @@ class Paydays:
         # Atrasado que el proceso aún no avanza, y que hoy vuelve a tocarle.
         return customer.next_due_date < moment.day and customer.payday.falls_on(moment.today)
 
-    def _state(self, customer: Customer, moment: _Moment) -> tuple[PayRun, bool, Charge | None]:
-        """Su corrida de hoy, si ya pagó hoy y su cobro de día de pago en curso."""
+    def _state(
+        self, customer: Customer, moment: _Moment
+    ) -> tuple[PayRun, int | None, Charge | None]:
+        """Su corrida de hoy, a qué hora pagó hoy (si pagó) y su cobro de día de pago en curso."""
         run = self._ledger.get_pay_run(customer.id, moment.day) or PayRun(customer.id, moment.day)
         page = self._ledger.list_customer_receipts(customer.id, limit=1)
-        paid_today = bool(page.receipts) and (
-            datetime.fromtimestamp(page.receipts[0].issued_at, tz=moment.zone).date()
-            == moment.today
-        )
+        paid_at = None
+        if page.receipts:
+            issued_at = page.receipts[0].issued_at
+            if datetime.fromtimestamp(issued_at, tz=moment.zone).date() == moment.today:
+                paid_at = issued_at
         pending = None
         if run.last_charge_id:
             try:
@@ -352,7 +372,7 @@ class Paydays:
                 charge = None
             if charge is not None and charge.status is ChargeStatus.PENDING:
                 pending = charge
-        return run, paid_today, pending
+        return run, paid_at, pending
 
     def _moment(self) -> _Moment:
         now = self._clock()

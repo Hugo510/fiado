@@ -179,7 +179,15 @@ def test_los_ajustes_los_cambia_el_dueno_y_surten_efecto_al_instante(api: Api) -
         "paydayHour": 10,
         "paydayRetryHour": 18,
         "paydayPushValiditySeconds": 600,
+        "paymentLinkEnabled": False,
     }
+
+    # El link de pago nace apagado: lo enciende el dueño y la app se entera.
+    assert api.call("PUT", "/api/settings", OWNER, {"paymentLinkEnabled": "sí"})[0] == 400
+    status, body = api.call("PUT", "/api/settings", OWNER, {"paymentLinkEnabled": True})
+    assert status == 200 and body["settings"]["paymentLinkEnabled"] is True
+    assert api.get("/api/me")[1]["store"]["paymentLinkEnabled"] is True
+    api.call("PUT", "/api/settings", OWNER, {"paymentLinkEnabled": False})
 
     status, body = api.call(
         "PUT", "/api/settings", OWNER, {"publicAccountEnabled": False, "minPartialCents": 2_500}

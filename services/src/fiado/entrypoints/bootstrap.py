@@ -321,6 +321,7 @@ def charges() -> Charges:
             bank_account_id=bank_account_id(),
             web_url=os.environ.get("WEB_URL") or None,
             min_partial_cents=settings().min_partial_cents,
+            payment_link_enabled=settings().payment_link_enabled,
         ),
         clock=_clock,
         new_id=_new_id,

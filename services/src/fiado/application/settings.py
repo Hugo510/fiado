@@ -19,6 +19,9 @@ class Settings:
     def min_partial_cents(self) -> int:
         return self.current().min_partial_cents
 
+    def payment_link_enabled(self) -> bool:
+        return self.current().payment_link_enabled
+
     def view(self, actor: Actor) -> StoreSettings:
         actor.require_owner()
         return self.current()
@@ -31,6 +34,7 @@ class Settings:
         min_partial_cents: object,
         payday_hour: object = None,
         payday_retry_hour: object = None,
+        payment_link_enabled: object = None,
     ) -> StoreSettings:
         actor.require_owner()
         updated = self.current().changed(
@@ -38,6 +42,7 @@ class Settings:
             min_partial_cents=min_partial_cents,
             payday_hour=payday_hour,
             payday_retry_hour=payday_retry_hour,
+            payment_link_enabled=payment_link_enabled,
         )
         self._ledger.put_settings(updated)
         return updated

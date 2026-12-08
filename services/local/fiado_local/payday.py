@@ -57,6 +57,9 @@ def main() -> None:
     print(f"Reloj: {now:%Y-%m-%d %H:%M} ({timezone})")
     if arguments.no_run:
         return
+    # Igual que la Lambda: primero vence los cobros caducados del negocio.
+    expired = bootstrap.charges().sweep_all_expired()
+    print(f"Cobros vencidos: {expired}")
     report = bootstrap.paydays().run()
     print("Día de pago:", ", ".join(f"{key}={value}" for key, value in asdict(report).items()))
 

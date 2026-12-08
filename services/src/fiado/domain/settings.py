@@ -30,6 +30,9 @@ class StoreSettings:
     payday_retry_hour: int = DEFAULT_PAYDAY_RETRY_HOUR
     payday_push_validity_seconds: int = DEFAULT_PAYDAY_PUSH_VALIDITY_SECONDS
     """Vigencia de la solicitud automática. Pendiente de confirmar con pey real."""
+    payment_link_enabled: bool = False
+    """«Crear un link de pago» al cobrar. Apagado mientras no se sepa si pey deja
+    quitar la tarjeta de su página de pago; lo enciende el dueño en Ajustes."""
 
     @property
     def payday_hours(self) -> PaydayHours:
@@ -42,9 +45,16 @@ class StoreSettings:
         min_partial_cents: object,
         payday_hour: object = None,
         payday_retry_hour: object = None,
+        payment_link_enabled: object = None,
     ) -> "StoreSettings":
         """Aplica lo que el dueño mandó. `None` deja el valor como está."""
         updated = self
+        if payment_link_enabled is not None:
+            if not isinstance(payment_link_enabled, bool):
+                raise ValidationError(
+                    "Indica si el link de pago queda encendido o apagado.", "INVALID_SETTINGS"
+                )
+            updated = replace(updated, payment_link_enabled=payment_link_enabled)
         if public_account_enabled is not None:
             if not isinstance(public_account_enabled, bool):
                 raise ValidationError(

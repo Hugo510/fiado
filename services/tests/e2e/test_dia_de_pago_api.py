@@ -129,6 +129,7 @@ def test_recorrido_del_dia_de_pago_con_dos_intentos_y_pago(
     [entry] = _today(api)
     first = entry["charge"]
     assert entry["status"] == "SENT"
+    assert (entry["attempts"], entry["sentAt"], entry["paidAt"]) == (1, first["createdAt"], None)
     assert (first["origin"], first["channel"], first["amountCents"]) == ("PAYDAY", "PUSH", 20_000)
     assert first["validUntil"] - first["createdAt"] == 600
 
@@ -143,11 +144,13 @@ def test_recorrido_del_dia_de_pago_con_dos_intentos_y_pago(
     [entry] = _today(api)
     second = entry["charge"]
     assert entry["status"] == "SENT" and second["id"] != first["id"]
+    assert (entry["attempts"], entry["sentAt"]) == (2, second["createdAt"])
 
     # Paga la segunda: comprobante con origen día de pago y aviso en mostrador.
     assert emit("normal", second) == ["RECORDED"]
     [entry] = _today(api)
     assert entry["status"] == "PAID" and entry["customer"]["balanceCents"] == 0
+    assert second["createdAt"] <= entry["paidAt"] <= bootstrap.now()
     events = api.get("/api/events?since=2000-01-01T00:00:00Z")[1]["events"]
     assert [(e["type"], e["origin"]) for e in events] == [("CHARGE_PAID", "PAYDAY")]
 
@@ -349,3 +352,36 @@ def test_los_casos_abiertos_se_cuentan_por_su_indice_y_el_proceso_mide_los_viejo
     assert api.get("/api/summary", OWNER)[1]["openExceptions"] == 0
     [item] = _items(dynamodb_table, "EXC#")
     assert "GSI1PK" not in item and item["status"]["S"] == "RESOLVED"
+
+
+def test_el_proceso_vence_los_cobros_caducados_de_todo_el_negocio(
+    api: Api,  # noqa: F811
+    clock,
+    dynamodb_table,
+) -> None:
+    """Nadie abrió su cuenta ni cobró de nuevo: los suelta el proceso de cada 15 minutos."""
+    clock(THURSDAY, 12)
+    first_id, first_debts = api.customer_with_debts(8_000)
+    status, created = api.post(
+        "/api/customers", {"name": "Otro Ficticio", "phone": "5555550102", "consent": True}
+    )
+    assert status == 201
+    second_id = created["customer"]["id"]
+    status, noted = api.post(
+        "/api/debts", {"customerId": second_id, "concept": "Pan", "amountCents": 5_000}
+    )
+    assert status == 201
+    second_debts = [noted["debt"]["id"]]
+    api.charge(first_debts)
+    api.charge(second_debts)
+    assert _run()["expired_charges"] == 0  # siguen vigentes
+
+    clock(THURSDAY, 14)
+    report = _run()
+    assert report["expired_charges"] == 2
+    statuses = sorted(item["status"]["S"] for item in _items(dynamodb_table, "CHARGE#"))
+    assert statuses == ["EXPIRED", "EXPIRED"]
+    customers = {each["id"]: each for each in api.get("/api/customers", OWNER)[1]["customers"]}
+    assert customers[first_id]["availableCents"] == 8_000
+    assert customers[second_id]["availableCents"] == 5_000
+    assert _run()["expired_charges"] == 0

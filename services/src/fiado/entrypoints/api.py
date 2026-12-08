@@ -103,13 +103,15 @@ def _route_not_found(error: Exception) -> Response:
 @app.get("/api/me")
 def me() -> Response:
     actor = current_actor()
+    settings = bootstrap.settings().current()
     return _json(
         {
             "user": {"id": actor.user_id, "email": actor.email, "role": actor.role.value},
             "store": {
                 "id": os.environ["STORE_ID"],
                 "name": bootstrap.store_name(),
-                "minPartialCents": bootstrap.settings().min_partial_cents(),
+                "minPartialCents": settings.min_partial_cents,
+                "paymentLinkEnabled": settings.payment_link_enabled,
             },
         }
     )
@@ -345,6 +347,7 @@ def put_settings() -> Response:
         min_partial_cents=body.get("minPartialCents"),
         payday_hour=body.get("paydayHour"),
         payday_retry_hour=body.get("paydayRetryHour"),
+        payment_link_enabled=body.get("paymentLinkEnabled"),
     )
     logger.info(
         "settings_changed",
@@ -353,6 +356,7 @@ def put_settings() -> Response:
             "min_partial_cents": updated.min_partial_cents,
             "payday_hour": updated.payday_hour,
             "payday_retry_hour": updated.payday_retry_hour,
+            "payment_link_enabled": updated.payment_link_enabled,
             "by": actor.user_id,
         },
     )

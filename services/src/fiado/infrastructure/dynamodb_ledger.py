@@ -383,6 +383,9 @@ class DynamoDbLedger:
             payday_push_validity_seconds=int(
                 item.get("paydayPushValiditySeconds", defaults.payday_push_validity_seconds)
             ),
+            payment_link_enabled=bool(
+                item.get("paymentLinkEnabled", defaults.payment_link_enabled)
+            ),
         )
 
     def put_settings(self, settings: StoreSettings) -> None:
@@ -398,6 +401,7 @@ class DynamoDbLedger:
                 "paydayHour": _n(settings.payday_hour),
                 "paydayRetryHour": _n(settings.payday_retry_hour),
                 "paydayPushValiditySeconds": _n(settings.payday_push_validity_seconds),
+                "paymentLinkEnabled": {"BOOL": settings.payment_link_enabled},
             },
         )
 

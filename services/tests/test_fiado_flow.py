@@ -15,7 +15,7 @@ from fiado.application.ports import PaymentGatewayError, PaymentSource
 from fiado.application.receive_pey_webhook import WebhookStatus
 from fiado.application.summary import Summaries
 from fiado.application.verify_payment import VerifyPeyPayment
-from fiado.domain.charges import ChargeStatus
+from fiado.domain.charges import PAYMENT_GRACE_SECONDS, ChargeStatus
 from fiado.domain.debts import DebtStatus
 from fiado.domain.errors import Conflict, Forbidden, NotFound, ValidationError
 from fiado.domain.roles import Actor, Role
@@ -457,6 +457,29 @@ def test_link_sin_direccion_del_sitio_no_esta_disponible(world: World) -> None:
 
     assert error.value.code == "CHANNEL_UNAVAILABLE"
     assert world.statuses(debts) == [DebtStatus.OPEN]
+
+
+def test_link_apagado_por_el_dueno_no_esta_disponible(world: World) -> None:
+    _, debts = world.customer_with_debts(5_000)
+    world.charges._settings = replace(world.charges._settings, payment_link_enabled=lambda: False)
+
+    with pytest.raises(Conflict) as error:
+        world.charge(debts, "LINK")
+
+    assert error.value.code == "CHANNEL_UNAVAILABLE"
+    assert world.statuses(debts) == [DebtStatus.OPEN]
+    assert world.charge(debts, "QR").channel.value == "QR", "los otros canales siguen"
+
+
+def test_el_barrido_del_proceso_suelta_todo_lo_vencido_en_lotes(world: World) -> None:
+    _, debts = world.customer_with_debts(*([1_000] * 30))
+    charges = [world.charge([debt]) for debt in debts]
+    assert world.charges.sweep_all_expired() == 0
+
+    world.now = max(charge.valid_until for charge in charges) + PAYMENT_GRACE_SECONDS + 1
+    assert world.charges.sweep_all_expired(max_batches=1) == 25, "un lote por vuelta"
+    assert world.charges.sweep_all_expired() == 5
+    assert world.charges.sweep_all_expired() == 0
 
 
 # --- Deudas y roles ----------------------------------------------------------------

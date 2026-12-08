@@ -447,6 +447,7 @@ def test_hoy_cobran_muestra_a_quien_le_toca_con_saldo_y_su_estado(town: Town) ->
     town.paydays.run()
     sent = town.paydays.today().entries[1]
     assert sent.status is TodayStatus.SENT and sent.charge.amount_cents == 20_000
+    assert (sent.attempts, sent.sent_at, sent.paid_at) == (1, sent.charge.created_at, None)
 
     town.at(FRIDAY, 11)
     waiting = town.paydays.today().entries[1]
@@ -480,4 +481,6 @@ def test_mandar_el_cobro_ahora_no_cuenta_como_intento_automatico(town: Town) -> 
     again = town.paydays.push_now(EMPLOYEE, lupita.id)
     assert again.id != charge.id
     town.pay(again)
-    assert town.paydays.today().entries[0].status is TodayStatus.PAID
+    paid = town.paydays.today().entries[0]
+    assert paid.status is TodayStatus.PAID
+    assert (paid.attempts, paid.paid_at) == (0, town.world.now)

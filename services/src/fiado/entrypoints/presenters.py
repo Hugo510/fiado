@@ -66,6 +66,9 @@ def today_entry(item: TodayEntry, actor: Actor) -> dict[str, Any]:
         "customer": customer(item.customer, actor),
         "status": item.status.value,
         "scheduledHour": item.scheduled_hour,
+        "attempts": item.attempts,
+        "sentAt": item.sent_at,
+        "paidAt": item.paid_at,
         "charge": charge(item.charge) if item.charge else None,
     }
 
@@ -191,6 +194,7 @@ def settings(item: StoreSettings) -> dict[str, Any]:
         "paydayHour": item.payday_hour,
         "paydayRetryHour": item.payday_retry_hour,
         "paydayPushValiditySeconds": item.payday_push_validity_seconds,
+        "paymentLinkEnabled": item.payment_link_enabled,
     }
 
 
