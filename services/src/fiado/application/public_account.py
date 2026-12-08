@@ -96,8 +96,9 @@ class PublicAccess:
 
     def account(self, token: object) -> PublicAccount:
         customer, settings = self._enter(token)
-        # Un cobro vencido suelta lo que apartó antes de decir cuánto se puede pagar.
-        if self._charges().sweep_expired():
+        # Un cobro vencido de este cliente suelta lo que apartó antes de decir
+        # cuánto se puede pagar. Los cobros de otros clientes no se tocan aquí.
+        if self._charges().expire_due_of(customer.id):
             customer = self._ledger.get_customer(customer.id) or customer
         page = self._ledger.list_customer_receipts(customer.id, limit=RECENT_RECEIPTS)
         return PublicAccount(

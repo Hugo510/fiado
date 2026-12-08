@@ -387,3 +387,36 @@ def test_el_enlace_de_un_cliente_que_no_existe(shop: Shop) -> None:
         with pytest.raises(DomainError) as caught:
             call("noexiste")
         assert caught.value.code == "CUSTOMER_NOT_FOUND"
+
+
+# --- Mi cuenta no barre el negocio ---------------------------------------------------
+
+
+def test_mi_cuenta_solo_vence_los_cobros_de_ese_cliente(shop: Shop) -> None:
+    lupita = shop.customer("Lupita Ficticia", "5555550101", 4_500)
+    ramon = shop.customer("Ramón Ficticio", "5555550102", 3_000)
+    world = shop.world
+    hers = world.charges.create(EMPLOYEE, customer_id=lupita.id, amount_cents=4_500, channel="QR")
+    his = world.charges.create(EMPLOYEE, customer_id=ramon.id, amount_cents=3_000, channel="QR")
+    token = shop.links.share(lupita.id).token
+    world.now += 3_600  # los dos cobros ya vencieron
+
+    account = shop.public.account(token)
+
+    assert account.customer.available_cents == 4_500, "lo suyo quedó libre"
+    assert shop.ledger.charges[hers.id].status.value == "EXPIRED"
+    assert shop.ledger.charges[his.id].status.value == "PENDING", "el de otro cliente no se toca"
+    assert shop.ledger.customers[ramon.id].reserved_cents == 3_000
+
+
+def test_pagar_desde_mi_cuenta_tampoco_vence_cobros_ajenos(shop: Shop) -> None:
+    lupita = shop.customer("Lupita Ficticia", "5555550101", 4_500)
+    ramon = shop.customer("Ramón Ficticio", "5555550102", 3_000)
+    world = shop.world
+    his = world.charges.create(EMPLOYEE, customer_id=ramon.id, amount_cents=3_000, channel="QR")
+    token = shop.links.share(lupita.id).token
+    world.now += 3_600
+
+    shop.public.pay(token, channel="QR", everything=True)
+
+    assert shop.ledger.charges[his.id].status.value == "PENDING"

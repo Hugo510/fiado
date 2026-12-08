@@ -163,7 +163,8 @@ class Charges:
                 return in_course
             raise CustomerChargePending(in_course)
 
-        self.sweep_expired()
+        # Ruta pública: solo se sueltan los cobros vencidos de este cliente.
+        self.expire_due_of(customer_id)
         before_new()
 
         def split() -> tuple[Customer, Sequence[Debt], Split]:
@@ -337,6 +338,21 @@ class Charges:
             valid_until_at_most=now - PAYMENT_GRACE_SECONDS - 1, limit=SWEEP_BATCH
         )
         expired = [self._expire_if_due(charge) for charge in due]
+        return sum(1 for charge in expired if charge.status is ChargeStatus.EXPIRED)
+
+    def expire_due_of(self, customer_id: str) -> int:
+        """Suelta solo los cobros vencidos de un cliente. Es lo que usan las rutas públicas.
+
+        Quien entra con su enlace nunca cambia cobros de otros clientes. Si el
+        cliente no tiene nada apartado no hay nada que soltar y no se lee nada.
+        Devuelve cuántos cobros venció.
+        """
+        customer = self._ledger.get_customer(customer_id)
+        if customer is None or customer.reserved_cents <= 0:
+            return 0
+        now = self._clock()
+        due = self._ledger.list_pending_charges(valid_until_at_most=now - PAYMENT_GRACE_SECONDS - 1)
+        expired = [self._expire_if_due(c) for c in due if c.customer_id == customer_id]
         return sum(1 for charge in expired if charge.status is ChargeStatus.EXPIRED)
 
     def _existing(self, idempotency_key: str) -> Charge | None:
