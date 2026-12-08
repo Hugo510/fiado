@@ -15,7 +15,14 @@ from aws_lambda_powertools import Logger
 from aws_lambda_powertools.event_handler import APIGatewayHttpResolver, Response, content_types
 
 from fiado.application.ports import PaymentGatewayError
-from fiado.domain.errors import Conflict, DomainError, Forbidden, NotFound, ValidationError
+from fiado.domain.errors import (
+    Conflict,
+    DomainError,
+    Forbidden,
+    NotFound,
+    TooManyRequests,
+    ValidationError,
+)
 from fiado.domain.receipts import Receipt
 from fiado.domain.roles import Actor, Role
 from fiado.entrypoints import bootstrap, presenters
@@ -25,7 +32,13 @@ logger = Logger(service="fiado-api")
 app = APIGatewayHttpResolver()
 
 IDEMPOTENCY_HEADER = "idempotency-key"
-_STATUS_BY_ERROR = {ValidationError: 400, Forbidden: 403, NotFound: 404, Conflict: 409}
+_STATUS_BY_ERROR = {
+    ValidationError: 400,
+    Forbidden: 403,
+    NotFound: 404,
+    Conflict: 409,
+    TooManyRequests: 429,
+}
 
 
 def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
@@ -118,6 +131,8 @@ def me() -> Response:
                 "name": bootstrap.store_name(),
                 "minPartialCents": settings.min_partial_cents,
                 "paymentLinkEnabled": settings.payment_link_enabled,
+                # La web no adivina si es la tienda de demostración: lo dice el servidor.
+                "demo": bootstrap.demo_mode(),
             },
         }
     )
@@ -468,4 +483,16 @@ def events() -> Response:
             "cursor": found[-1].cursor if found else since,
             "now": server_now,
         }
+    )
+
+
+# --- Tienda de demostración ---------------------------------------------------------
+
+if bootstrap.demo_mode():
+    # Solo el despliegue de demostración carga estas rutas. En cualquier otro, el
+    # paquete `fiado.demo` no se importa (y se negaría a cargarse).
+    from fiado.demo import routes as demo_routes
+
+    demo_routes.register_api(
+        app, logger=logger, json=_json, current_actor=current_actor, body=_body
     )

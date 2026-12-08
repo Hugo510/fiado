@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 
 from fiado.application.ports import (
     Delivery,
+    DemoSourceNotAllowed,
     ExceptionNote,
     ExceptionReason,
     InboxResult,
@@ -60,7 +61,9 @@ class RecordPeyPayments:
         new_folio: Callable[[], str],
         api_key_id: Callable[[], str | None] = lambda: None,
         telemetry: Telemetry | None = None,
+        demo_mode: bool = False,
     ) -> None:
+        self._demo_mode = demo_mode
         self._telemetry = telemetry or NoTelemetry()
         self._inbox = inbox
         self._ledger = ledger
@@ -77,6 +80,7 @@ class RecordPeyPayments:
         source: PaymentSource,
         delivery: Delivery | None = None,
     ) -> InboxResult:
+        self._require_demo(source, payments)
         if delivery is None and not payments:
             return InboxResult()
         # Un mismo transactionId repetido en la entrada cuenta una sola vez.
@@ -97,6 +101,15 @@ class RecordPeyPayments:
             duplicates += result.duplicates
             if not remaining:
                 return InboxResult(recorded=tuple(recorded), duplicates=tuple(duplicates))
+
+    def _require_demo(self, source: PaymentSource, payments: Sequence[PaymentNotification]) -> None:
+        """Un pago de demostración solo existe en la tienda de demostración, y solo
+        por el camino de demostración: ni el webhook ni la conciliación lo traen."""
+        simulated = any(payment.demo for payment in payments)
+        if (source is PaymentSource.DEMO or simulated) and not self._demo_mode:
+            raise DemoSourceNotAllowed("Este despliegue no registra pagos de demostración")
+        if payments and (source is PaymentSource.DEMO) != all(p.demo for p in payments):
+            raise DemoSourceNotAllowed("Un pago simulado y uno real no llegan por el mismo camino")
 
     def record_malformed(self, delivery: Delivery, detail: str) -> InboxResult:
         """Guarda una entrega firmada que no se pudo interpretar y abre su excepción.
@@ -213,6 +226,8 @@ class RecordPeyPayments:
         )
         if payment is None:
             raise Conflict("Este caso no se puede volver a aplicar.", "NOT_RETRYABLE")
+        if payment.demo and not self._demo_mode:
+            raise DemoSourceNotAllowed("Este despliegue no registra pagos de demostración")
         for _ in range(MAX_ATTEMPTS):
             now = self._clock()
             try:
@@ -336,6 +351,7 @@ class RecordPeyPayments:
             charge_id=charge.id,
             charged_by=charge.created_by if counter else None,
             charged_by_label=charge.created_by_label if counter else None,
+            demo=payment.demo,
         )
         settlement = Settlement(
             charge=charge,

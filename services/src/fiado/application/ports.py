@@ -29,6 +29,12 @@ class SignatureVerifier(Protocol):
 class PaymentSource(StrEnum):
     WEBHOOK = "WEBHOOK"
     RECONCILIATION = "RECONCILIATION"
+    DEMO = "DEMO"
+    """Pago simulado de la tienda de demostración. No existe en ningún otro despliegue."""
+
+
+class DemoSourceNotAllowed(RuntimeError):
+    """Se intentó registrar un pago de demostración fuera de la tienda de demostración."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,6 +338,8 @@ class PaymentRecord:
     folio: str | None = None
     origin: str | None = None
     late: bool = False
+    demo: bool = False
+    """Pago simulado de la tienda de demostración."""
 
 
 class ExceptionStatus(StrEnum):

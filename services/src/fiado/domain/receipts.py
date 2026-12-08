@@ -66,6 +66,8 @@ class Receipt:
     charged_by: str | None = None
     """Quién de la tienda creó el cobro. Sin valor si lo creó el cliente o el día de pago."""
     charged_by_label: str | None = None
+    demo: bool = False
+    """Pago simulado de la tienda de demostración. Nunca se presenta como confirmado por CoDi."""
 
     def __post_init__(self) -> None:
         if sum(line.cents for line in self.lines) != self.amount_cents:

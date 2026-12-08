@@ -11,6 +11,7 @@ from botocore.exceptions import ClientError
 from fiado.application.ports import (
     PAYMENT_HELD_EVENT,
     Delivery,
+    DemoSourceNotAllowed,
     ExceptionNote,
     InboxResult,
     PaymentSource,
@@ -39,9 +40,11 @@ _CONDITION_FAILED = "ConditionalCheckFailed"
 
 
 class DynamoDbPaymentInbox:
-    def __init__(self, *, client: Any, table_name: str) -> None:
+    def __init__(self, *, client: Any, table_name: str, allow_demo: bool = False) -> None:
         self._client = client
         self._table = table_name
+        # Solo la tienda de demostración construye una bandeja que acepta pagos simulados.
+        self._allow_demo = allow_demo
 
     def record(
         self,
@@ -53,6 +56,8 @@ class DynamoDbPaymentInbox:
         store_id: str,
         delivery_exception: ExceptionNote | None = None,
     ) -> InboxResult:
+        if source is PaymentSource.DEMO and not self._allow_demo:
+            raise DemoSourceNotAllowed("Esta tabla no guarda pagos de demostración")
         pending = list(payments)
         duplicates: list[str] = []
 
@@ -319,6 +324,7 @@ class DynamoDbPaymentInbox:
                         "receiptId": {"S": receipt.id},
                         "origin": {"S": receipt.origin.value},
                         "partial": {"BOOL": receipt.kind is ChargeKind.PARTIAL},
+                        "demo": {"BOOL": receipt.demo},
                         "amountCents": {"N": str(amount)},
                         "createdAt": {"N": str(received_at)},
                         TTL_ATTRIBUTE: {"N": str(received_at + EVENT_RETENTION_SECONDS)},

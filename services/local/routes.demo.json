@@ -1,0 +1,5 @@
+{
+  "POST /api/charges/{id}/simulate-payment": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "POST /api/demo/reset": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "POST /public/charges/{id}/simulate": { "handler": "fiado.entrypoints.public.handler", "auth": false }
+}

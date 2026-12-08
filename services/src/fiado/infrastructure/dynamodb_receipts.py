@@ -70,6 +70,8 @@ def receipt_item(store_key: dict[str, str], receipt: Receipt) -> dict[str, Any]:
         item["chargedBy"] = {"S": receipt.charged_by}
     if receipt.charged_by_label:
         item["chargedByLabel"] = {"S": receipt.charged_by_label}
+    if receipt.demo:
+        item["demo"] = {"BOOL": True}
     return item
 
 
@@ -107,4 +109,5 @@ def receipt_from_item(item: dict[str, Any]) -> Receipt:
         tracking_key=item.get("trackingKey"),
         charged_by=item.get("chargedBy"),
         charged_by_label=item.get("chargedByLabel"),
+        demo=bool(item.get("demo", False)),
     )

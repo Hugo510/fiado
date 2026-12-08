@@ -98,7 +98,7 @@ def test_el_cliente_ve_solo_lo_suyo(shop: Shop) -> None:
     account = shop.public.account(shop.links.share(lupita.id).token)
     view = presenters.public_account(account)
 
-    assert view["store"] == {"name": "Abarrotes Ficticios"}
+    assert view["store"] == {"name": "Abarrotes Ficticios", "demo": False}
     assert view["customer"] == {
         "firstName": "Lupita",
         "phoneLast4": "0101",
@@ -329,6 +329,7 @@ def test_la_comprobacion_publica_devuelve_solo_lo_minimo(shop: Shop) -> None:
         "customerFirstName": "Lupita",
         "channel": "QR",
         "late": False,
+        "demo": False,
     }
 
 

@@ -19,10 +19,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from fiado.demo_mode import demo_mode_enabled
 from fiado_local.env import load_env, require_local
 from fiado_local.identity import DevIdentity
 
 ROUTES_PATH = Path(__file__).resolve().parents[1] / "routes.json"
+DEMO_ROUTES_PATH = ROUTES_PATH.with_name("routes.demo.json")
 DEFAULT_PORT = 8787
 MAX_REQUEST_BYTES = 10 * 1024 * 1024  # el mismo tope que API Gateway
 _CORS = {
@@ -34,7 +36,11 @@ _CORS = {
 
 
 def load_routes() -> dict[str, dict[str, Any]]:
-    return json.loads(ROUTES_PATH.read_text(encoding="utf-8"))
+    """Las rutas del despliegue normal; con `DEMO_MODE`, además las de demostración."""
+    routes = json.loads(ROUTES_PATH.read_text(encoding="utf-8"))
+    if demo_mode_enabled():
+        routes |= json.loads(DEMO_ROUTES_PATH.read_text(encoding="utf-8"))
+    return routes
 
 
 def match_route(

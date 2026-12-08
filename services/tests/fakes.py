@@ -17,6 +17,7 @@ from fiado.application.ports import (
     PAYMENT_HELD_EVENT,
     CounterEvent,
     Delivery,
+    DemoSourceNotAllowed,
     ExceptionNote,
     ExceptionRecord,
     ExceptionStatus,
@@ -498,6 +499,7 @@ class InMemoryLedger:
                 receipt_id=receipt.id,
                 origin=receipt.origin.value,
                 partial=receipt.kind is ChargeKind.PARTIAL,
+                demo=receipt.demo,
             )
         )
 
@@ -517,8 +519,9 @@ def iso(moment: int) -> str:
 class InMemoryPaymentInbox:
     """Misma semántica que el adaptador de DynamoDB, en memoria."""
 
-    def __init__(self, ledger: InMemoryLedger | None = None) -> None:
+    def __init__(self, ledger: InMemoryLedger | None = None, *, allow_demo: bool = False) -> None:
         self.ledger = ledger or InMemoryLedger()
+        self.allow_demo = allow_demo
         self.deliveries: dict[str, str] = {}
         self.payments: dict[tuple[str, str], StoredPayment] = {}
         self.sources: dict[str, PaymentSource] = {}
@@ -535,6 +538,8 @@ class InMemoryPaymentInbox:
         store_id: str,
         delivery_exception: ExceptionNote | None = None,
     ) -> InboxResult:
+        if source is PaymentSource.DEMO and not self.allow_demo:
+            raise DemoSourceNotAllowed("Esta tabla no guarda pagos de demostración")
         if delivery is not None and delivery.id in self.deliveries:
             return InboxResult(duplicate_delivery=True)
         new = [p for p in payments if (p.store_id, p.payment.transaction_id) not in self.payments]

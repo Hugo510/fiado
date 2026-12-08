@@ -155,6 +155,17 @@ class PublicAccess:
         self._limiter.hit(customer.id, CHARGE_CHECKS)
         return OwnCharge(self._charges().verify(charge_id), customer.phone[-4:])
 
+    def act_on_own_charge(
+        self, token: object, charge_id: str, action: Callable[[str], Charge]
+    ) -> OwnCharge:
+        """Una acción sobre uno de sus cobros que cuenta como crear un cobro: exige
+        el mismo enlace firmado y los mismos límites de uso."""
+        customer, _ = self._enter(token)
+        self._own(customer, charge_id)
+        self._limiter.hit(customer.id, NEW_CHARGES)
+        self._limiter.hit(customer.id, NEW_CHARGES_PER_DAY)
+        return OwnCharge(action(charge_id), customer.phone[-4:])
+
     def cancel_charge(self, token: object, charge_id: str) -> OwnCharge:
         """Cancela el cobro que el cliente creó. Los de la tienda los cancela la tienda."""
         customer, _ = self._enter(token)
