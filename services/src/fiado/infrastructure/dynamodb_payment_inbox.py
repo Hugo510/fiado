@@ -1,5 +1,7 @@
 """Registro de entregas de webhook y pagos en la tabla única de DynamoDB."""
 
+import base64
+import binascii
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -28,6 +30,8 @@ OPEN_EXCEPTIONS_INDEX_KEY = "EXCOPEN"
 TTL_ATTRIBUTE = "expiresAt"
 DELIVERY_RETENTION_SECONDS = 30 * 24 * 60 * 60
 EVENT_RETENTION_SECONDS = 24 * 60 * 60
+APPLIED_ON_RETRY_NOTE = "Aplicado al reintentar."
+"""Con esta nota se cierra el caso de un pago que se aplicó desde «Por revisar»."""
 _NOT_EXISTS = "attribute_not_exists(PK)"
 _CONDITION_FAILED = "ConditionalCheckFailed"
 
@@ -118,6 +122,69 @@ class DynamoDbPaymentInbox:
             recorded=tuple(item.payment.transaction_id for item in pending),
             duplicates=tuple(duplicates),
         )
+
+    def apply_held(self, stored: StoredPayment, *, exception_id: str, by: str, at: int) -> None:
+        settlement = stored.settlement
+        sort_key = exception_sort_key(exception_id)
+        if settlement is None or sort_key is None:
+            raise SettlementConflict()
+        key = {"S": f"STORE#{stored.store_id}"}
+        receipt = settlement.receipt
+        names = {"#s": "status"}
+        ops: list[dict[str, Any]] = [
+            {
+                "Update": {
+                    "TableName": self._table,
+                    "Key": {"PK": key, "SK": {"S": f"PAY#{stored.payment.transaction_id}"}},
+                    "UpdateExpression": (
+                        "SET settled = :yes, paidAt = :at, receiptId = :rc, folio = :folio, "
+                        "chargeId = :charge, customerId = :customer, customerName = :name "
+                        "REMOVE exceptionReason"
+                    ),
+                    # El pago existe y sigue sin aplicar: nunca se aplica dos veces.
+                    "ConditionExpression": "settled = :no",
+                    "ExpressionAttributeValues": {
+                        ":yes": {"BOOL": True},
+                        ":no": {"BOOL": False},
+                        ":at": {"N": str(settlement.paid_at)},
+                        ":rc": {"S": receipt.id},
+                        ":folio": {"S": receipt.folio},
+                        ":charge": {"S": settlement.charge.id},
+                        ":customer": {"S": settlement.charge.customer_id},
+                        ":name": {"S": settlement.customer_name},
+                    },
+                }
+            },
+            {
+                "Update": {
+                    "TableName": self._table,
+                    "Key": {"PK": key, "SK": {"S": sort_key}},
+                    "UpdateExpression": (
+                        "SET #s = :to, resolvedAt = :at, resolvedBy = :by, resolutionNote = :note "
+                        "REMOVE GSI1PK, GSI1SK"
+                    ),
+                    "ConditionExpression": "#s = :from",
+                    "ExpressionAttributeNames": names,
+                    "ExpressionAttributeValues": {
+                        ":to": {"S": "RESOLVED"},
+                        ":from": {"S": "OPEN"},
+                        ":at": {"N": str(at)},
+                        ":by": {"S": by},
+                        ":note": {"S": f"{APPLIED_ON_RETRY_NOTE} Comprobante {receipt.folio}."},
+                    },
+                }
+            },
+            *self._settlement_ops(stored, settlement, at),
+        ]
+        try:
+            self._client.transact_write_items(TransactItems=ops)
+        except ClientError as error:
+            codes = _cancellation_codes(error)
+            if _CONDITION_FAILED in codes and all(
+                code in (_CONDITION_FAILED, "None") for code in codes
+            ):
+                raise SettlementConflict() from error
+            raise
 
     def _settlement_ops(
         self, stored: StoredPayment, settlement: Settlement, received_at: int
@@ -333,6 +400,23 @@ class DynamoDbPaymentInbox:
         elif stored.exception:
             item["exceptionReason"] = {"S": stored.exception.reason.value}
         return {"TableName": self._table, "Item": item, "ConditionExpression": _NOT_EXISTS}
+
+
+def exception_id_of(sort_key: str) -> str:
+    """La llave trae fecha y sujeto con `#` y `:`; el id público es su base64 para URL."""
+    raw = sort_key.removeprefix("EXC#").encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def exception_sort_key(exception_id: str) -> str | None:
+    if not exception_id or len(exception_id) > 400:
+        return None
+    try:
+        padded = exception_id + "=" * (-len(exception_id) % 4)
+        raw = base64.b64decode(padded, altchars=b"-_", validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    return f"EXC#{raw}" if raw else None
 
 
 def _customer_settle_update(settlement: Settlement) -> str:

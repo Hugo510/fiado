@@ -403,6 +403,7 @@ condicional y, si choca, se genera otro.
 | Firma inválida | 401, no se guarda nada | Ninguna |
 | `storeId` ajeno en la metadata | Se guarda bajo el negocio de la instalación | `STORE_MISMATCH` |
 | Firmado pero ilegible | 200, se guarda la entrega | `MALFORMED_EVENT` |
+| Pago aplicable cuyas notas cambian en los tres intentos de escribirlo | 200, se guarda el pago; ninguna deuda cambia. El dueño lo aplica con «Reintentar aplicar» (`POST /api/exceptions/{id}/retry`), que pasa por la misma decisión y cierra el caso en la misma transacción | `SETTLEMENT_CONFLICT` |
 
 Lo que otro cobro vigente tiene apartado nunca se toca al aplicar un pago
 tardío o adicional. Perdonar una nota no genera comprobante ni cuenta como

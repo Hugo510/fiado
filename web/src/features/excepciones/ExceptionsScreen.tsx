@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { BotonSecundario } from "@/components/ui/botones";
-import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
+import { EmptyState, ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
 import { PastillaEstado } from "@/components/ui/PastillaEstado";
 import { useToast } from "@/components/ui/Toasts";
@@ -30,7 +30,25 @@ function Tray() {
   const toast = useToast();
   const tray = useResource("exceptions", () => api<ExceptionTray>("/api/exceptions"), revision);
   const [resolving, setResolving] = useState<ExceptionCase | null>(null);
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState<{ id: string; error: unknown } | null>(null);
   const data = tray.data;
+
+  /** Vuelve a aplicar un pago que se guardó sin tocar notas. Si se aplica, el caso se cierra solo. */
+  const retry = async (item: ExceptionCase) => {
+    if (retrying) return;
+    setRetrying(item.id);
+    setRetryError(null);
+    try {
+      await api(`/api/exceptions/${encodeURIComponent(item.id)}/retry`, { method: "POST" });
+      toast("Pago aplicado a su cuenta");
+      void tray.reload();
+    } catch (failure) {
+      setRetryError({ id: item.id, error: failure });
+    } finally {
+      setRetrying(null);
+    }
+  };
 
   return (
     <>
@@ -56,6 +74,18 @@ function Tray() {
                   className="grid gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3"
                 >
                   <CaseSummary item={item} />
+                  {item.reason === "SETTLEMENT_CONFLICT" && (
+                    <>
+                      <BotonSecundario
+                        onClick={() => void retry(item)}
+                        busy={retrying === item.id}
+                        aria-label={`Reintentar aplicar el pago, ${relativeDay(item.createdAt)}`}
+                      >
+                        Reintentar aplicar
+                      </BotonSecundario>
+                      {retryError?.id === item.id && <ErrorNote error={retryError.error} />}
+                    </>
+                  )}
                   <BotonSecundario
                     onClick={() => setResolving(item)}
                     aria-label={`Resolver: ${reasonText(item.reason).title}, ${relativeDay(item.createdAt)}`}

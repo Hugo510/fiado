@@ -27,6 +27,7 @@
   "GET /api/summary": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/exceptions": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "POST /api/exceptions/{id}/resolve": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "POST /api/exceptions/{id}/retry": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/events": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /public/account": { "handler": "fiado.entrypoints.public.handler", "auth": false },
   "POST /public/charges": { "handler": "fiado.entrypoints.public.handler", "auth": false },

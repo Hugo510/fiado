@@ -19,7 +19,7 @@ from fiado.entrypoints import bootstrap
 from fiado.entrypoints import payday as payday_lambda
 from fiado.infrastructure.pey_simulator import SimulatedPeyGateway
 from fiado_local.payday import parse_moment
-from tests.e2e.test_fiado_api import OWNER, Api, _items, api, emit  # noqa: F401
+from tests.e2e.test_fiado_api import EMPLOYEE, OWNER, Api, _items, api, emit  # noqa: F401
 from tests.e2e.test_mi_cuenta_api import _link
 
 pytestmark = pytest.mark.integration
@@ -336,6 +336,11 @@ def test_los_casos_abiertos_se_cuentan_por_su_indice_y_el_proceso_mide_los_viejo
     assert _run()["stale_exceptions"] == 1
 
     [case] = api.get("/api/exceptions", OWNER)[1]["open"]
+    # «Reintentar aplicar» es solo para pagos guardados por un choque, y solo del dueño.
+    status, body = api.post(f"/api/exceptions/{case['id']}/retry", {}, OWNER)
+    assert (status, body["code"]) == (409, "NOT_RETRYABLE")
+    status, _ = api.post(f"/api/exceptions/{case['id']}/retry", {}, EMPLOYEE)
+    assert status == 403
     status, _ = api.post(f"/api/exceptions/{case['id']}/resolve", {"note": "Revisado"}, OWNER)
     assert status == 200
     # Resuelto, sale del índice de casos abiertos.

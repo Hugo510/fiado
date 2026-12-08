@@ -11,7 +11,7 @@ import pytest
 
 from fiado.application.charges import Charges, ChargeSettings
 from fiado.application.customers import Customers
-from fiado.application.ports import PaymentSource, PushCharge, QrCharge
+from fiado.application.ports import PaymentSource, PushCharge, QrCharge, SettlementConflict
 from fiado.application.record_payments import RecordPeyPayments
 from fiado.domain.charges import Allocation, ChargeStatus
 from fiado.domain.debts import DebtStatus
@@ -516,3 +516,58 @@ def test_una_nota_con_cobro_en_curso_o_con_pagos_no_se_cancela_en_la_tabla(shop:
         with pytest.raises(Conflict):
             shop.ledger.cancel_debt(stale, at=shop.now)
     assert shop.state(customer) == (11_000, 1_000)
+
+
+# --- Pago guardado por un choque repetido y «reintentar aplicar» ---------------------
+
+
+class _ConflictingInbox:
+    """El inbox real, pero toda escritura que salda choca mientras `conflicting`."""
+
+    def __init__(self, real: DynamoDbPaymentInbox) -> None:
+        self.real, self.conflicting = real, True
+
+    def record(self, *, payments, **rest):
+        if self.conflicting and any(stored.settlement for stored in payments):
+            raise SettlementConflict()
+        return self.real.record(payments=payments, **rest)
+
+    def apply_held(self, stored, **rest):
+        return self.real.apply_held(stored, **rest)
+
+
+def test_pago_que_choca_siempre_se_guarda_y_luego_se_aplica_una_sola_vez(shop: Shop) -> None:
+    customer, debts = shop.customer(8_000, 12_000)
+    charge = shop.partial(customer, 10_000)
+    inbox = _ConflictingInbox(shop.recorder._inbox)
+    shop.recorder._inbox = inbox
+
+    result = shop.pay(charge, "tx-ficticia-choque")
+
+    assert result.recorded == ("tx-ficticia-choque",)
+    payment = shop.raw("PAY#tx-ficticia-choque")
+    assert payment["settled"] == {"BOOL": False}
+    assert payment["exceptionReason"] == {"S": "SETTLEMENT_CONFLICT"}
+    (case,) = shop.ledger.list_exceptions()
+    assert (case.reason, case.amount_cents, case.is_open) == ("SETTLEMENT_CONFLICT", 10_000, True)
+    assert shop.ledger.count_open_exceptions() == 1
+    assert shop.state(customer) == (20_000, 10_000), "ninguna nota cambió"
+    shop.check()
+
+    inbox.conflicting = False
+    outcomes = _together(
+        lambda: shop.recorder.retry_held(OWNER, case.id),
+        lambda: shop.recorder.retry_held(OWNER, case.id),
+    )
+
+    assert sum(1 for outcome in outcomes if outcome is None) == 1, "dos toques, una aplicación"
+    assert shop.state(customer) == (10_000, 0)
+    assert shop.debt(debts[0]).status is DebtStatus.PAID
+    assert shop.ledger.get_charge(charge.id).status is ChargeStatus.PAID
+    page = shop.ledger.list_customer_receipts(customer.id, limit=5)
+    assert [receipt.amount_cents for receipt in page.receipts] == [10_000]
+    payment = shop.raw("PAY#tx-ficticia-choque")
+    assert payment["settled"] == {"BOOL": True} and "exceptionReason" not in payment
+    (closed,) = shop.ledger.list_exceptions()
+    assert not closed.is_open and page.receipts[0].folio in closed.resolution_note
+    assert shop.ledger.count_open_exceptions() == 0

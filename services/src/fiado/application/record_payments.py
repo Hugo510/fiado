@@ -30,9 +30,10 @@ from fiado.application.telemetry import (
 )
 from fiado.domain.charges import Allocation, Charge, ChargeKind
 from fiado.domain.customers import Customer
-from fiado.domain.errors import Conflict
+from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.payments import Channel, PaymentNotification
 from fiado.domain.receipts import AppliedAs, Receipt, ReceiptLine
+from fiado.domain.roles import Actor
 from fiado.domain.settlement import (
     ApplyToBalance,
     BalanceApplication,
@@ -122,7 +123,7 @@ class RecordPeyPayments:
         delivery: Delivery | None,
     ) -> tuple[InboxResult, list[PaymentNotification]]:
         """Escribe los pagos que caben en una transacción y devuelve los que faltan."""
-        for attempt in range(MAX_ATTEMPTS):
+        for _ in range(MAX_ATTEMPTS):
             now = self._clock()
             try:
                 batch, rest = self._decide_batch(payments, now)
@@ -138,9 +139,101 @@ class RecordPeyPayments:
             except SettlementConflict:
                 # Algo cambió entre la lectura y la escritura. Se vuelve a leer
                 # y a decidir: el pago puede ser ahora adicional o repetido.
-                if attempt == MAX_ATTEMPTS - 1:
-                    raise
-        raise AssertionError("inalcanzable")  # pragma: no cover
+                continue
+        return self._record_first_or_hold(payments, source, delivery)
+
+    def _record_first_or_hold(
+        self,
+        payments: Sequence[PaymentNotification],
+        source: PaymentSource,
+        delivery: Delivery | None,
+    ) -> tuple[InboxResult, list[PaymentNotification]]:
+        """Se agotaron las vueltas: el dinero ya llegó y el pago no se puede perder.
+
+        Si el lote traía varios pagos, el primero se intenta una vez solo, por
+        si el choque era de otro. Si aun así choca, se guarda sin tocar notas y
+        va a «Por revisar» con `SETTLEMENT_CONFLICT`, desde donde el dueño
+        puede reintentar aplicarlo. Los demás siguen su camino normal.
+        """
+        first, rest = payments[0], list(payments[1:])
+        last_delivery = None if rest else delivery
+        now = self._clock()
+        if rest:
+            try:
+                batch = [self._decide(first, now)]
+                result = self._inbox.record(
+                    delivery=last_delivery,
+                    payments=batch,
+                    source=source,
+                    received_at=now,
+                    store_id=self._store_id,
+                )
+                self._measure(batch, result)
+                return result, rest
+            except SettlementConflict:
+                pass
+        charge = self._locate(first)
+        note = ExceptionNote(
+            ExceptionReason.SETTLEMENT_CONFLICT,
+            f"Las notas del cliente cambiaron en los {MAX_ATTEMPTS} intentos de aplicar el pago",
+            charge.id if charge else first.charge_id,
+        )
+        held = [StoredPayment(self._store_id, first, exception=note)]
+        # Sin `settlement` la escritura solo depende de que el pago sea nuevo.
+        result = self._inbox.record(
+            delivery=last_delivery,
+            payments=held,
+            source=source,
+            received_at=now,
+            store_id=self._store_id,
+        )
+        self._measure(held, result)
+        return result, rest
+
+    def retry_held(self, actor: Actor, exception_id: str) -> None:
+        """«Reintentar aplicar»: vuelve a decidir un pago guardado por `SETTLEMENT_CONFLICT`.
+
+        Pasa por la misma decisión que un pago recién llegado. Si ahora sí se
+        puede aplicar, salda, nace su comprobante y el caso se cierra, todo en
+        una transacción. Si ya no se puede (por ejemplo, el cliente ya no debe
+        tanto), el caso sigue abierto y el dueño lo resuelve con su nota.
+        """
+        actor.require_owner()
+        record = self._ledger.get_exception(exception_id)
+        if record is None:
+            raise NotFound("No encontramos ese caso.", "EXCEPTION_NOT_FOUND")
+        if not record.is_open:
+            raise Conflict("Ese caso ya estaba resuelto.", "EXCEPTION_NOT_OPEN")
+        retryable = record.reason == ExceptionReason.SETTLEMENT_CONFLICT.value
+        payment = (
+            self._ledger.get_payment(record.transaction_id)
+            if retryable and record.transaction_id
+            else None
+        )
+        if payment is None:
+            raise Conflict("Este caso no se puede volver a aplicar.", "NOT_RETRYABLE")
+        for _ in range(MAX_ATTEMPTS):
+            now = self._clock()
+            try:
+                stored = self._decide(payment, now)
+                if stored.settlement is None:
+                    raise Conflict(
+                        "El pago ya no se puede aplicar solo a las notas del cliente. "
+                        "Revísalo con tu cliente y cierra el caso con una nota.",
+                        "CANNOT_APPLY",
+                    )
+                self._inbox.apply_held(stored, exception_id=record.id, by=actor.user_id, at=now)
+            except SettlementConflict:
+                continue
+            receipt = stored.settlement.receipt
+            self._telemetry.count(PAYMENT_SETTLED, origin=receipt.origin.value)
+            if receipt.applied_as is AppliedAs.LATE:
+                self._telemetry.count(LATE_PAYMENT_APPLIED)
+            return
+        raise Conflict(
+            "Las notas de este cliente siguen cambiando. Intenta de nuevo en un momento.",
+            "STILL_CONFLICT",
+        )
 
     def _measure(self, batch: Sequence[StoredPayment], result: InboxResult) -> None:
         """Cuenta solo los pagos que esta escritura registró: un repetido no cuenta."""

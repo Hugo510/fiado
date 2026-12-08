@@ -4,8 +4,6 @@ Todo vive bajo `STORE#<storeId>`. Los cambios que tocan más de un registro van
 en una transacción con condiciones, de modo que nada cambia de estado dos veces.
 """
 
-import base64
-import binascii
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -40,13 +38,15 @@ from fiado.domain.payday import (
     RunResult,
     decode_payday,
 )
-from fiado.domain.payments import Channel
+from fiado.domain.payments import Channel, PaymentNotification
 from fiado.domain.receipts import Receipt
 from fiado.domain.settings import StoreSettings
 from fiado.infrastructure.dynamodb_payment_inbox import (
     OPEN_EXCEPTIONS_INDEX_KEY,
     TTL_ATTRIBUTE,
     _cancellation_codes,
+    exception_id_of,
+    exception_sort_key,
 )
 from fiado.infrastructure.dynamodb_receipts import (
     FOLIO_PREFIX,
@@ -789,12 +789,28 @@ class DynamoDbLedger:
         return [_exception(item) for item in self._query_prefix("EXC#")]
 
     def get_exception(self, exception_id: str) -> ExceptionRecord | None:
-        sort_key = _exception_sort_key(exception_id)
+        sort_key = exception_sort_key(exception_id)
         item = self._get(sort_key) if sort_key else None
         return _exception(item) if item else None
 
+    def get_payment(self, transaction_id: str) -> PaymentNotification | None:
+        item = self._get(f"PAY#{transaction_id}")
+        if item is None:
+            return None
+        date_paid = item.get("datePaid")
+        return PaymentNotification(
+            transaction_id=item["transactionId"],
+            channel=Channel(item["channel"]),
+            amount_cents=int(item["amountCents"]),
+            pey_reference=item.get("peyReference"),
+            api_key_id=item.get("apiKeyId"),
+            date_paid=int(date_paid) if date_paid is not None else None,
+            num_ref=item.get("numRef"),
+            charge_id=item.get("chargeId"),
+        )
+
     def resolve_exception(self, exception_id: str, *, note: str, by: str, at: int) -> None:
-        sort_key = _exception_sort_key(exception_id)
+        sort_key = exception_sort_key(exception_id)
         if sort_key is None:
             raise NotFound("No encontramos ese caso.", "EXCEPTION_NOT_FOUND")
         try:
@@ -952,28 +968,11 @@ def closed_debt_index_key(debt_id: str, closed_at: int) -> str:
     return f"{CLOSED_DEBT_PREFIX}{_iso(closed_at)}#{debt_id}"
 
 
-def _exception_id(sort_key: str) -> str:
-    """La llave trae fecha y sujeto con `#` y `:`; el id público es su base64 para URL."""
-    raw = sort_key.removeprefix("EXC#").encode("utf-8")
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-
-
-def _exception_sort_key(exception_id: str) -> str | None:
-    if not exception_id or len(exception_id) > 400:
-        return None
-    try:
-        padded = exception_id + "=" * (-len(exception_id) % 4)
-        raw = base64.b64decode(padded, altchars=b"-_", validate=True).decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError, ValueError):
-        return None
-    return f"EXC#{raw}" if raw else None
-
-
 def _exception(item: dict[str, Any]) -> ExceptionRecord:
     amount = item.get("amountCents")
     resolved_at = item.get("resolvedAt")
     return ExceptionRecord(
-        id=_exception_id(item["SK"]),
+        id=exception_id_of(item["SK"]),
         reason=item["reason"],
         detail=item.get("detail", ""),
         status=ExceptionStatus(item.get("status", "OPEN")),

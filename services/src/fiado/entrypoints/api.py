@@ -382,6 +382,15 @@ def resolve_exception(exception_id: str) -> Response:
     return _json({"exception": presenters.exception(resolved)})
 
 
+@app.post("/api/exceptions/<exception_id>/retry")
+def retry_exception(exception_id: str) -> Response:
+    """«Reintentar aplicar» un pago que se guardó sin saldar por un choque. Solo del dueño."""
+    actor = current_actor()
+    bootstrap.payment_recorder().retry_held(actor, exception_id)
+    logger.info("held_payment_applied", extra={"by": actor.user_id})
+    return _json({"applied": True})
+
+
 @app.get("/api/events")
 def events() -> Response:
     """Novedades para el mostrador. Sin `since` no devuelve historia: solo el

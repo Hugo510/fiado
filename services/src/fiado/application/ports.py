@@ -151,6 +151,15 @@ class PaymentInbox(Protocol):
           existía, lanza `SettlementConflict` sin escribir.
         """
 
+    def apply_held(self, stored: StoredPayment, *, exception_id: str, by: str, at: int) -> None:
+        """Aplica un pago que ya estaba guardado sin saldar, con su caso abierto.
+
+        En una sola transacción salda como lo haría `record`, marca el pago
+        como aplicado y cierra el caso. Lanza `SettlementConflict` sin escribir
+        si algo cambió desde que se leyó, si el pago ya estaba aplicado o si el
+        caso ya no está abierto.
+        """
+
 
 @dataclass(frozen=True, slots=True)
 class QrCharge:
@@ -491,6 +500,9 @@ class Ledger(Protocol):
         """Toda la bandeja, de la más antigua a la más reciente."""
 
     def get_exception(self, exception_id: str) -> ExceptionRecord | None: ...
+
+    def get_payment(self, transaction_id: str) -> PaymentNotification | None:
+        """Un pago guardado, tal como llegó, para volver a decidir sobre él."""
 
     def resolve_exception(self, exception_id: str, *, note: str, by: str, at: int) -> None:
         """OPEN -> RESOLVED con la nota de quien la cierra. `Conflict` si ya no está abierta."""

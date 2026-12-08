@@ -35,6 +35,9 @@ class ExceptionReason(StrEnum):
     """La metadata del pago trae un storeId distinto al de la instalación."""
     MALFORMED_EVENT = "MALFORMED_EVENT"
     """Evento con firma válida cuyo contenido no se pudo interpretar."""
+    SETTLEMENT_CONFLICT = "SETTLEMENT_CONFLICT"
+    """El pago era aplicable, pero las notas cambiaron en cada intento de escribirlo.
+    Se guardó sin tocar notas; el dueño puede reintentar aplicarlo."""
 
 
 @dataclass(frozen=True, slots=True)

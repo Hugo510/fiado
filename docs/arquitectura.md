@@ -136,6 +136,7 @@ Todas las rutas bajo `/api` exigen un token de Cognito. La ruta del webhook no l
 | `GET /api/summary?date=` | Corte del día (por rango de llave, en la zona del negocio) | Dueño |
 | `GET /api/exceptions` | Bandeja de excepciones | Dueño |
 | `POST /api/exceptions/{id}/resolve` | Cierra una excepción con nota | Dueño |
+| `POST /api/exceptions/{id}/retry` | Reintenta aplicar un pago guardado por `SETTLEMENT_CONFLICT` | Dueño |
 | `POST /webhooks/pey` | Recibe los avisos de pey | Sin token, firma obligatoria |
 | `PUT /public/payday` | El cliente fija su día de pago y su cobro automático | Sin Cognito: token firmado del enlace |
 | `GET /public/account` | Mi cuenta del cliente | Sin Cognito: token firmado del enlace |

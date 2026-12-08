@@ -302,7 +302,8 @@ export type ExceptionReason =
   | "NO_ACTIVE_CHARGE"
   | "FOREIGN_API_KEY"
   | "STORE_MISMATCH"
-  | "MALFORMED_EVENT";
+  | "MALFORMED_EVENT"
+  | "SETTLEMENT_CONFLICT";
 
 /** Un caso de la bandeja: algo que llegó de pey y no saldó ninguna nota. */
 export interface ExceptionCase {

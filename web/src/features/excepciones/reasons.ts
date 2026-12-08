@@ -31,6 +31,11 @@ const REASONS: Record<string, ReasonText> = {
     title: "Pago de otro negocio",
     explanation: "El pago trae los datos de un negocio distinto.",
   },
+  SETTLEMENT_CONFLICT: {
+    title: "Pago sin aplicar",
+    explanation:
+      "El pago llegó justo cuando las notas del cliente estaban cambiando y no se pudo aplicar. El dinero ya está en tu cuenta y ninguna nota cambió. Toca «Reintentar aplicar» para que se abone a su cuenta.",
+  },
   MALFORMED_EVENT: {
     title: "Aviso que no se pudo leer",
     explanation: "pey envió un aviso con un contenido que Fiado no entiende. No trae monto.",

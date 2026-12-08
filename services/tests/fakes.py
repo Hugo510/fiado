@@ -36,6 +36,7 @@ from fiado.domain.debts import Debt
 from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.invariants import balance_violations
 from fiado.domain.payday import Payday, PayRun, RunResult
+from fiado.domain.payments import PaymentNotification
 from fiado.domain.receipts import FOLIO_ALPHABET, Receipt, new_folio
 from fiado.domain.settings import StoreSettings
 from fiado.infrastructure.webhook_verifier import (
@@ -78,6 +79,7 @@ class InMemoryLedger:
         self.settings: StoreSettings | None = None
         self.hits: dict[tuple[str, str, int], int] = {}
         self.pay_runs: dict[tuple[str, str], PayRun] = {}
+        self.stored_payments: dict[str, PaymentNotification] = {}
         self.link_seen_writes = 0
         self.reads = 0
 
@@ -106,6 +108,9 @@ class InMemoryLedger:
 
     def get_exception(self, exception_id: str) -> ExceptionRecord | None:
         return self.exception_records.get(exception_id)
+
+    def get_payment(self, transaction_id: str) -> PaymentNotification | None:
+        return self.stored_payments.get(transaction_id)
 
     def resolve_exception(self, exception_id: str, *, note: str, by: str, at: int) -> None:
         record = self.exception_records.get(exception_id)
@@ -449,6 +454,7 @@ class InMemoryPaymentInbox:
                 self._open_exception(store_id, f"WH#{delivery.id}", delivery_exception, received_at)
         for stored in new:
             self.payments[(stored.store_id, stored.payment.transaction_id)] = stored
+            self.ledger.stored_payments[stored.payment.transaction_id] = stored.payment
             self.sources[stored.payment.transaction_id] = source
             if stored.exception:
                 self._open_exception(
@@ -463,6 +469,18 @@ class InMemoryPaymentInbox:
             p.payment.transaction_id for p in payments if p.payment.transaction_id not in recorded
         )
         return InboxResult(recorded=recorded, duplicates=duplicates)
+
+    def apply_held(self, stored: StoredPayment, *, exception_id: str, by: str, at: int) -> None:
+        key = (stored.store_id, stored.payment.transaction_id)
+        record = self.ledger.exception_records.get(exception_id)
+        held = self.payments.get(key)
+        if record is None or not record.is_open or held is None or held.settlement is not None:
+            raise SettlementConflict()
+        self.ledger.settle(stored, at)  # todo o nada: si choca no cambia nada
+        self.payments[key] = stored
+        assert stored.settlement is not None
+        note = f"Aplicado al reintentar. Comprobante {stored.settlement.receipt.folio}."
+        self.ledger.resolve_exception(exception_id, note=note, by=by, at=at)
 
     def _open_exception(
         self,
