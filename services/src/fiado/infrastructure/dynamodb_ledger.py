@@ -18,6 +18,7 @@ from fiado.application.ports import (
     ExceptionRecord,
     ExceptionStatus,
     IdempotencyKeyUsed,
+    OutsideClosure,
     ReceiptPage,
 )
 from fiado.domain.charges import (
@@ -35,6 +36,7 @@ from fiado.domain.debts import (
     DisputeReason,
     DisputeResolution,
     ForgiveReason,
+    oldest_open_at,
 )
 from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.ids import id_floor
@@ -79,6 +81,8 @@ _BATCH_GET_SIZE = 100
 # Motivos por los que una transacción no se escribió y vale volver a leer: una
 # condición que ya no se cumple u otra transacción tocando los mismos registros.
 _RETRYABLE_CODES = frozenset({"ConditionalCheckFailed", "TransactionConflict", "None"})
+OLDEST_ATTRIBUTE = "oldestOpenDebtAt"
+OUTSIDE_CLOSURE_PREFIX = "CLOSEOUT#"
 _NOT_EXISTS = "attribute_not_exists(PK)"
 _EXISTS = "attribute_exists(PK)"
 _STATUS = {"#s": "status"}
@@ -439,21 +443,40 @@ class DynamoDbLedger:
             "createdBy": _s(debt.created_by),
             "createdAt": _n(debt.created_at),
         }
-        try:
-            self._transact(
-                {
-                    "Put": {
-                        "TableName": self._table,
-                        "Item": item,
-                        "ConditionExpression": _NOT_EXISTS,
-                    }
-                },
-                self._customer_update(debt.customer_id, balance=debt.amount_cents),
-            )
-        except Conflict:
-            if self.get_customer(debt.customer_id) is not None:
-                raise  # otra escritura tocó al cliente en ese instante: se puede reintentar
-            raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND") from None
+        if debt.created_by_label:
+            item["createdByLabel"] = _s(debt.created_by_label)
+        customer = self.get_customer(debt.customer_id)
+        if customer is None:
+            raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND")
+        # La nota nueva es la más vieja solo si el cliente no tenía otra abierta
+        # (o si el reloj va atrás, en pruebas). Se intenta primero lo que dice la
+        # lectura; si otra escritura lo cambió en ese instante, lo contrario.
+        oldest = customer.oldest_open_debt_at
+        becomes_oldest = oldest is None or debt.created_at < oldest
+        for attempt, as_oldest in enumerate((becomes_oldest, not becomes_oldest)):
+            try:
+                self._transact(
+                    {
+                        "Put": {
+                            "TableName": self._table,
+                            "Item": item,
+                            "ConditionExpression": _NOT_EXISTS,
+                        }
+                    },
+                    self._customer_update(
+                        debt.customer_id,
+                        balance=debt.amount_cents,
+                        **(
+                            {"oldest_if_older": debt.created_at}
+                            if as_oldest
+                            else {"oldest_not_after": debt.created_at}
+                        ),
+                    ),
+                )
+                return
+            except Conflict:
+                if attempt:
+                    raise  # otra escritura tocó al cliente en ese instante: se puede reintentar
 
     def get_debt(self, debt_id: str) -> Debt | None:
         item = self._get(f"DEBT#{debt_id}")
@@ -492,7 +515,12 @@ class DynamoDbLedger:
                     **values,
                 },
             ),
-            self._customer_update(debt.customer_id, balance=-debt.amount_cents, **customer),
+            self._customer_update(
+                debt.customer_id,
+                balance=-debt.amount_cents,
+                **customer,
+                **self._oldest_after_closing(debt),
+            ),
             conflict=Conflict("La nota ya tiene un pago o un cobro en curso.", "DEBT_NOT_OPEN"),
         )
 
@@ -503,8 +531,34 @@ class DynamoDbLedger:
         by: str,
         at: int,
         reason: ForgiveReason = ForgiveReason.FORGIVEN,
+        by_label: str | None = None,
     ) -> None:
         forgiven = debt.remaining_cents
+        outside = []
+        if reason is ForgiveReason.SETTLED_OUTSIDE:
+            # El cierre por fuera deja su renglón con fecha en la llave: el tablero
+            # suma lo cerrado así por rango, sin recorrer notas.
+            closure: dict[str, Any] = {
+                "PK": self._pk,
+                "SK": _s(f"{OUTSIDE_CLOSURE_PREFIX}{_iso(at)}#{debt.id}"),
+                "entity": _s("OutsideClosure"),
+                "debtId": _s(debt.id),
+                "customerId": _s(debt.customer_id),
+                "cents": _n(forgiven),
+                "closedAt": _n(at),
+                "by": _s(by),
+            }
+            if by_label:
+                closure["byLabel"] = _s(by_label)
+            outside.append(
+                {
+                    "Put": {
+                        "TableName": self._table,
+                        "Item": closure,
+                        "ConditionExpression": _NOT_EXISTS,
+                    }
+                }
+            )
         update, condition, values, customer = self._closing_dispute(
             debt, DisputeResolution(reason.value), by=by, at=at
         )
@@ -527,7 +581,13 @@ class DynamoDbLedger:
                     **values,
                 },
             ),
-            self._customer_update(debt.customer_id, balance=-forgiven, **customer),
+            self._customer_update(
+                debt.customer_id,
+                balance=-forgiven,
+                **customer,
+                **self._oldest_after_closing(debt),
+            ),
+            *outside,
             conflict=Conflict(
                 "La nota cambió o tiene un cobro en curso. Vuelve a intentarlo.", "DEBT_CHANGED"
             ),
@@ -612,6 +672,23 @@ class DynamoDbLedger:
             conflict=Conflict("Esta nota ya no está en duda.", "DEBT_NOT_DISPUTED"),
         )
 
+    def _oldest_after_closing(self, debt: Debt) -> dict[str, Any]:
+        """Lo que cerrar esta nota le hace a la fecha de la más vieja del cliente.
+
+        La escritura lleva como condición el saldo leído: si otra nota se anotó o
+        se cerró entre la lectura y la transacción, falla y se reintenta. Solo
+        hay que leer las demás notas cuando la que se cierra es la más vieja.
+        """
+        customer = self.get_customer(debt.customer_id)
+        if customer is None:
+            return {}
+        changes: dict[str, Any] = {"expect_balance": customer.balance_cents}
+        oldest = customer.oldest_open_debt_at
+        if oldest is None or debt.created_at <= oldest:
+            rest = oldest_open_at(self.list_open_debts(debt.customer_id), {debt.id})
+            changes |= {"clear_oldest": True} if rest is None else {"set_oldest": rest}
+        return changes
+
     @staticmethod
     def _closing_dispute(
         debt: Debt, resolution: DisputeResolution, *, by: str | None, at: int
@@ -664,6 +741,8 @@ class DynamoDbLedger:
             "createdAt": _n(charge.created_at),
             "validUntil": _n(charge.valid_until),  # vigencia; no es el TTL
         }
+        if charge.created_by_label:
+            item["createdByLabel"] = _s(charge.created_by_label)
         ops = []
         if idempotency_key:
             ops.append(
@@ -832,6 +911,21 @@ class DynamoDbLedger:
     def list_receipts_issued_between(self, start: int, end: int) -> Sequence[Receipt]:
         low, high = receipt_range(start, end)
         return [receipt_from_item(item) for item in self._query_range(low, high)]
+
+    def list_outside_closures_between(self, start: int, end: int) -> Sequence[OutsideClosure]:
+        low = f"{OUTSIDE_CLOSURE_PREFIX}{_iso(start)}"
+        high = f"{OUTSIDE_CLOSURE_PREFIX}{_iso(end - 1)}#~"
+        return [
+            OutsideClosure(
+                debt_id=item["debtId"],
+                customer_id=item["customerId"],
+                cents=int(item["cents"]),
+                closed_at=int(item["closedAt"]),
+                by=item["by"],
+                by_label=item.get("byLabel"),
+            )
+            for item in self._query_range(low, high)
+        ]
 
     def list_exceptions_created_between(self, start: int, end: int) -> Sequence[ExceptionRecord]:
         low, high = f"EXC#{_iso(start)}", f"EXC#{_iso(end - 1)}#~"
@@ -1064,6 +1158,11 @@ class DynamoDbLedger:
         release_own_charge: bool = False,
         disputed: int = 0,
         disputed_count: int = 0,
+        expect_balance: int | None = None,
+        set_oldest: int | None = None,
+        clear_oldest: bool = False,
+        oldest_if_older: int | None = None,
+        oldest_not_after: int | None = None,
     ) -> dict[str, Any]:
         """Suma al saldo y a lo apartado del cliente, en la misma transacción que sus notas.
 
@@ -1077,12 +1176,35 @@ class DynamoDbLedger:
         if disputed or disputed_count:
             update += ", disputedCents :disputed, disputedCount :disputes"
             values |= {":disputed": _n(disputed), ":disputes": _n(disputed_count)}
+        sets: list[str] = []
+        removes: list[str] = []
         if own_charge:
-            update += f" SET {CUSTOMER_CHARGE_ATTRIBUTE} = :own"
+            sets.append(f"{CUSTOMER_CHARGE_ATTRIBUTE} = :own")
             condition += f" AND attribute_not_exists({CUSTOMER_CHARGE_ATTRIBUTE})"
             values[":own"] = _s(own_charge)
         elif release_own_charge:
-            update += f" REMOVE {CUSTOMER_CHARGE_ATTRIBUTE}"
+            removes.append(CUSTOMER_CHARGE_ATTRIBUTE)
+        if expect_balance is not None:
+            condition += " AND balanceCents = :seenBalance"
+            values[":seenBalance"] = _n(expect_balance)
+        if clear_oldest:
+            removes.append(OLDEST_ATTRIBUTE)
+        elif set_oldest is not None:
+            sets.append(f"{OLDEST_ATTRIBUTE} = :oldest")
+            values[":oldest"] = _n(set_oldest)
+        elif oldest_if_older is not None:
+            sets.append(f"{OLDEST_ATTRIBUTE} = :oldest")
+            condition += (
+                f" AND (attribute_not_exists({OLDEST_ATTRIBUTE}) OR {OLDEST_ATTRIBUTE} > :oldest)"
+            )
+            values[":oldest"] = _n(oldest_if_older)
+        elif oldest_not_after is not None:
+            condition += f" AND {OLDEST_ATTRIBUTE} <= :oldest"
+            values[":oldest"] = _n(oldest_not_after)
+        if sets:
+            update += f" SET {', '.join(sets)}"
+        if removes:
+            update += f" REMOVE {', '.join(removes)}"
         return {
             "Update": {
                 "TableName": self._table,
@@ -1138,6 +1260,8 @@ def _customer(item: dict[str, Any]) -> Customer:
         reserved_cents=int(item.get("reservedCents", 0)),
         disputed_cents=int(item.get("disputedCents", 0)),
         disputed_count=int(item.get("disputedCount", 0)),
+        oldest_open_debt_at=int(item[OLDEST_ATTRIBUTE]) if OLDEST_ATTRIBUTE in item else None,
+        last_paid_at=int(item["lastPaidAt"]) if "lastPaidAt" in item else None,
         link_version=int(item.get("linkVersion", 1)),
         link_enabled=bool(item.get("linkEnabled", True)),
         link_shared_at=int(item["linkSharedAt"]) if "linkSharedAt" in item else None,
@@ -1168,6 +1292,7 @@ def _debt(item: dict[str, Any]) -> Debt:
         created_by=item["createdBy"],
         created_at=int(item["createdAt"]),
         status=DebtStatus(item["status"]),
+        created_by_label=item.get("createdByLabel"),
         paid_cents=int(item.get("paidCents", 0)),
         reserved_cents=int(item.get("reservedCents", 0)),
         forgiven_cents=int(item.get("forgivenCents", 0)),
@@ -1214,4 +1339,5 @@ def _charge(item: dict[str, Any]) -> Charge:
         paid_at=int(paid_at) if paid_at is not None else None,
         transaction_id=item.get("transactionId"),
         receipt_id=item.get("receiptId"),
+        created_by_label=item.get("createdByLabel"),
     )

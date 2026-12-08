@@ -125,6 +125,7 @@ class Charges:
             split,
             channel=charge_channel,
             created_by=actor.user_id,
+            created_by_label=actor.label,
             origin=ChargeOrigin.COUNTER,
             idempotency_key=idempotency_key,
         )
@@ -248,6 +249,7 @@ class Charges:
         origin: ChargeOrigin,
         idempotency_key: str | None,
         validity_seconds: int | None = None,
+        created_by_label: str | None = None,
     ) -> Charge:
         validity = (
             validity_seconds
@@ -271,6 +273,7 @@ class Charges:
                 now=self._clock(),
                 validity_seconds=validity,
                 origin=origin,
+                created_by_label=created_by_label,
             )
             try:
                 self._ledger.reserve_charge(charge, idempotency_key=idempotency_key)

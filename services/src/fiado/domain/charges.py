@@ -82,6 +82,9 @@ class Charge:
     """El pago que lo saldó."""
     receipt_id: str | None = None
     """El comprobante de ese pago."""
+    created_by_label: str | None = None
+    """Cómo se nombra a quien lo creó en la tienda. Sin valor si lo creó el
+    cliente o el día de pago."""
 
     @property
     def debt_ids(self) -> tuple[str, ...]:
@@ -253,6 +256,7 @@ def new_charge(
     now: int,
     validity_seconds: int,
     origin: ChargeOrigin = ChargeOrigin.COUNTER,
+    created_by_label: str | None = None,
 ) -> Charge:
     """Un cobro de un solo cliente por lo que aparta su reparto."""
     amount = split.total_cents
@@ -270,6 +274,7 @@ def new_charge(
         valid_until=now + validity_seconds,
         origin=origin,
         kind=ChargeKind.FULL if amount >= customer.available_cents else ChargeKind.PARTIAL,
+        created_by_label=created_by_label,
         truncated=split.truncated,
     )
 

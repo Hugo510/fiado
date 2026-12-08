@@ -105,7 +105,13 @@ class Disputes:
             return kept
         if how is DisputeResolution.SETTLED_OUTSIDE:
             settled = debt.settle_outside(by=by, at=now)
-            self._ledger.forgive_debt(debt, by=by, at=now, reason=ForgiveReason.SETTLED_OUTSIDE)
+            self._ledger.forgive_debt(
+                debt,
+                by=by,
+                at=now,
+                reason=ForgiveReason.SETTLED_OUTSIDE,
+                by_label=actor.label,
+            )
             return settled
         actor.require_owner()
         if how is DisputeResolution.CANCELLED:

@@ -22,6 +22,7 @@ from pathlib import Path
 
 from fiado.application.charges import Charges, ChargeSettings
 from fiado.application.customers import Customers
+from fiado.application.dashboard import Dashboards
 from fiado.application.disputes import Disputes
 from fiado.application.exceptions import Exceptions
 from fiado.application.links import Links
@@ -298,6 +299,12 @@ def summaries() -> Summaries:
 
 
 @cache
+def dashboards() -> Dashboards:
+    zone = business_zone(os.environ.get("STORE_TIMEZONE", "").strip() or None)
+    return Dashboards(ledger=ledger(), clock=_clock, zone=zone)
+
+
+@cache
 def receipts() -> Receipts:
     return Receipts(ledger=ledger())
 
@@ -373,6 +380,7 @@ def reset() -> None:
         customers,
         charges,
         summaries,
+        dashboards,
         receipts,
         exceptions,
         settings,

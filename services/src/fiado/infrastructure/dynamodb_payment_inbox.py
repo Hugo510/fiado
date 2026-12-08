@@ -266,6 +266,12 @@ class DynamoDbPaymentInbox:
                     "ExpressionAttributeValues": {
                         ":paid": {"N": str(-amount)},
                         ":before": {"N": str(settlement.balance_before)},
+                        ":last": {"N": str(receipt.issued_at)},
+                        **(
+                            {":oldest": {"N": str(settlement.oldest_open_after)}}
+                            if settlement.moves_oldest and settlement.oldest_open_after is not None
+                            else {}
+                        ),
                     },
                 }
             }
@@ -422,12 +428,22 @@ def exception_sort_key(exception_id: str) -> str | None:
 def _customer_settle_update(settlement: Settlement) -> str:
     """Baja el saldo; si el pago salda su cobro, suelta lo apartado y, cuando el
     cobro lo creó el cliente desde Mi cuenta, le deja libre para crear otro."""
-    if not settlement.settles_charge:
-        return "ADD balanceCents :paid"
-    update = "ADD balanceCents :paid, reservedCents :paid"
-    if settlement.charge.origin is ChargeOrigin.CUSTOMER:
-        update += " REMOVE customerChargeId"
-    return update
+    add = "ADD balanceCents :paid"
+    sets = ["lastPaidAt = :last"]
+    removes = []
+    if settlement.settles_charge:
+        add += ", reservedCents :paid"
+        if settlement.charge.origin is ChargeOrigin.CUSTOMER:
+            removes.append("customerChargeId")
+    # El saldo es condición de esta escritura: nadie anotó ni cerró otra nota desde
+    # que se leyó, así que la fecha de la más vieja que queda es la calculada.
+    if settlement.moves_oldest:
+        if settlement.oldest_open_after is None:
+            removes.append("oldestOpenDebtAt")
+        else:
+            sets.append("oldestOpenDebtAt = :oldest")
+    update = f"{add} SET {', '.join(sets)}"
+    return update + (f" REMOVE {', '.join(removes)}" if removes else "")
 
 
 def _closed_debt_key(debt_id: str, closed_at: int) -> str:

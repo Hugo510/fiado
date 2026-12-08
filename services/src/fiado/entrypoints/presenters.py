@@ -8,6 +8,7 @@ cobrar una parte. No recibe el celular completo, y las sumas de varios clientes
 from typing import Any
 
 from fiado.application.customers import CustomerDebts
+from fiado.application.dashboard import Dashboard
 from fiado.application.disputes import DisputeList
 from fiado.application.exceptions import ExceptionTray, ExceptionView
 from fiado.application.links import AccountLink
@@ -43,7 +44,12 @@ def customer(item: Customer, actor: Actor) -> dict[str, Any]:
         "payday": payday(item),
     }
     if actor.is_owner:
-        view |= {"phone": item.phone, "createdAt": item.created_at}
+        view |= {
+            "phone": item.phone,
+            "createdAt": item.created_at,
+            "oldestOpenDebtAt": item.oldest_open_debt_at,
+            "lastPaidAt": item.last_paid_at,
+        }
     return view
 
 
@@ -409,4 +415,58 @@ def exception_tray(item: ExceptionTray) -> dict[str, Any]:
     return {
         "open": [exception(each) for each in item.open],
         "resolved": [exception(each) for each in item.resolved],
+    }
+
+
+def dashboard(item: Dashboard, actor: Actor) -> dict[str, Any]:
+    """«Fiado en la calle». De las personas de la tienda solo sale su etiqueta."""
+    return {
+        "date": item.date,
+        "totalCents": item.total_cents,
+        "owingCustomers": item.owing_customers,
+        "aging": [
+            {"bucket": each.key, "cents": each.cents, "customers": each.customers}
+            for each in item.aging
+        ],
+        "topDebtors": [
+            {
+                "customer": customer(each.customer, actor),
+                "ageDays": each.age_days,
+                "lastPaidAt": each.customer.last_paid_at,
+            }
+            for each in item.top_debtors
+        ],
+        "week": [
+            {
+                "date": each.date,
+                "notedCents": each.noted_cents,
+                "collectedCents": each.collected_cents,
+            }
+            for each in item.week
+        ],
+        "weekNotedCents": item.week_noted_cents,
+        "weekCollectedCents": item.week_collected_cents,
+        "collectedByOrigin": dict(item.collected_by_origin),
+        "people": [
+            {
+                "label": each.label,
+                "notedCount": each.noted_count,
+                "notedCents": each.noted_cents,
+                "chargedCount": each.charged_count,
+                "chargedCents": each.charged_cents,
+            }
+            for each in item.people
+        ],
+        "disputes": {"count": item.disputed_count, "cents": item.disputed_cents},
+        "closures": [
+            {
+                "days": each.days,
+                "codiCents": each.codi_cents,
+                "outsideCents": each.outside_cents,
+                "outsideCount": each.outside_count,
+                "codiPercent": each.codi_percent,
+                "outsidePercent": each.outside_percent,
+            }
+            for each in item.closures
+        ],
     }

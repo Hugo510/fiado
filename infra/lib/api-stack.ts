@@ -93,6 +93,7 @@ export const API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = 
   [apigwv2.HttpMethod.GET, "/api/settings"],
   [apigwv2.HttpMethod.PUT, "/api/settings"],
   [apigwv2.HttpMethod.GET, "/api/summary"],
+  [apigwv2.HttpMethod.GET, "/api/dashboard"],
   [apigwv2.HttpMethod.GET, "/api/exceptions"],
   [apigwv2.HttpMethod.POST, "/api/exceptions/{id}/resolve"],
   [apigwv2.HttpMethod.POST, "/api/exceptions/{id}/retry"],
