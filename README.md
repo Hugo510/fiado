@@ -163,9 +163,11 @@ en `web/src/app/globals.css`:
 | `/comprobante/?id=` | Comprobante de un pago, consultado en vivo: folio, fecha, monto, a qué notas se aplicó y cuánto quedó debiendo | Dueño y empleado |
 | `/mi-cuenta/#t=<token>` | Mi cuenta: lo que el cliente ve con su enlace (saldo, notas abiertas, cobros en curso, sus últimos 20 pagos y cada comprobante). Ahí elige su día de pago y enciende o apaga el cobro a su celular | Sin sesión: quien tenga el enlace |
 | `/comprobante/#r=<token>` | Comprobación pública de un comprobante: «Válido» con lo mínimo o «Puede ser falso» | Sin sesión: quien tenga el enlace o el código |
+| `/tablero/` | «Fiado en la calle»: total, antigüedad, quién debe más, la semana, cómo cobró, lo que se cerró con CoDi y por fuera, y quién anotó y cobró | Solo dueño |
 | `/corte/` | Corte del día: cobrado (con su desglose por origen y cuántos fueron abonos), fiado, por cobrar, y «Buscar comprobante» por folio | Solo dueño |
 | `/excepciones/` | Bandeja "Por revisar": pagos que no saldaron ninguna nota. Se cierran con una nota | Solo dueño |
-| `/cuenta/` | Sesión y sonido del aviso. El dueño ve además los Ajustes del negocio: Mi cuenta encendida o apagada, el link de pago al cobrar (apagado por defecto), el abono mínimo y las horas del cobro automático del día de pago | Dueño y empleado |
+| `/mostrador/` | Modo mostrador: pantalla sin navegación para dejar el teléfono junto a la caja. El último pago en grande, los cinco anteriores y el estado de la bocina; sin saldos, totales ni notas en duda. Mantiene la pantalla encendida si el navegador lo permite | Dueño y empleado |
+| `/cuenta/` | Sesión y bocina de cobros de este dispositivo (voz, campanita o silencio; decir el nombre o solo el monto; «Probar la bocina»). El dueño ve además los Ajustes del negocio: Mi cuenta encendida o apagada, el link de pago al cobrar (apagado por defecto), el abono mínimo y las horas del cobro automático del día de pago | Dueño y empleado |
 
 En el buscador de la libreta también se puede anotar de prisa: al escribir a
 quién, cuánto y qué («lupita 45 pan») aparece un botón que anota ese fiado con
@@ -210,7 +212,7 @@ Todas las rutas bajo `/api` exigen usuario. En local son `Bearer dev-owner`
 | `GET` y `PUT /api/settings` | Ajustes del negocio: `publicAccountEnabled`, `paymentLinkEnabled` (apagado por defecto), `minPartialCents`, `paydayHour` y `paydayRetryHour` (8 a 20, la segunda después de la primera) | Dueño |
 | `GET /api/summary?date=` | Corte del día: lee solo los comprobantes, notas y excepciones de ese día, por rango de llave | Dueño |
 | `GET /api/dashboard` | «Fiado en la calle»: total, antigüedad, quién debe más, la semana, cómo cobró, quién anotó y cobró, notas en duda y lo que se cerró con CoDi y por fuera. No lee las notas del negocio | Dueño |
-| `GET /api/events?since=` | Avisos para el mostrador. Sin `since` devuelve solo el cursor de arranque. | Ambos |
+| `GET /api/events?since=` | Avisos para el mostrador: pagos (`partial` si fue abono), notas en duda y casos «Por revisar». Trae `now`, la hora del servidor. Sin `since` devuelve solo el cursor de arranque. | Ambos |
 
 ```bash
 API=http://localhost:8787

@@ -8,6 +8,7 @@ import { Logo } from "@/components/Logo";
 import { BarraInferior } from "@/components/ui/BarraInferior";
 import { CLASE_CUADRADO } from "@/components/ui/botones";
 import { LoadError } from "@/components/ui/Feedback";
+import { ActivarBocina } from "@/features/bocina/ActivarBocina";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { cx } from "@/lib/cx";
 
@@ -95,6 +96,8 @@ export function AppShell({
           back ? "pb-5" : floating ? "pb-44 lateral:pb-28" : "pb-28 lateral:pb-5",
         )}
       >
+        {/* El navegador pide un toque antes de dejar sonar: en las pantallas principales se pide aquí. */}
+        {!back && <ActivarBocina className="mb-3" />}
         {children}
       </main>
 

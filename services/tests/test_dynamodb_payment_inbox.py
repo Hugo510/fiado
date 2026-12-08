@@ -245,11 +245,15 @@ def test_entrega_mal_formada_guarda_entrega_y_excepcion_una_sola_vez(
     assert record() == InboxResult()
     assert record().duplicate_delivery
 
+    [notice_key] = [key[1] for key in db.items if key[1].startswith("EVT#")]
     assert set(db.items) == {
         ("WH#msg_9", "WH"),
         ("STORE#tienda-demo", f"{EXCEPTION_SK_PREFIX}WH#msg_9"),
-        ("STORE#tienda-demo", "EVT#2027-01-15T08:00:00Z#REV-WH-msg_9"),
+        ("STORE#tienda-demo", notice_key),
     }
+    assert notice_key.startswith("EVT#2027-01-15T08:00:00Z#") and notice_key.endswith(
+        "-REV-WH-msg_9"
+    )
     exception = db.items[("STORE#tienda-demo", f"{EXCEPTION_SK_PREFIX}WH#msg_9")]
     assert exception["reason"] == {"S": "MALFORMED_EVENT"}
     assert exception["detail"] == {"S": "Falta codiQrId"}

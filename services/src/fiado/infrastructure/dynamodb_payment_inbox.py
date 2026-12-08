@@ -21,6 +21,7 @@ from fiado.application.ports import (
 )
 from fiado.domain.charges import ChargeKind, ChargeOrigin
 from fiado.infrastructure.dynamodb_receipts import folio_item, receipt_item
+from fiado.infrastructure.event_keys import event_sort_key
 
 OPEN_EXCEPTIONS_INDEX_KEY = "EXCOPEN"
 """Partición del índice 1 con los casos de «Por revisar» que siguen abiertos."""
@@ -304,14 +305,13 @@ class DynamoDbPaymentInbox:
                 }
             }
         )
-        moment = datetime.fromtimestamp(received_at, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         ops.append(
             {
                 "Put": {
                     "TableName": self._table,
                     "Item": {
                         "PK": key,
-                        "SK": {"S": f"EVT#{moment}#{stored.payment.transaction_id}"},
+                        "SK": {"S": event_sort_key(received_at, stored.payment.transaction_id)},
                         "entity": {"S": "CounterEvent"},
                         "type": {"S": counter_event_type(settlement)},
                         "customerName": {"S": settlement.customer_name},
@@ -343,12 +343,11 @@ class DynamoDbPaymentInbox:
         self, store_id: str, subject: str, received_at: int, amount_cents: int
     ) -> dict[str, Any]:
         """Aviso de mostrador de un caso «Por revisar»: sin cliente, porque no se aplicó."""
-        moment = datetime.fromtimestamp(received_at, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         return {
             "TableName": self._table,
             "Item": {
                 "PK": {"S": f"STORE#{store_id}"},
-                "SK": {"S": f"EVT#{moment}#REV-{subject}"},
+                "SK": {"S": event_sort_key(received_at, f"REV-{subject}")},
                 "entity": {"S": "CounterEvent"},
                 "type": {"S": PAYMENT_HELD_EVENT},
                 "amountCents": {"N": str(amount_cents)},
