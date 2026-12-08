@@ -50,6 +50,7 @@ class Customers:
             amount_cents=amount_cents,
             created_by=actor.user_id,
             now=self._clock(),
+            created_by_label=actor.label,
         )
         self._ledger.add_debt(debt)
         return debt
@@ -101,7 +102,11 @@ class Customers:
         now = self._clock()
         settled = debt.settle_outside(by=actor.user_id, at=now)
         self._ledger.forgive_debt(
-            debt, by=actor.user_id, at=now, reason=ForgiveReason.SETTLED_OUTSIDE
+            debt,
+            by=actor.user_id,
+            at=now,
+            reason=ForgiveReason.SETTLED_OUTSIDE,
+            by_label=actor.label,
         )
         return settled
 

@@ -209,6 +209,7 @@ Todas las rutas bajo `/api` exigen usuario. En local son `Bearer dev-owner`
 | `GET /api/paydays/today` | «Hoy cobran»: clientes de hoy con saldo y su estado | Ambos |
 | `GET` y `PUT /api/settings` | Ajustes del negocio: `publicAccountEnabled`, `paymentLinkEnabled` (apagado por defecto), `minPartialCents`, `paydayHour` y `paydayRetryHour` (8 a 20, la segunda después de la primera) | Dueño |
 | `GET /api/summary?date=` | Corte del día: lee solo los comprobantes, notas y excepciones de ese día, por rango de llave | Dueño |
+| `GET /api/dashboard` | «Fiado en la calle»: total, antigüedad, quién debe más, la semana, cómo cobró, quién anotó y cobró, notas en duda y lo que se cerró con CoDi y por fuera. No lee las notas del negocio | Dueño |
 | `GET /api/events?since=` | Avisos para el mostrador. Sin `since` devuelve solo el cursor de arranque. | Ambos |
 
 ```bash

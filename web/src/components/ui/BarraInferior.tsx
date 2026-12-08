@@ -1,6 +1,6 @@
 "use client";
 
-import { ReceiptText, UserRound, UsersRound } from "lucide-react";
+import { ChartColumn, ReceiptText, UserRound, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Logo } from "@/components/Logo";
@@ -9,6 +9,7 @@ import { TRAZO } from "./botones";
 
 const TABS = [
   { href: "/", label: "Clientes", icon: UsersRound, ownerOnly: false },
+  { href: "/tablero/", label: "En la calle", icon: ChartColumn, ownerOnly: true },
   { href: "/corte/", label: "Corte", icon: ReceiptText, ownerOnly: true },
   { href: "/cuenta/", label: "Cuenta", icon: UserRound, ownerOnly: false },
 ] as const;

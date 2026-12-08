@@ -32,6 +32,9 @@ def balance_violations(
       cero si está en duda o cerrada, y si no, monto − pagado − perdonado − apartado.
     - El cobro propio que señala un cliente es su único cobro pendiente creado
       desde Mi cuenta; un cliente sin esa seña no tiene ninguno.
+    - La fecha de la nota abierta más vieja que guarda el cliente es la de su
+      nota abierta más vieja; sin notas abiertas, no guarda ninguna.
+    - El último pago que guarda el cliente es el de su comprobante más reciente.
     - Lo pagado de cada nota es la suma de lo que le aplican los comprobantes:
       no hay pago sin comprobante ni comprobante sin pago. Ningún folio se repite.
     """
@@ -43,6 +46,8 @@ def balance_violations(
     reserved_by_debt: dict[str, int] = {}
     known_debts: set[str] = set()
     paid_by_debt: dict[str, int] = {}
+    oldest_open: dict[str, int] = {}
+    last_paid: dict[str, int] = {}
 
     for debt in debts:
         known_debts.add(debt.id)
@@ -83,6 +88,10 @@ def balance_violations(
                 f"{label}: tiene guardado disponible {debt.stored_available_cents} "
                 f"y le corresponde {debt.available_cents}"
             )
+        if debt.counts_in_balance:
+            oldest_open[debt.customer_id] = min(
+                debt.created_at, oldest_open.get(debt.customer_id, debt.created_at)
+            )
         disputed[debt.customer_id] += debt.disputed_cents
         disputed_count[debt.customer_id] += debt.in_dispute
         paid_by_debt[debt.id] = debt.paid_cents
@@ -120,6 +129,9 @@ def balance_violations(
         if receipt.folio in folios:
             problems.append(f"comprobante {receipt.id}: su folio está repetido")
         folios.add(receipt.folio)
+        last_paid[receipt.customer_id] = max(
+            receipt.issued_at, last_paid.get(receipt.customer_id, 0)
+        )
         for line in receipt.lines:
             receipted_by_debt[line.debt_id] += line.cents
     for debt_id in known_debts | set(receipted_by_debt):
@@ -156,6 +168,16 @@ def balance_violations(
             problems.append(
                 f"{label}: dice {customer.disputed_count} notas en duda "
                 f"y tiene {disputed_count[customer.id]}"
+            )
+        if customer.oldest_open_debt_at != oldest_open.get(customer.id):
+            problems.append(
+                f"{label}: guarda como nota abierta más vieja {customer.oldest_open_debt_at} "
+                f"y le corresponde {oldest_open.get(customer.id)}"
+            )
+        if customer.last_paid_at != last_paid.get(customer.id):
+            problems.append(
+                f"{label}: guarda como último pago {customer.last_paid_at} "
+                f"y su comprobante más reciente es de {last_paid.get(customer.id)}"
             )
         if customer.available_cents < 0:
             problems.append(f"{label}: apartado y en duda pasan de su saldo")

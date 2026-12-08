@@ -28,8 +28,9 @@ from fiado.application.telemetry import (
     NoTelemetry,
     Telemetry,
 )
-from fiado.domain.charges import Allocation, Charge, ChargeKind
+from fiado.domain.charges import Allocation, Charge, ChargeKind, ChargeOrigin
 from fiado.domain.customers import Customer
+from fiado.domain.debts import Debt, oldest_open_at
 from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.payments import Channel, PaymentNotification
 from fiado.domain.receipts import AppliedAs, Receipt, ReceiptLine
@@ -302,6 +303,20 @@ class RecordPeyPayments:
             applied_as, late, kind = AppliedAs.CHARGE, decision.late, charge.kind
         from_reserved = applied_as is AppliedAs.CHARGE
         applied = [self._apply(a, paid_at, from_reserved=from_reserved) for a in allocations]
+        # Solo hay trabajo si el pago cierra la nota abierta más vieja del cliente.
+        closing = {
+            application.debt_id: debt for application, _, debt in applied if application.completes
+        }
+        oldest = customer.oldest_open_debt_at
+        moves_oldest = bool(closing) and (
+            oldest is None or any(debt.created_at <= oldest for debt in closing.values())
+        )
+        oldest_after = (
+            oldest_open_at(self._ledger.list_open_debts(customer.id), closing)
+            if moves_oldest
+            else None
+        )
+        counter = charge.origin is ChargeOrigin.COUNTER
         receipt = Receipt(
             id=self._new_receipt_id(now),
             folio=self._new_folio(),
@@ -315,19 +330,23 @@ class RecordPeyPayments:
             kind=kind,
             applied_as=applied_as,
             late=late,
-            lines=tuple(line for _, line in applied),
+            lines=tuple(line for _, line, _ in applied),
             balance_after_cents=customer.balance_cents - payment.amount_cents,
             transaction_id=payment.transaction_id,
             charge_id=charge.id,
+            charged_by=charge.created_by if counter else None,
+            charged_by_label=charge.created_by_label if counter else None,
         )
         settlement = Settlement(
             charge=charge,
-            applications=tuple(application for application, _ in applied),
+            applications=tuple(application for application, _, _ in applied),
             customer_name=customer.name,
             paid_at=paid_at,
             receipt=receipt,
             balance_before=customer.balance_cents,
             settles_charge=from_reserved,
+            moves_oldest=moves_oldest,
+            oldest_open_after=oldest_after,
         )
         return StoredPayment(self._store_id, payment, settlement=settlement)
 
@@ -353,7 +372,7 @@ class RecordPeyPayments:
 
     def _apply(
         self, allocation: Allocation, paid_at: int, *, from_reserved: bool
-    ) -> tuple[NoteApplication, ReceiptLine]:
+    ) -> tuple[NoteApplication, ReceiptLine, Debt]:
         """Lo que el pago aplica a una nota, sobre la nota como está ahora.
 
         Un cobro pendiente siempre tiene apartado lo que asigna, y un pago
@@ -375,4 +394,4 @@ class RecordPeyPayments:
             completes=not after.counts_in_balance,
             from_reserved=from_reserved,
         )
-        return application, ReceiptLine(debt.id, debt.concept, allocation.cents)
+        return application, ReceiptLine(debt.id, debt.concept, allocation.cents), debt

@@ -21,6 +21,7 @@ from fiado.application.ports import (
     ExceptionStatus,
     IdempotencyKeyUsed,
     InboxResult,
+    OutsideClosure,
     PaymentLinkStatus,
     PaymentSource,
     ReceiptPage,
@@ -33,7 +34,7 @@ from fiado.application.receive_pey_webhook import ReceivePeyWebhook
 from fiado.application.record_payments import RecordPeyPayments
 from fiado.domain.charges import Charge, ChargeOrigin, ChargeStatus, CustomerChargePending
 from fiado.domain.customers import Customer
-from fiado.domain.debts import Debt, DisputeReason, ForgiveReason
+from fiado.domain.debts import Debt, DisputeReason, ForgiveReason, oldest_open_at
 from fiado.domain.errors import Conflict, NotFound
 from fiado.domain.invariants import balance_violations
 from fiado.domain.payday import Payday, PayRun, RunResult
@@ -76,6 +77,7 @@ class InMemoryLedger:
         self.idempotency: dict[str, str] = {}
         self.events: list[CounterEvent] = []
         self.receipts: dict[str, Receipt] = {}
+        self.outside_closures: list[OutsideClosure] = []
         self.exception_records: dict[str, ExceptionRecord] = {}
         self.settings: StoreSettings | None = None
         self.hits: dict[tuple[str, str, int], int] = {}
@@ -281,6 +283,7 @@ class InMemoryLedger:
             raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND")
         self.debts[debt.id] = debt
         self._add(debt.customer_id, balance=debt.amount_cents)
+        self._refresh_oldest(debt.customer_id)
 
     def get_debt(self, debt_id: str) -> Debt | None:
         return self.debts.get(debt_id)
@@ -298,6 +301,7 @@ class InMemoryLedger:
         self.debts[debt.id] = current.cancel(at, by=by)
         self._add(debt.customer_id, balance=-debt.amount_cents)
         self._undispute(current)
+        self._refresh_oldest(debt.customer_id)
 
     def forgive_debt(
         self,
@@ -306,14 +310,34 @@ class InMemoryLedger:
         by: str,
         at: int,
         reason: ForgiveReason = ForgiveReason.FORGIVEN,
+        by_label: str | None = None,
     ) -> None:
         current = self._same(debt)
         if reason is ForgiveReason.SETTLED_OUTSIDE:
             self.debts[debt.id] = current.settle_outside(by=by, at=at)
+            self.outside_closures.append(
+                OutsideClosure(
+                    debt_id=debt.id,
+                    customer_id=debt.customer_id,
+                    cents=current.remaining_cents,
+                    closed_at=at,
+                    by=by,
+                    by_label=by_label,
+                )
+            )
         else:
             self.debts[debt.id] = current.forgive(by=by, at=at)
         self._add(debt.customer_id, balance=-current.remaining_cents)
         self._undispute(current)
+        self._refresh_oldest(debt.customer_id)
+
+    def list_outside_closures_between(self, start: int, end: int) -> Sequence[OutsideClosure]:
+        return [each for each in self.outside_closures if start <= each.closed_at < end]
+
+    def _refresh_oldest(self, customer_id: str) -> None:
+        """Lo que el adaptador deja al anotar o cerrar una nota fuera de un pago."""
+        own = [debt for debt in self.debts.values() if debt.customer_id == customer_id]
+        self._change_customer(customer_id, oldest_open_debt_at=oldest_open_at(own))
 
     def dispute_debt(
         self, debt: Debt, *, reason: DisputeReason, at: int, customer_name: str
@@ -449,6 +473,12 @@ class InMemoryLedger:
         )
         if settlement.settles_charge and current.origin is ChargeOrigin.CUSTOMER:
             self._change_customer(current.customer_id, customer_charge_id=None)
+        # Como el adaptador: la fecha de la más vieja es la que trae el pago decidido.
+        self._change_customer(current.customer_id, last_paid_at=receipt.issued_at)
+        if settlement.moves_oldest:
+            self._change_customer(
+                current.customer_id, oldest_open_debt_at=settlement.oldest_open_after
+            )
         self.receipts[receipt.id] = receipt
         self.events.append(
             CounterEvent(

@@ -28,6 +28,7 @@
   "GET /api/settings": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "PUT /api/settings": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/summary": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "GET /api/dashboard": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/exceptions": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "POST /api/exceptions/{id}/resolve": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "POST /api/exceptions/{id}/retry": { "handler": "fiado.entrypoints.api.handler", "auth": true },

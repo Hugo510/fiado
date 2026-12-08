@@ -63,14 +63,15 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Entidad | PK | SK | Atributos principales |
 | --- | --- | --- | --- |
 | Negocio | `STORE#<storeId>` | `META` | nombre, `bankAccountId` de pey, fecha de alta |
-| Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo (`balanceCents`) apartado por cobros vigentes (`reservedCents`) y en duda (`disputedCents`, `disputedCount`), en centavos. De su enlace de Mi cuenta: `linkVersion`, `linkEnabled`, `linkSharedAt` y `linkLastSeenDay`. `customerChargeId`: el cobro pendiente que el cliente creó desde Mi cuenta, si tiene uno |
+| Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo (`balanceCents`) apartado por cobros vigentes (`reservedCents`) y en duda (`disputedCents`, `disputedCount`), en centavos. `oldestOpenDebtAt` (fecha de su nota abierta más vieja; no existe si no debe) y `lastPaidAt` (su último pago registrado). De su enlace de Mi cuenta: `linkVersion`, `linkEnabled`, `linkSharedAt` y `linkLastSeenDay`. `customerChargeId`: el cobro pendiente que el cliente creó desde Mi cuenta, si tiene uno |
 | Corrida de día de pago | `STORE#<storeId>` | `PAYRUN#<fecha>#<customerId>` | intentos automáticos de esa fecha (máximo 2), último cobro y resultado (`SENT`, `FAILED`); caduca a los 90 días |
 | Configuración | `STORE#<storeId>` | `SETTINGS` | `publicAccountEnabled`, `minPartialCents`, `linkIdleDays`, `paydayHour`, `paydayRetryHour`, `paydayPushValiditySeconds`. Lo que no está guardado sale de la configuración de la instalación |
 | Contador de límite | `STORE#<storeId>` | `RATE#<sujeto>#<acción>#<ventana>` | llamadas de esa ventana; caduca solo. El sujeto es el cliente o, al comprobar un comprobante, `RCPT:<id>` |
-| Deuda | `STORE#<storeId>` | `DEBT#<debtId>` | `customerId`, concepto, monto en centavos, pagado (`paidCents`), apartado (`reservedCents`), perdonado (`forgivenCents`), disponible (`availableCents`), estado, quién la anotó, fechas. Si se perdonó: `forgiveReason` (`FORGIVEN` o `SETTLED_OUTSIDE`). Si el cliente la puso en duda: `disputedAt`, `disputeReason` y, al resolverla, `disputeResolvedAt`, `disputeResolution`, `disputeResolvedBy` |
-| Cobro | `STORE#<storeId>` | `CHARGE#<chargeId>` | `customerId`, asignaciones (nota y centavos, máximo 20), monto, canal, origen (`COUNTER`, `CUSTOMER`, `PAYDAY`), tipo (`FULL` o `PARTIAL`), referencia de pey, estado, vigencia |
+| Deuda | `STORE#<storeId>` | `DEBT#<debtId>` | `customerId`, concepto, monto en centavos, pagado (`paidCents`), apartado (`reservedCents`), perdonado (`forgivenCents`), disponible (`availableCents`), estado, quién la anotó (`createdBy`) y su etiqueta (`createdByLabel`), fechas. Si se perdonó: `forgiveReason` (`FORGIVEN` o `SETTLED_OUTSIDE`). Si el cliente la puso en duda: `disputedAt`, `disputeReason` y, al resolverla, `disputeResolvedAt`, `disputeResolution`, `disputeResolvedBy` |
+| Cobro | `STORE#<storeId>` | `CHARGE#<chargeId>` | `customerId`, asignaciones (nota y centavos, máximo 20), monto, canal, origen (`COUNTER`, `CUSTOMER`, `PAYDAY`), tipo (`FULL` o `PARTIAL`), referencia de pey, estado, vigencia, quién lo creó y su etiqueta (`createdByLabel`) |
 | Pago | `STORE#<storeId>` | `PAY#<transactionId>` | `chargeId`, monto recibido, `datePaid`, `numRef`, tipo de evento, `receiptId` y folio si saldó |
-| Comprobante | `STORE#<storeId>` | `RCPT#<receiptId>` | folio, cliente y su nombre de pila, monto, fecha de registro y de pago, canal, origen, tipo, cómo se aplicó (`CHARGE`, `LATE`, `ADDITIONAL`), fuera de tiempo, líneas (nota, concepto, centavos), saldo después, `transactionId`, `chargeId`. El id empieza con la fecha de registro, así que ordena por tiempo |
+| Comprobante | `STORE#<storeId>` | `RCPT#<receiptId>` | folio, cliente y su nombre de pila, monto, fecha de registro y de pago, canal, origen, tipo, cómo se aplicó (`CHARGE`, `LATE`, `ADDITIONAL`), fuera de tiempo, líneas (nota, concepto, centavos), saldo después, `transactionId`, `chargeId`. Si el cobro se creó en el mostrador: `chargedBy` y `chargedByLabel`. El id empieza con la fecha de registro, así que ordena por tiempo |
+| Cierre por fuera | `STORE#<storeId>` | `CLOSEOUT#<fecha>#<debtId>` | centavos que faltaban, fecha, quién la cerró y su etiqueta. Se escribe en la misma transacción que cierra la nota con «Se pagó por fuera» |
 | Folio | `STORE#<storeId>` | `FOLIO#<folio>` | `receiptId`. Se escribe con condición de que no exista: garantiza que el folio sea único |
 | Excepción | `STORE#<storeId>` | `EXC#<fecha>#<transactionId>` o `EXC#<fecha>#WH#<webhook-id>` | motivo, monto, `chargeId` si se conoce, estado de conciliación |
 | Evento de mostrador | `STORE#<storeId>` | `EVT#<fecha>#<id>` | tipo, nombre del cliente, `chargeId`; caduca solo |
@@ -103,6 +104,7 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 | Contar una llamada pública | `UpdateItem` con `ADD` sobre el contador de la ventana |
 | Cuántos casos de «Por revisar» siguen abiertos, y cuántos llevan más de un día | Índice 1: `GSI1PK = EXCOPEN`, `GSI1SK = <fecha>#<sujeto>`, solo mientras el caso está abierto; se cuenta con una consulta `COUNT`, sin leer los casos. Resolver el caso lo saca del índice |
 | Corte del día | Tres consultas por rango de llave sobre `PK`: comprobantes `RCPT#` (lo cobrado), notas `DEBT#` (lo fiado) y excepciones `EXC#` del día. Los ids de comprobantes y notas empiezan con su fecha, así que el rango del día (medianoche a medianoche en la zona del negocio) se pide directo; nada lee la tabla completa |
+| Fiado en la calle | La lista de clientes (cada uno trae su saldo, lo en duda, `oldestOpenDebtAt` y `lastPaidAt`) y tres consultas por rango de llave: comprobantes `RCPT#` de 30 días, notas `DEBT#` creadas en 7 días y cierres `CLOSEOUT#` de 30 días. Nunca lee las notas del negocio |
 
 El saldo del cliente se actualiza en la misma transacción que la deuda y el pago, para que nunca queden desfasados. Apartar, saldar y soltar son cada una una sola transacción con condiciones y hasta 3 intentos; el detalle está en `docs/fiado-de-dos-lados.md`, sección 4.4. El verificador `npm run check:saldos` comprueba el invariante: saldo del cliente = suma de lo que falta de sus notas, y apartado del cliente = suma de lo apartado de sus notas = suma de sus cobros pendientes; lo pagado de cada nota = suma de las líneas de sus comprobantes, y cada folio apunta a un solo comprobante.
 
@@ -137,6 +139,7 @@ Todas las rutas bajo `/api` exigen un token de Cognito. La ruta del webhook no l
 | `GET /api/paydays/today` | «Hoy cobran» | Ambos |
 | `GET` y `PUT /api/settings` | Ajustes del negocio | Dueño |
 | `GET /api/summary?date=` | Corte del día (por rango de llave, en la zona del negocio) | Dueño |
+| `GET /api/dashboard` | «Fiado en la calle»: total, antigüedad, quién debe más, la semana, cómo cobró, quién anotó y cobró, notas en duda y lo que se cerró con CoDi y por fuera. No lee las notas del negocio | Dueño |
 | `GET /api/exceptions` | Bandeja de excepciones | Dueño |
 | `POST /api/exceptions/{id}/resolve` | Cierra una excepción con nota | Dueño |
 | `POST /api/exceptions/{id}/retry` | Reintenta aplicar un pago guardado por `SETTLEMENT_CONFLICT` | Dueño |
@@ -236,6 +239,17 @@ Desde Mi cuenta el cliente puede decir que no reconoce una nota. La misma transa
 La tienda la resuelve: «sí es suya» la deja abierta y le devuelve su disponible (`amount − paid − forgiven − reserved`); cancelar, perdonar lo que falta o «se pagó por fuera» la cierran. Queda quién y cuándo (`disputeResolvedBy`, `disputeResolvedAt`, `disputeResolution`). El cliente puede quitar su duda antes de eso; una vez resuelta no puede volver a marcarla. El verificador del invariante comprueba que lo en duda del cliente es la suma de sus notas en duda, que una nota en duda no tiene nada apartado ni disponible, y que el disponible guardado de toda nota coincide con el calculado.
 
 «Se pagó por fuera» usa el mecanismo de perdonar (`FORGIVEN` con `forgiveReason = SETTLED_OUTSIDE`): no es un pago, no genera comprobante ni aviso de mostrador y no cuenta como cobrado.
+
+### Fiado en la calle
+
+`GET /api/dashboard` arma el tablero de la dueña sin leer las notas del negocio. El empleado recibe el mismo «sin permiso» que en el corte.
+
+- **Antigüedad.** Cada cliente guarda `oldestOpenDebtAt`. Al anotar se fija solo si el cliente no tenía fecha o la nota es más vieja. Al saldar, cancelar, perdonar o cerrar por fuera solo hay trabajo si la nota que se cierra era la más vieja: la misma transacción pone la fecha de la siguiente nota abierta, o la quita si ya no debe, con condición sobre el saldo del cliente que se leyó; si otro movimiento se adelanta, se reintenta. Una nota en duda sigue abierta y cuenta. La antigüedad es por cliente: todo su saldo cae en el grupo de su nota más vieja (hasta 7 días, 8 a 15, 16 a 30, más de 30), y la pantalla lo dice.
+- **Último pago.** `lastPaidAt` se escribe en la transacción que salda.
+- **Quién anotó y quién cobró.** La nota, el cobro y el comprobante guardan una etiqueta de la persona: el nombre de su cuenta (atributo `name`, hasta 40 caracteres) o, si no viene, «Dueña» o «Empleado». Nunca el correo. Los pagos que el cliente hizo desde su celular o en su día de pago no son cobro de nadie: no aparecen en este bloque y sí en «Cómo cobró», por origen.
+- **De lo que se cerró: con CoDi y por fuera** (7 y 30 días). Con CoDi es todo pago registrado en el periodo, abonos incluidos. Por fuera es lo que faltaba de cada nota cerrada con «Se pagó por fuera». El porcentaje es entero sobre la suma de ambos y suman 100; sin cierres no hay porcentaje. Lo cancelado y lo perdonado no entran. Los cierres por fuera anteriores a este cambio no tienen renglón `CLOSEOUT#` y no se cuentan.
+
+El verificador del invariante comprueba que `oldestOpenDebtAt` es la fecha de la nota abierta más vieja del cliente y que `lastPaidAt` es la de su comprobante más reciente.
 
 ### Día de pago
 

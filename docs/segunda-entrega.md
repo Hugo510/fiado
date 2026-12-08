@@ -207,6 +207,13 @@ Antes de escribir código se leyó esta especificación contra `main` y Hugo res
 7. **Bloque nuevo:** de lo que se cerró en 7 y en 30 días, qué parte se cobró con CoDi y qué parte se cerró por fuera, en pesos y en porcentaje.
 8. La antigüedad es por cliente y el tablero lo dice con claridad.
 
+Bloque «De lo que se cerró: con CoDi y por fuera», pedido el 8 de diciembre de 2026:
+
+- Dos periodos: 7 y 30 días. Pesos y porcentaje.
+- Con CoDi: todo pago registrado en el periodo, abonos incluidos. Por fuera: lo que faltaba de cada nota cerrada con «Se pagó por fuera». Lo cancelado y lo perdonado no entran.
+- Cada cierre por fuera deja un renglón con fecha (`CLOSEOUT#<fecha>#<nota>`), para leerlo por rango sin tocar las notas. Los cierres anteriores a este paso no lo tienen y no se cuentan.
+- Propuesta nuestra, pendiente de confirmación del equipo; si cambia la definición, cambia solo el cálculo del tablero.
+
 ### 8.4 Notas en duda
 
 1. **El candado está en la base de datos.** Mientras está en duda, la nota guarda `availableCents = 0`, que es la condición de toda escritura que aparta. Hay una prueba por origen: cobrar todo, notas elegidas, abono en mostrador (solicitud y link), pago del cliente (todo y abono), día de pago automático y de un toque.

@@ -81,6 +81,10 @@ class Settlement:
     settles_charge: bool = True
     """El cobro pasa de PENDING a PAID y suelta lo apartado. `False` en un pago
     tardío o adicional, que no cambia su cobro y sale de lo disponible."""
+    moves_oldest: bool = False
+    """El pago cierra la nota abierta más vieja del cliente: su fecha cambia."""
+    oldest_open_after: int | None = None
+    """Con `moves_oldest`: la fecha de la nota abierta más vieja que queda, si queda alguna."""
 
     @property
     def amount_cents(self) -> int:
@@ -269,6 +273,19 @@ class IdempotencyKeyUsed(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class OutsideClosure:
+    """Una nota cerrada como «se pagó por fuera». No es un pago."""
+
+    debt_id: str
+    customer_id: str
+    cents: int
+    """Lo que faltaba de la nota al cerrarla."""
+    closed_at: int
+    by: str
+    by_label: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class CounterEvent:
     """Aviso para el mostrador. Caduca solo."""
 
@@ -452,12 +469,14 @@ class Ledger(Protocol):
         by: str,
         at: int,
         reason: ForgiveReason = ForgiveReason.FORGIVEN,
+        by_label: str | None = None,
     ) -> None:
         """OPEN -> FORGIVEN: guarda lo perdonado y baja el saldo en una transacción.
 
         `debt` es la nota tal como se leyó; `Conflict` si cambió o tiene algo
-        apartado. Con `SETTLED_OUTSIDE` es «Se pagó por fuera». Si estaba en
-        duda, la misma transacción resuelve la duda.
+        apartado. Con `SETTLED_OUTSIDE` es «Se pagó por fuera»: la misma
+        transacción deja un renglón de cierre con su fecha, para sumar lo cerrado
+        por fuera sin recorrer notas. Si estaba en duda, también resuelve la duda.
         """
 
     def dispute_debt(
@@ -514,6 +533,9 @@ class Ledger(Protocol):
 
     def list_receipts_issued_between(self, start: int, end: int) -> Sequence[Receipt]:
         """Los comprobantes registrados en `[start, end)`, por rango de llave."""
+
+    def list_outside_closures_between(self, start: int, end: int) -> Sequence["OutsideClosure"]:
+        """Lo cerrado como «se pagó por fuera» en `[start, end)`, por rango de llave."""
 
     def list_exceptions_created_between(self, start: int, end: int) -> Sequence[ExceptionRecord]:
         """Las excepciones abiertas en `[start, end)`, por rango de llave."""

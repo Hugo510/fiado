@@ -45,7 +45,13 @@ def current_actor() -> Actor:
     if not user_id or not groups & {Role.OWNER.value, Role.EMPLOYEE.value}:
         raise Forbidden("Tu usuario no tiene un rol en este negocio.", "NO_ROLE")
     role = Role.OWNER if Role.OWNER.value in groups else Role.EMPLOYEE
-    return Actor(user_id=user_id, role=role, email=claims.get("email"))
+    name = claims.get("name")
+    return Actor(
+        user_id=user_id,
+        role=role,
+        email=claims.get("email"),
+        name=name if isinstance(name, str) else None,
+    )
 
 
 def _body() -> dict[str, Any]:
@@ -405,6 +411,13 @@ def summary() -> Response:
     actor = current_actor()
     date = (app.current_event.query_string_parameters or {}).get("date")
     return _json(presenters.summary(bootstrap.summaries().day(actor, date)))
+
+
+@app.get("/api/dashboard")
+def dashboard() -> Response:
+    """«Fiado en la calle». Solo del dueño."""
+    actor = current_actor()
+    return _json(presenters.dashboard(bootstrap.dashboards().get(actor), actor))
 
 
 @app.get("/api/exceptions")

@@ -416,6 +416,9 @@ def test_un_choque_entre_transacciones_de_dynamodb_cuenta_como_conflicto_reinten
     from fiado.infrastructure.dynamodb_ledger import DynamoDbLedger
 
     class Colliding:
+        def get_item(self, **_: object) -> dict[str, object]:
+            return {}  # cancelar una nota lee antes a su cliente
+
         def transact_write_items(self, **_: object) -> None:
             raise ClientError(
                 {

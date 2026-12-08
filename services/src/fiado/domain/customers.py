@@ -25,6 +25,11 @@ class Customer:
     """Suma de lo que falta de sus notas en duda. Sigue contando en su saldo."""
     disputed_count: int = 0
     """Cuántas de sus notas están en duda."""
+    oldest_open_debt_at: int | None = None
+    """Cuándo se anotó su nota abierta más vieja. Sin notas abiertas, no hay fecha.
+    Cambia en las mismas transacciones que anotan, saldan, cancelan o perdonan."""
+    last_paid_at: int | None = None
+    """Cuándo se registró su último pago."""
     link_version: int = 1
     """Versión de su enlace de Mi cuenta. Subirla anula los enlaces anteriores."""
     link_enabled: bool = True

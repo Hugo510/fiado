@@ -4,6 +4,7 @@ Una nota se paga en una o varias partes. Lo que un cobro vigente ya apartó no
 puede entrar en otro cobro: «en cobro» no es un estado, es `reserved_cents > 0`.
 """
 
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
@@ -59,6 +60,8 @@ class Debt:
     created_by: str
     created_at: int
     status: DebtStatus = DebtStatus.OPEN
+    created_by_label: str | None = None
+    """Cómo se nombra a quien la anotó, guardado al anotar. Nunca un correo."""
     paid_cents: int = 0
     """Lo que ya confirmó pey para esta nota."""
     reserved_cents: int = 0
@@ -237,6 +240,7 @@ def new_debt(
     amount_cents: object,
     created_by: str,
     now: int,
+    created_by_label: str | None = None,
 ) -> Debt:
     if type(amount_cents) is not int or amount_cents <= 0:
         raise ValidationError("El monto debe ser mayor a cero.", "INVALID_AMOUNT")
@@ -256,4 +260,16 @@ def new_debt(
         amount_cents=amount_cents,
         created_by=created_by,
         created_at=now,
+        created_by_label=created_by_label,
     )
+
+
+def oldest_open_at(debts: Iterable[Debt], excluding: Collection[str] = ()) -> int | None:
+    """Cuándo se anotó la nota abierta más vieja, sin contar las que se están cerrando.
+
+    Una nota en duda sigue abierta y cuenta. Sin notas abiertas no hay fecha.
+    """
+    dates = [
+        debt.created_at for debt in debts if debt.counts_in_balance and debt.id not in excluding
+    ]
+    return min(dates) if dates else None
