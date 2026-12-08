@@ -34,7 +34,7 @@ export function BarraInferior({ isOwner, storeName, soloEscritorio = false }: Pr
       aria-label="Secciones"
       className={cx(
         "fixed inset-x-0 bottom-0 z-30 border-t-(length:--borde-ancho) border-borde bg-fondo pb-[env(safe-area-inset-bottom)]",
-        "lateral:inset-y-0 lateral:right-auto lateral:w-(--ancho-lateral) lateral:border-t-0 lateral:border-r-(length:--borde-ancho) lateral:pb-0",
+        "lateral:inset-y-0 lateral:top-(--alto-franja) lateral:right-auto lateral:w-(--ancho-lateral) lateral:border-t-0 lateral:border-r-(length:--borde-ancho) lateral:pb-0",
         "apaisado:pl-[env(safe-area-inset-left)] escritorio:p-5",
         soloEscritorio && "hidden lateral:block",
       )}

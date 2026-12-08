@@ -11,6 +11,9 @@ const nextConfig: NextConfig = {
   trailingSlash: true,
   images: { unoptimized: true },
   devIndicators: false,
+  // Solo en desarrollo: el entorno de demostración compila en su propia carpeta
+  // para poder correr junto al normal.
+  ...(process.env.FIADO_NEXT_DIST ? { distDir: process.env.FIADO_NEXT_DIST } : {}),
   env: { NEXT_PUBLIC_BUILD_ID: buildId },
   // Tailwind 4 con el cargador de Turbopack, como indica la guía de Next.js.
   turbopack: {

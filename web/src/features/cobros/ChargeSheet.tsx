@@ -9,6 +9,7 @@ import { Sheet } from "@/components/ui/Sheet";
 import { TarjetaCodigo } from "@/components/ui/TarjetaCodigo";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { ApiError } from "@/lib/api";
+import { completeTourStep } from "@/lib/demo";
 import { formatCents } from "@/lib/money";
 import type { Channel, Charge, Customer } from "@/lib/types";
 
@@ -51,6 +52,7 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
         body: debtIds ? { debtIds, channel } : { customerId: customer.id, amountCents, channel },
         idempotencyKey: `${key.current}${channel}`.slice(0, 64),
       });
+      completeTourStep("cobrar");
       onCreated(created);
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "CHANNEL_UNAVAILABLE") {
@@ -101,7 +103,9 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
             Mandar el cobro a su celular
           </BotonSecundario>
           <p className="pt-2 text-center text-nota text-tinta-suave">
-            Le llega a su banco, al {customer.phoneMasked}.
+            {me?.store.demo
+              ? "En la demostración solo sale a celulares autorizados. Cobra con código."
+              : `Le llega a su banco, al ${customer.phoneMasked}.`}
           </p>
         </div>
         {linkEnabled && !linkUnavailable && (

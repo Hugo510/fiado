@@ -17,6 +17,8 @@
   --alto-tecla: 58px;
   --alto-barra: 72px;
   --ancho-lateral: 16rem;
+  /* Alto de la franja fija de la tienda de demostración. Fuera de ella, cero. */
+  --alto-franja: 0px;
   --lado-avatar: 40px;
   /* «Canto de botones principales y teclas (4 a 5 px)»: teclas y secundarios usan 4. */
   --canto-tecla: calc(var(--canto) - 1px);
@@ -174,7 +176,8 @@
   }
 
   body {
-    min-height: 100dvh;
+    padding-top: var(--alto-franja);
+    min-height: calc(100dvh - var(--alto-franja));
     overscroll-behavior-y: none;
     font-size: 1rem;
     line-height: 1.375rem;
@@ -315,6 +318,17 @@
     min-width: var(--toque);
     transform: translateY(-50%);
   }
+}
+
+/* La tienda de demostración lleva una franja fija arriba; todo lo demás baja.
+   Va fuera de las capas para ganarle al valor de :root. */
+html[data-demo] {
+  --alto-franja: 2.25rem;
+}
+
+/* El alto de la pantalla que queda bajo la franja de demostración. */
+@utility min-h-pantalla {
+  min-height: calc(100dvh - var(--alto-franja));
 }
 
 @utility pt-safe {

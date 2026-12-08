@@ -13,6 +13,8 @@ export interface Me {
     readonly minPartialCents: number;
     /** Si al cobrar se ofrece «Crear un link de pago». Lo enciende el dueño. */
     readonly paymentLinkEnabled: boolean;
+    /** Este despliegue es la tienda de demostración. Lo dice el servidor. */
+    readonly demo?: boolean;
   };
 }
 
@@ -215,6 +217,8 @@ export interface Receipt {
   readonly balanceAfterCents: number;
   readonly chargeId: string;
   readonly trackingKey: string | null;
+  /** Pago simulado de la tienda de demostración: no se movió dinero. */
+  readonly demo?: boolean;
   /** Token de su enlace público. Solo llega al pedir un comprobante, no en listas. */
   readonly shareToken?: string | null;
 }
@@ -261,7 +265,7 @@ export interface PublicDebt {
 
 /** Mi cuenta: lo que el cliente ve con su enlace. */
 export interface PublicAccount {
-  readonly store: { readonly name: string };
+  readonly store: { readonly name: string; readonly demo?: boolean };
   readonly customer: {
     readonly firstName: string;
     readonly phoneLast4: string;
@@ -291,6 +295,7 @@ export interface PublicAccount {
     readonly kind: "FULL" | "PARTIAL";
     readonly origin: Origin;
     readonly late: boolean;
+    readonly demo?: boolean;
   }[];
 }
 
@@ -324,6 +329,8 @@ export interface ReceiptCard {
   readonly lines?: readonly { readonly concept: string; readonly cents: number }[];
   readonly balanceAfterCents?: number;
   readonly trackingKey?: string | null;
+  /** Pago simulado de la tienda de demostración: nunca se presenta como confirmado por CoDi. */
+  readonly demo?: boolean;
 }
 
 /** Uno de sus comprobantes, visto por el cliente en Mi cuenta. */
@@ -351,6 +358,8 @@ export interface SummaryPayment {
   readonly folio: string | null;
   readonly origin: Origin | null;
   readonly late: boolean;
+  /** Pago simulado: no cuenta en lo cobrado. */
+  readonly demo?: boolean;
 }
 
 export interface DaySummary {
@@ -370,6 +379,9 @@ export interface DaySummary {
   readonly owingCustomers: number;
   /** Casos abiertos en la bandeja, de cualquier día. */
   readonly openExceptions: number;
+  /** Pagos simulados del día (tienda de demostración). Van aparte de lo cobrado. */
+  readonly simulatedCents?: number;
+  readonly simulatedCount?: number;
   readonly payments: readonly SummaryPayment[];
 }
 

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { ServiceWorker } from "@/components/ServiceWorker";
 import { ToastProvider } from "@/components/ui/Toasts";
+import { DemoBand } from "@/features/demo/DemoBand";
 import { MostradorProvider } from "@/features/mostrador/MostradorProvider";
 import { SessionProvider } from "@/features/sesion/SessionProvider";
 import "./globals.css";
@@ -72,6 +73,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <SessionProvider>
           <ToastProvider>
             <MostradorProvider>
+              <DemoBand />
               <OfflineBanner />
               {children}
             </MostradorProvider>

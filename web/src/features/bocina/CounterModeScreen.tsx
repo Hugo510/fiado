@@ -60,7 +60,7 @@ function CounterMode() {
   const [last, ...previous] = counterList(today.data?.events ?? [], feed);
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col gap-4 px-5 pt-safe pb-[calc(env(safe-area-inset-bottom)+var(--espacio-5))]">
+    <main className="mx-auto flex min-h-pantalla w-full max-w-2xl flex-col gap-4 px-5 pt-safe pb-[calc(env(safe-area-inset-bottom)+var(--espacio-5))]">
       <header className="flex min-h-toque items-center justify-between gap-3 pt-2">
         <Logo className="h-7 shrink-0" />
         <h1 className="sr-only">Modo mostrador</h1>

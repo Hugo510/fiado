@@ -12,6 +12,7 @@ import {
 } from "react";
 import { ApiError, apiFetch, type ApiRequest } from "@/lib/api";
 import { loadConfig } from "@/lib/config";
+import { markDemoStore } from "@/lib/demo";
 import type { Me } from "@/lib/types";
 import { CognitoAuth, DevAuth, type AuthProvider, type SignInResult } from "./auth";
 
@@ -52,7 +53,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setStatus("signedOut");
         return;
       }
-      setMe(await apiFetch<Me>("/api/me", { token }));
+      const found = await apiFetch<Me>("/api/me", { token });
+      markDemoStore(found.store.demo);
+      setMe(found);
       setStatus("signedIn");
     } catch (error) {
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {

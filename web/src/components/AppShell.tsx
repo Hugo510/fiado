@@ -48,7 +48,7 @@ export function AppShell({
 
   if (status === "unavailable") {
     return (
-      <main className="ancho-contenido grid min-h-dvh content-center px-5">
+      <main className="ancho-contenido grid min-h-pantalla content-center px-5">
         <LoadError
           error={new Error("Revisa tu conexión a internet y vuelve a intentarlo.")}
           onRetry={() => void refresh()}
@@ -60,11 +60,11 @@ export function AppShell({
 
   const ancho = cx("ancho-contenido", wide && "ancho-doble");
   return (
-    <div className="flex min-h-dvh w-full flex-col lateral:pl-(--ancho-lateral) apaisado:pr-[env(safe-area-inset-right)]">
+    <div className="flex min-h-pantalla w-full flex-col lateral:pl-(--ancho-lateral) apaisado:pr-[env(safe-area-inset-right)]">
       <header
         className={cx(
           ancho,
-          "pt-safe sticky top-0 z-20 flex min-h-toque items-center justify-between gap-3 bg-fondo px-5 pb-2",
+          "pt-safe sticky top-(--alto-franja) z-20 flex min-h-toque items-center justify-between gap-3 bg-fondo px-5 pb-2",
           // En escritorio el logo y el negocio viven en el menú lateral.
           !back && "escritorio:hidden",
         )}
@@ -117,7 +117,7 @@ export function AppShell({
 export function Splash() {
   return (
     <div
-      className="grid min-h-dvh animate-pulse place-items-center"
+      className="grid min-h-pantalla animate-pulse place-items-center"
       role="status"
       aria-label="Cargando"
     >

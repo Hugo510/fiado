@@ -15,11 +15,17 @@ export interface AppConfig {
 
 let cached: Promise<AppConfig> | undefined;
 
+/**
+ * Siempre /config.json, salvo en el segundo entorno local de desarrollo (la
+ * tienda de demostración), que comparte carpeta con el normal y usa otro archivo.
+ */
+const CONFIG_PATH = process.env.NEXT_PUBLIC_FIADO_CONFIG || "/config.json";
+
 export function loadConfig(): Promise<AppConfig> {
-  cached ??= fetch("/config.json", { cache: "no-store" })
+  cached ??= fetch(CONFIG_PATH, { cache: "no-store" })
     .then((response) => {
       if (!response.ok) {
-        throw new Error(`No se pudo cargar /config.json (${response.status})`);
+        throw new Error(`No se pudo cargar ${CONFIG_PATH} (${response.status})`);
       }
       return response.json() as Promise<AppConfig>;
     })
