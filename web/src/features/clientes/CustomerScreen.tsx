@@ -235,7 +235,7 @@ function CustomerAccount({ id }: { id: string }) {
                       aria-label={
                         debt.paidCents > 0
                           ? `Perdonar el resto de la nota ${debt.concept}`
-                          : `Cancelar la nota ${debt.concept}`
+                          : `Cancelar nota ${debt.concept}`
                       }
                       className={`${CLASE_ENLACE} justify-self-start pl-3`}
                     >

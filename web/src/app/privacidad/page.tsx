@@ -12,7 +12,7 @@ const SECTIONS: ReadonlyArray<readonly [string, string]> = [
   ],
   [
     "Para qué los usamos",
-    "Para llevar la cuenta de lo que te fiamos y para enviarte la solicitud de cobro a la aplicación de tu banco cuando decidas pagar. No los usamos para publicidad.",
+    "Para llevar la cuenta de lo que te fiamos y para enviarte la solicitud de cobro a la aplicación de tu banco cuando decidas pagar o, si lo autorizaste, en tu día de pago. No los usamos para publicidad.",
   ],
   [
     "Con quién se comparten",
@@ -25,6 +25,10 @@ const SECTIONS: ReadonlyArray<readonly [string, string]> = [
   [
     "Tu cuenta en tu celular",
     "La tienda puede compartirte un enlace para ver tu cuenta: tu nombre de pila, los últimos cuatro dígitos de tu celular, tu saldo, tus notas abiertas y tus pagos. No muestra a otros clientes ni quién de la tienda anotó cada cosa. El enlace da acceso a quien lo tenga: no lo reenvíes. Si lo compartiste por error, pide en la tienda que lo anulen y deja de servir en ese momento. También caduca solo si pasan 180 días sin usarse.",
+  ],
+  [
+    "Tu día de pago",
+    "Tú o la tienda pueden fijar el día en que acostumbras pagar. Solo si lo autorizas, ese día te llega la solicitud de cobro a la aplicación de tu banco: como máximo dos en el día, nunca de noche, y pagas solo si la aceptas. Guardamos la fecha en que lo autorizaste y quién lo registró. Puedes apagarlo cuando quieras desde tu enlace o en la tienda. Fiado no te envía mensajes: los recordatorios los manda la tienda desde su propio teléfono.",
   ],
   [
     "Tus comprobantes",
