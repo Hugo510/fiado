@@ -11,6 +11,8 @@ export interface Me {
     readonly name: string;
     /** Abono mínimo. Cobrar todo lo disponible no tiene mínimo. */
     readonly minPartialCents: number;
+    /** Si al cobrar se ofrece «Crear un link de pago». Lo enciende el dueño. */
+    readonly paymentLinkEnabled: boolean;
   };
 }
 
@@ -50,6 +52,12 @@ export interface TodayEntry {
   readonly scheduledHour: number | null;
   /** Su cobro de día de pago en curso. */
   readonly charge: Charge | null;
+  /** Solicitudes automáticas que ya salieron hoy: la segunda es el «segundo cobro». */
+  readonly attempts: number;
+  /** Cuándo salió su último cobro de hoy, automático o mandado a mano. */
+  readonly sentAt: number | null;
+  /** Cuándo pagó hoy. */
+  readonly paidAt: number | null;
 }
 
 export interface TodayList {
@@ -174,6 +182,8 @@ export interface StoreSettings {
   readonly paydayHour: number;
   readonly paydayRetryHour: number;
   readonly paydayPushValiditySeconds: number;
+  /** «Crear un link de pago» al cobrar. Nace apagado. */
+  readonly paymentLinkEnabled: boolean;
 }
 
 /** Mi cuenta: lo que el cliente ve con su enlace. */

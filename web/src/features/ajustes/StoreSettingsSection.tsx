@@ -1,15 +1,19 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { BotonSecundario } from "@/components/ui/botones";
 import { ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
-import { Field, INPUT_CLASS } from "@/components/ui/Field";
+import { Field } from "@/components/ui/Field";
+import { Interruptor } from "@/components/ui/Interruptor";
+import { Selector } from "@/components/ui/Selector";
 import { useToast } from "@/components/ui/Toasts";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { formatCents, parsePesos, sanitizePesosInput } from "@/lib/money";
 import { PAYDAY_HOURS, hourLabel } from "@/lib/payday";
 import type { StoreSettings } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
+
+const HOUR_OPTIONS = PAYDAY_HOURS.map((hour) => [hour, hourLabel(hour)] as const);
 
 /** Ajustes del negocio: Mi cuenta encendida o apagada y el abono mínimo. Solo del dueño. */
 export function StoreSettingsSection() {
@@ -19,10 +23,9 @@ export function StoreSettingsSection() {
   const [saved, setSaved] = useState<StoreSettings | null>(null);
   const [minimum, setMinimum] = useState<string | null>(null);
   const [pendingAccount, setPendingAccount] = useState<boolean | null>(null);
+  const [pendingLink, setPendingLink] = useState<boolean | null>(null);
   const [hours, setHours] = useState<{ first: number; retry: number } | null>(null);
-  const firstId = useId();
-  const retryId = useId();
-  const [busy, setBusy] = useState<"account" | "minimum" | "hours" | null>(null);
+  const [busy, setBusy] = useState<"account" | "link" | "minimum" | "hours" | null>(null);
   const [error, setError] = useState<unknown>(null);
 
   const settings = saved ?? loaded.data?.settings;
@@ -30,7 +33,7 @@ export function StoreSettingsSection() {
   const cents = parsePesos(typed);
   const invalid = cents === null || cents < 100 || cents > 100_000;
 
-  const save = async (kind: "account" | "minimum" | "hours", body: Partial<StoreSettings>) => {
+  const save = async (kind: "account" | "link" | "minimum" | "hours", body: Partial<StoreSettings>) => {
     if (busy) return false;
     setBusy(kind);
     setError(null);
@@ -56,6 +59,18 @@ export function StoreSettingsSection() {
     const done = await save("account", { publicAccountEnabled: enabled });
     setPendingAccount(null);
     if (done) toast(enabled ? "Mi cuenta encendida" : "Mi cuenta apagada");
+  };
+  const linkOn = pendingLink ?? settings?.paymentLinkEnabled ?? false;
+  const toggleLink = async (enabled: boolean) => {
+    if (busy) return;
+    setPendingLink(enabled);
+    const done = await save("link", { paymentLinkEnabled: enabled });
+    setPendingLink(null);
+    if (done) {
+      toast(enabled ? "Link de pago encendido" : "Link de pago apagado");
+      // La sesión guarda si la hoja de cobro ofrece el link.
+      void refresh();
+    }
   };
   const saveMinimum = async (event: FormEvent) => {
     event.preventDefault();
@@ -93,24 +108,30 @@ export function StoreSettingsSection() {
         <LoadError error={loaded.error} onRetry={() => void loaded.reload()} />
       ) : (
         <>
-          <label className="flex min-h-toque cursor-pointer items-center gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3">
-            <span className="min-w-0 flex-1">
-              <span className="block text-nombre">Mi cuenta para clientes</span>
-              <span className="block text-nota text-tinta-suave">
-                {accountOn
-                  ? "Encendida: cada cliente ve su cuenta con su enlace."
-                  : "Apagada: ningún enlace de cliente abre."}
-              </span>
-            </span>
-            <input
-              type="checkbox"
-              role="switch"
-              checked={accountOn}
-              aria-busy={busy === "account" || undefined}
-              onChange={(event) => void toggleAccount(event.target.checked)}
-              className="size-6 shrink-0"
-            />
-          </label>
+          <Interruptor
+            className="rounded-radio border-(length:--borde-ancho) border-borde p-3"
+            title="Mi cuenta para clientes"
+            note={
+              accountOn
+                ? "Cada cliente ve su cuenta con su enlace."
+                : "Ningún enlace de cliente abre."
+            }
+            checked={accountOn}
+            busy={busy === "account"}
+            onChange={(enabled) => void toggleAccount(enabled)}
+          />
+          <Interruptor
+            className="rounded-radio border-(length:--borde-ancho) border-borde p-3"
+            title="Link de pago al cobrar"
+            note={
+              linkOn
+                ? "Al cobrar se ofrece «Crear un link de pago». La página de pey puede aceptar tarjeta."
+                : "Al cobrar solo se ofrecen el código y la solicitud al celular."
+            }
+            checked={linkOn}
+            busy={busy === "link"}
+            onChange={(enabled) => void toggleLink(enabled)}
+          />
 
           <form
             onSubmit={saveMinimum}
@@ -151,41 +172,21 @@ export function StoreSettingsSection() {
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-2">
-                <label htmlFor={firstId} className="text-etiqueta text-tinta">
-                  Primer cobro
-                </label>
-                <select
-                  id={firstId}
-                  value={first}
-                  onChange={(event) => setHours({ first: Number(event.target.value), retry })}
-                  className={INPUT_CLASS}
-                >
-                  {PAYDAY_HOURS.map((hour) => (
-                    <option key={hour} value={hour}>
-                      {hourLabel(hour)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid gap-2">
-                <label htmlFor={retryId} className="text-etiqueta text-tinta">
-                  Segundo cobro
-                </label>
-                <select
-                  id={retryId}
-                  value={retry}
-                  aria-invalid={hoursInvalid || undefined}
-                  onChange={(event) => setHours({ first, retry: Number(event.target.value) })}
-                  className={INPUT_CLASS}
-                >
-                  {PAYDAY_HOURS.map((hour) => (
-                    <option key={hour} value={hour}>
-                      {hourLabel(hour)}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <Selector
+                label="Primer cobro"
+                title="Hora del primer cobro"
+                value={first}
+                options={HOUR_OPTIONS}
+                onChange={(hour) => setHours({ first: hour, retry })}
+              />
+              <Selector
+                label="Segundo cobro"
+                title="Hora del segundo cobro"
+                value={retry}
+                options={HOUR_OPTIONS}
+                invalid={hoursInvalid}
+                onChange={(hour) => setHours({ first, retry: hour })}
+              />
             </div>
             {hoursInvalid && (
               <p

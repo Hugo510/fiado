@@ -93,7 +93,7 @@ test("el tendero comparte la cuenta y el cliente, sin sesión, ve solo lo suyo",
   await cliente.keyboard.press("Enter");
   const comprobante = cliente.getByRole("article", { name: /Comprobante F-/ });
   await expect(comprobante.getByText("Pago confirmado por CoDi")).toBeVisible();
-  await expect(comprobante.getByText("Quedó debiendo")).toBeVisible();
+  await expect(comprobante.getByText("Te falta pagar")).toBeVisible();
   const check = await copyLink(cliente);
   expect(check).toMatch(/\/comprobante\/#r=[0-9a-f]+\.[\w-]{43}$/);
 
@@ -187,13 +187,13 @@ test("la dueña apaga Mi cuenta para todo el negocio y cambia el abono mínimo",
   await expect(apagador).toBeChecked();
   try {
     await apagador.uncheck();
-    await expect(oficina.page.getByText("Apagada: ningún enlace de cliente abre.")).toBeVisible();
+    await expect(oficina.page.getByText("Ningún enlace de cliente abre.")).toBeVisible();
     await cliente.goto(url);
     await expect(cliente.getByRole("heading", { name: "Este enlace no sirve" })).toBeVisible();
   } finally {
     await apagador.check();
   }
-  await expect(oficina.page.getByText(/Encendida: cada cliente ve su cuenta/)).toBeVisible();
+  await expect(oficina.page.getByText(/Cada cliente ve su cuenta/)).toBeVisible();
   await cliente.reload();
   await expect(cliente.getByRole("heading", { name: `Hola, ${lupita.firstName}` })).toBeVisible();
 

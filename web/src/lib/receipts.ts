@@ -1,5 +1,12 @@
 import type { Channel, Origin, Receipt } from "./types";
 
+/**
+ * Quién lee el comprobante: la tienda habla del cliente («su celular»), el
+ * cliente se lee a sí mismo («tu celular») y la comprobación pública no supone
+ * quién la abre.
+ */
+export type ReceiptVoice = "tienda" | "cliente" | "publico";
+
 /** De dónde salió el cobro, dicho como lo diría el tendero. */
 export const ORIGIN_LABEL: Record<Origin, string> = {
   COUNTER: "en el mostrador",
@@ -7,11 +14,41 @@ export const ORIGIN_LABEL: Record<Origin, string> = {
   PAYDAY: "en su día de pago",
 };
 
+const ORIGIN_BY_VOICE: Record<ReceiptVoice, Record<Origin, string>> = {
+  tienda: ORIGIN_LABEL,
+  cliente: {
+    COUNTER: "en el mostrador",
+    CUSTOMER: "desde tu celular",
+    PAYDAY: "en tu día de pago",
+  },
+  publico: {
+    COUNTER: "en el mostrador",
+    CUSTOMER: "desde el celular del cliente",
+    PAYDAY: "en el día de pago",
+  },
+};
+
 export const CHANNEL_LABEL: Record<Channel, string> = {
   QR: "Código CoDi",
   PUSH: "Solicitud CoDi a su celular",
   LINK: "Link de pago",
 };
+
+const PUSH_BY_VOICE: Record<ReceiptVoice, string> = {
+  tienda: CHANNEL_LABEL.PUSH,
+  cliente: "Solicitud CoDi a tu celular",
+  publico: "Solicitud CoDi al celular",
+};
+
+/** «Solicitud CoDi a tu celular, en tu día de pago»: la forma de pago según quién la lee. */
+export function paymentMethodLabel(
+  channel: Channel,
+  origin: Origin | null | undefined,
+  voice: ReceiptVoice,
+): string {
+  const how = channel === "PUSH" ? PUSH_BY_VOICE[voice] : CHANNEL_LABEL[channel];
+  return origin ? `${how}, ${ORIGIN_BY_VOICE[voice][origin]}` : how;
+}
 
 /** «Abono» si el cliente siguió debiendo de lo que se le podía cobrar; si no, «Pago». */
 export function receiptTitle(receipt: Pick<Receipt, "kind">): string {

@@ -52,10 +52,19 @@ test("las horas ofrecidas quedan fuera del horario de silencio", () => {
 
 test("la fecha siguiente y los estados de «Hoy cobran»", () => {
   assert.equal(dueDateLabel("2026-12-11"), "viernes, 11 de diciembre");
-  assert.equal(todayStatusLabel("SCHEDULED", 10), "Programado para las 10:00");
-  assert.equal(todayStatusLabel("SENT", null), "Cobro enviado");
-  assert.equal(todayStatusLabel("PAID", null), "Pagó");
-  assert.equal(todayStatusLabel("NOT_PAID", null), "No pagó");
-  assert.equal(todayStatusLabel("FAILED", null), "No se pudo mandar");
-  assert.equal(todayStatusLabel("NO_AUTO", null), "Sin cobro automático");
+  const row = (status, extra = {}) =>
+    todayStatusLabel({ status, scheduledHour: null, attempts: 0, sentAt: null, paidAt: null, ...extra });
+  // Horas locales del equipo: la pantalla dice la hora como la ve el negocio.
+  const at = (hour, minute) => new Date(2026, 11, 11, hour, minute).getTime() / 1000;
+  assert.equal(row("SCHEDULED", { scheduledHour: 10 }), "Programado para las 10:00");
+  assert.equal(row("SCHEDULED", { scheduledHour: 18, attempts: 1 }), "Programado para las 18:00");
+  assert.equal(row("SENT", { attempts: 1, sentAt: at(10, 0) }), "Cobro enviado · 10:00");
+  assert.equal(row("SENT", { attempts: 2, sentAt: at(18, 0) }), "Segundo cobro enviado · 18:00");
+  assert.equal(row("SENT", { sentAt: at(12, 7) }), "Cobro enviado · 12:07", "mandado a mano");
+  assert.equal(row("SENT"), "Cobro enviado");
+  assert.equal(row("PAID", { paidAt: at(10, 14) }), "Pagó a las 10:14");
+  assert.equal(row("PAID"), "Pagó");
+  assert.equal(row("NOT_PAID", { attempts: 2 }), "No pagó");
+  assert.equal(row("FAILED"), "No se pudo mandar");
+  assert.equal(row("NO_AUTO"), "Sin cobro automático");
 });

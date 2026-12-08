@@ -1,9 +1,10 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useState } from "react";
 import { BotonPrincipal, CLASE_ENLACE } from "@/components/ui/botones";
+import { Casilla } from "@/components/ui/Casilla";
 import { ErrorNote } from "@/components/ui/Feedback";
-import { INPUT_CLASS } from "@/components/ui/Field";
+import { Interruptor } from "@/components/ui/Interruptor";
 import { Filtro } from "@/components/ui/Filtro";
 import { PastillaEstado } from "@/components/ui/PastillaEstado";
 import { Sheet } from "@/components/ui/Sheet";
@@ -77,8 +78,6 @@ function Editor({
   phoneHint,
   onSave,
 }: Pick<Props, "payday" | "firstName" | "phoneHint" | "onSave"> & { store: boolean }) {
-  const monthId = useId();
-  const consentId = useId();
   const [frequency, setFrequency] = useState<Frequency>(payday?.frequency ?? "WEEKLY");
   const [weekday, setWeekday] = useState<number | null>(
     payday?.frequency === "WEEKLY" && typeof payday.day === "number" ? payday.day : null,
@@ -146,62 +145,52 @@ function Editor({
         <p className="text-tinta-suave">Los días 15 y el último de cada mes.</p>
       )}
       {frequency === "MONTHLY" && (
-        <div className="grid gap-2">
-          <label htmlFor={monthId} className="text-etiqueta text-tinta">
+        <div role="group" aria-label="Qué día del mes" className="grid gap-2">
+          <p aria-hidden className="text-etiqueta text-tinta">
             Qué día del mes
-          </label>
-          <select
-            id={monthId}
-            value={String(monthDay)}
-            onChange={(event) =>
-              setMonthDay(event.target.value === "LAST" ? "LAST" : Number(event.target.value))
-            }
-            className={INPUT_CLASS}
-          >
+          </p>
+          <div className="grid grid-cols-7 gap-1">
             {MONTH_DAYS.map((day) => (
-              <option key={day} value={day}>
-                Día {day}
-              </option>
+              <Filtro
+                key={day}
+                selected={monthDay === day}
+                onClick={() => setMonthDay(day)}
+                aria-label={`Día ${day}`}
+                className="px-0"
+              >
+                <span aria-hidden>{day}</span>
+              </Filtro>
             ))}
-            <option value="LAST">Último día del mes</option>
-          </select>
+          </div>
+          <Filtro
+            selected={monthDay === "LAST"}
+            onClick={() => setMonthDay("LAST")}
+            className="justify-self-start"
+          >
+            Último día del mes
+          </Filtro>
         </div>
       )}
 
       <div className="grid gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3">
-        <label className="flex min-h-toque cursor-pointer items-center gap-3">
-          <span className="min-w-0 flex-1">
-            <span className="block text-nombre">
-              {store ? "Mandarle el cobro ese día" : "Recibir el cobro en mi celular ese día"}
-            </span>
-            <span className="block text-nota text-tinta-suave">
-              {store
-                ? `Le llega a la app de su banco, al ${phoneHint}, por todo lo que deba. Máximo dos veces ese día.`
-                : `Te llega a la app de tu banco, al celular ${phoneHint}, por lo que debas ese día. Tú decides si lo aceptas, y puedes apagarlo cuando quieras.`}
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={autoPush}
-            onChange={(event) => setAutoPush(event.target.checked)}
-            className="size-6 shrink-0"
-          />
-        </label>
+        <Interruptor
+          title={store ? "Mandarle el cobro ese día" : "Recibir el cobro en mi celular ese día"}
+          note={
+            store
+              ? `Le llega a la app de su banco, al ${phoneHint}, por todo lo que deba. Máximo dos veces ese día.`
+              : `Te llega a la app de tu banco, al celular ${phoneHint}, por lo que debas ese día. Tú decides si lo aceptas, y puedes apagarlo cuando quieras.`
+          }
+          checked={autoPush}
+          onChange={setAutoPush}
+        />
         {needsConsent && (
-          <label
-            htmlFor={consentId}
-            className="flex min-h-toque cursor-pointer items-center gap-3 rounded-radio-sm bg-amarillo-tenue px-3 py-2"
+          <Casilla
+            checked={consent}
+            onChange={setConsent}
+            className="rounded-radio-sm bg-amarillo-tenue px-3 py-2"
           >
-            <input
-              id={consentId}
-              type="checkbox"
-              checked={consent}
-              onChange={(event) => setConsent(event.target.checked)}
-              className="size-6 shrink-0"
-            />
             <span className="text-etiqueta text-tinta">{firstName} me lo autorizó</span>
-          </label>
+          </Casilla>
         )}
         {store && payday?.autoPush && payday.autoPushConsentAt !== null && autoPush && (
           <p className="text-nota text-tinta-suave">
@@ -242,7 +231,7 @@ export function PaydaySummary({ payday, own = false }: { payday: Payday; own?: b
   return (
     <div className="grid justify-items-start gap-1">
       <p className="text-nombre break-words">
-        {own ? `Tu día de pago: ${label}` : label.charAt(0).toUpperCase() + label.slice(1)}
+        {label.charAt(0).toUpperCase() + label.slice(1)}
       </p>
       {payday.nextDueDate && (
         <p className="text-nota text-tinta-suave">Próximo: {dueDateLabel(payday.nextDueDate)}</p>

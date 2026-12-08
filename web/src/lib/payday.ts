@@ -72,15 +72,34 @@ export function dueDateLabel(isoDate: string): string {
   }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
-/** Lo que dice la pastilla de «Hoy cobran». */
-export function todayStatusLabel(status: TodayStatus, scheduledHour: number | null): string {
-  switch (status) {
+/** Lo que hace falta de una fila de «Hoy cobran» para decir su estado. */
+export interface TodayState {
+  readonly status: TodayStatus;
+  readonly scheduledHour: number | null;
+  readonly attempts: number;
+  readonly sentAt: number | null;
+  readonly paidAt: number | null;
+}
+
+/** "10:14": la hora en 24 horas, como la dice el negocio en «Hoy cobran». */
+function clock24(seconds: number): string {
+  const date = new Date(seconds * 1000);
+  return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+/** Lo que dice la pastilla de «Hoy cobran»: el intento y su hora. */
+export function todayStatusLabel(entry: TodayState): string {
+  switch (entry.status) {
     case "SCHEDULED":
-      return scheduledHour === null ? "Programado" : `Programado para las ${hourLabel(scheduledHour)}`;
-    case "SENT":
-      return "Cobro enviado";
+      return entry.scheduledHour === null
+        ? "Programado"
+        : `Programado para las ${hourLabel(entry.scheduledHour)}`;
+    case "SENT": {
+      const which = entry.attempts >= 2 ? "Segundo cobro enviado" : "Cobro enviado";
+      return entry.sentAt === null ? which : `${which} · ${clock24(entry.sentAt)}`;
+    }
     case "PAID":
-      return "Pagó";
+      return entry.paidAt === null ? "Pagó" : `Pagó a las ${clock24(entry.paidAt)}`;
     case "NOT_PAID":
       return "No pagó";
     case "FAILED":

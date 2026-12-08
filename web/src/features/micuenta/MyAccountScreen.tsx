@@ -9,12 +9,15 @@ import { BotonPrincipal, BotonSecundario, CLASE_ENLACE, TRAZO } from "@/componen
 import { CompartirEnlace } from "@/components/ui/CompartirEnlace";
 import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { CLASE_FILA } from "@/components/ui/FilaCliente";
+import { Folio } from "@/components/ui/Folio";
 import { Money } from "@/components/ui/Money";
 import { PastillaEstado } from "@/components/ui/PastillaEstado";
 import { TarjetaComprobante } from "@/components/ui/TarjetaComprobante";
+import { TarjetaPorCobrar } from "@/components/ui/TarjetaPorCobrar";
 import { PaydaySheet, PaydaySummary, type PaydayBody } from "@/features/diadepago/PaydaySheet";
 import { ApiError, apiFetch } from "@/lib/api";
 import { formatCents } from "@/lib/money";
+import { paydayLabel } from "@/lib/payday";
 import { receiptUrl } from "@/lib/links";
 import { receiptTitle } from "@/lib/receipts";
 import { clockTime, dayOfMonth } from "@/lib/time";
@@ -119,32 +122,26 @@ function Account({ token }: { token: string }) {
         <h1 className="text-titular break-words">Hola, {customer.firstName}</h1>
       </header>
 
-      <section
-        aria-label="Tu saldo"
-        className="grid gap-1 rounded-radio-lg border-(length:--borde-ancho) border-tinta p-5 relieve relieve-lg relieve-tinta-plana"
-      >
-        {customer.balanceCents > 0 ? (
-          <>
-            <p className="text-etiqueta text-tinta-suave">Debes en la tienda</p>
-            <p>
-              <Money size="grande" acento cents={customer.balanceCents} />
-            </p>
-            {customer.reservedCents > 0 && (
-              <p className="text-nota text-tinta-suave">
-                {formatCents(customer.reservedCents)} ya están en un cobro en curso.
-              </p>
-            )}
-          </>
-        ) : (
-          <>
-            <p className="text-subtitulo">No debes nada</p>
-            <p>
-              <PastillaEstado tono="corriente">Al corriente</PastillaEstado>
-            </p>
-          </>
-        )}
-        <p className="text-nota text-tinta-suave">Celular terminado en {customer.phoneLast4}</p>
-      </section>
+      <div className="grid gap-2 pb-1.5">
+        <TarjetaPorCobrar
+          nombre="Tu saldo"
+          etiqueta={customer.balanceCents > 0 ? "Debes en la tienda" : "No debes nada"}
+          resumen={
+            customer.payday
+              ? `Tu día de pago: ${paydayLabel(customer.payday)}`
+              : customer.balanceCents > 0
+                ? undefined
+                : "Estás al corriente"
+          }
+        >
+          <Money size="grande" cents={customer.balanceCents} />
+        </TarjetaPorCobrar>
+      </div>
+      <p className="text-nota text-tinta-suave">
+        {customer.reservedCents > 0 &&
+          `${formatCents(customer.reservedCents)} ya están en un cobro en curso. `}
+        Celular terminado en {customer.phoneLast4}
+      </p>
 
       {ownCharge ? (
         <BotonPrincipal onClick={() => setPaying(true)}>
@@ -261,7 +258,7 @@ function Account({ token }: { token: string }) {
                   <span className="grid min-w-0 flex-1 pl-1">
                     <span className="font-extrabold break-words">{receiptTitle(receipt)}</span>
                     <span className="text-nota text-tinta-suave">
-                      {dayOfMonth(receipt.issuedAt)} · {receipt.folio}
+                      {dayOfMonth(receipt.issuedAt)} · <Folio>{receipt.folio}</Folio>
                       {receipt.late ? " · fuera de tiempo" : ""}
                     </span>
                   </span>
@@ -310,7 +307,7 @@ function OwnReceiptView({ token, id, onBack }: { token: string; id: string; onBa
         <LoadError error={found.error} onRetry={() => void found.reload()} />
       ) : (
         <>
-          <TarjetaComprobante receipt={found.data.receipt} />
+          <TarjetaComprobante voz="cliente" receipt={found.data.receipt} />
           <p className="text-nota text-tinta-suave">
             Cualquiera puede comprobarlo en vivo con este código. Una captura de pantalla no es un
             comprobante.

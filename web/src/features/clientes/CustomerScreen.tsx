@@ -1,12 +1,13 @@
 "use client";
 
-import { CalendarDays, Check, ChevronRight, Plus, Smartphone } from "lucide-react";
+import { CalendarDays, ChevronRight, Plus, Smartphone } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { Avatar } from "@/components/ui/Avatar";
 import { BotonPrincipal, BotonSecundario, CLASE_ENLACE, TRAZO } from "@/components/ui/botones";
+import { CONTROL_ESCONDIDO, FOCO_DENTRO, MarcaCasilla } from "@/components/ui/Casilla";
 import { EmptyState, ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { CLASE_FILA } from "@/components/ui/FilaCliente";
 import { Money } from "@/components/ui/Money";
@@ -204,24 +205,14 @@ function CustomerAccount({ id }: { id: string }) {
                   style={{ animationDelay: `${Math.min(index, 8) * 35}ms` }}
                 >
                   {canCharge ? (
-                    <label className={cx(CLASE_FILA, "cursor-pointer flex-wrap pl-3 has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-tinta")}>
+                    <label className={cx(CLASE_FILA, "cursor-pointer flex-wrap pl-3", FOCO_DENTRO)}>
                       <input
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggle(debt.id)}
-                        className="peer sr-only"
+                        className={CONTROL_ESCONDIDO}
                       />
-                      <span
-                        aria-hidden
-                        className={cx(
-                          "grid size-7 shrink-0 place-items-center rounded-radio-sm",
-                          checked
-                            ? "bg-tinta text-fondo"
-                            : "border-(length:--borde-ancho) border-borde-fuerte text-fondo",
-                        )}
-                      >
-                        <Check className="size-4" strokeWidth={4} />
-                      </span>
+                      <MarcaCasilla checked={checked} />
                       {detail}
                     </label>
                   ) : (

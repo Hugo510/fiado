@@ -73,6 +73,8 @@ function Customers({
   );
 
   const all = customers.data;
+  const failed = Boolean(customers.error) && !all;
+  const pending = failed ? "No se pudo cargar" : "Cargando la libreta…";
   const quick = useMemo(() => parseQuickDebt(query), [query]);
   const quickCents = quick ? parsePesos(quick.amountText) : null;
   const [quickBusy, setQuickBusy] = useState<string | null>(null);
@@ -134,7 +136,7 @@ function Customers({
             <TarjetaPorCobrar
               etiqueta="Por cobrar"
               resumen={
-                all ? `${owing.length} de ${all.length} clientes deben` : "Cargando la libreta…"
+                all ? `${owing.length} de ${all.length} clientes deben` : pending
               }
             >
               {all ? (
@@ -149,7 +151,7 @@ function Customers({
           ) : (
             <TarjetaPorCobrar
               etiqueta="Clientes que deben"
-              resumen={all ? `de ${all.length} en la libreta` : "Cargando la libreta…"}
+              resumen={all ? `de ${all.length} en la libreta` : pending}
             >
               <span className="text-cifra-grande">{all ? owing.length : "–"}</span>
             </TarjetaPorCobrar>
@@ -199,12 +201,13 @@ function Customers({
       </div>
 
       <div className="grid gap-3">
-        <TodaySection />
+        {/* Si la libreta no cargó, su error ya lo dice: «Hoy cobran» no lo repite. */}
+        {!failed && <TodaySection />}
         {all && all.length > 0 && (
           <h2 className="pt-1 text-etiqueta text-tinta-suave">Todos los clientes</h2>
         )}
         {customers.loading && <ListSkeleton />}
-        {customers.error && !all && (
+        {failed && (
           <LoadError error={customers.error} onRetry={() => void customers.reload()} />
         )}
         {all && all.length === 0 && (

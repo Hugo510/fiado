@@ -28,7 +28,7 @@ export function PublicReceiptCheck({ token }: { token: string }) {
         ) : found.data ? (
           <>
             <p className="text-subtitulo text-verde">Válido. Este pago sí se recibió.</p>
-            <TarjetaComprobante receipt={found.data.receipt} />
+            <TarjetaComprobante voz="publico" receipt={found.data.receipt} />
           </>
         ) : missing ? (
           <div className="grid gap-1 rounded-radio border-(length:--borde-ancho) border-amarillo bg-amarillo-tenue p-3">

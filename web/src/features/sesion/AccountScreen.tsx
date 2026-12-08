@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { BotonSecundario, TRAZO } from "@/components/ui/botones";
 import { CLASE_FILA } from "@/components/ui/FilaCliente";
+import { Interruptor } from "@/components/ui/Interruptor";
 import { StoreSettingsSection } from "@/features/ajustes/StoreSettingsSection";
 import { playPaidChime } from "@/features/mostrador/chime";
 import { cx } from "@/lib/cx";
@@ -35,24 +36,16 @@ function Account() {
           <p className="text-etiqueta">{isOwner ? "Dueño" : "Empleado"}</p>
         </section>
 
-        <label className="flex min-h-toque cursor-pointer items-center gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3">
-          <span className="min-w-0 flex-1">
-            <span className="block text-nombre">Sonido al recibir un pago</span>
-            <span className="block text-nota text-tinta-suave">
-              Una campanita cuando el cliente paga, además del aviso en pantalla.
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={sound}
-            onChange={(event) => {
-              setSound(event.target.checked);
-              if (event.target.checked) playPaidChime();
-            }}
-            className="size-6 shrink-0"
-          />
-        </label>
+        <Interruptor
+          className="rounded-radio border-(length:--borde-ancho) border-borde p-3"
+          title="Sonido al recibir un pago"
+          note="Una campanita cuando el cliente paga, además del aviso en pantalla."
+          checked={sound}
+          onChange={(enabled) => {
+            setSound(enabled);
+            if (enabled) playPaidChime();
+          }}
+        />
 
         {isOwner && <StoreSettingsSection />}
 

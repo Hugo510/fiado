@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatFolioInput, isCompleteFolio, receiptTitle } from "../src/lib/receipts.ts";
+import {
+  formatFolioInput,
+  isCompleteFolio,
+  paymentMethodLabel,
+  receiptTitle,
+} from "../src/lib/receipts.ts";
 
 test("el folio toma su formato mientras se escribe", () => {
   assert.equal(formatFolioInput(""), "");
@@ -25,4 +30,13 @@ test("solo un folio completo se puede buscar", () => {
 test("un comprobante parcial es un abono; el completo, un pago", () => {
   assert.equal(receiptTitle({ kind: "PARTIAL" }), "Abono");
   assert.equal(receiptTitle({ kind: "FULL" }), "Pago");
+});
+
+test("la forma de pago se dice según quién lee el comprobante", () => {
+  assert.equal(paymentMethodLabel("PUSH", "PAYDAY", "tienda"), "Solicitud CoDi a su celular, en su día de pago");
+  assert.equal(paymentMethodLabel("PUSH", "CUSTOMER", "cliente"), "Solicitud CoDi a tu celular, desde tu celular");
+  assert.equal(paymentMethodLabel("PUSH", "PAYDAY", "cliente"), "Solicitud CoDi a tu celular, en tu día de pago");
+  assert.equal(paymentMethodLabel("PUSH", "CUSTOMER", "publico"), "Solicitud CoDi al celular, desde el celular del cliente");
+  assert.equal(paymentMethodLabel("QR", "COUNTER", "cliente"), "Código CoDi, en el mostrador");
+  assert.equal(paymentMethodLabel("QR", null, "tienda"), "Código CoDi");
 });

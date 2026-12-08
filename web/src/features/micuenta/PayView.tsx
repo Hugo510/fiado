@@ -4,6 +4,7 @@ import { QrCode as QrIcon, Smartphone } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AvisoEspera } from "@/components/ui/AvisoEspera";
 import { BotonPrincipal, BotonSecundario, CLASE_ENLACE, TRAZO } from "@/components/ui/botones";
+import { CONTROL_ESCONDIDO, MarcaCasilla } from "@/components/ui/Casilla";
 import { ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { Field } from "@/components/ui/Field";
 import { Money } from "@/components/ui/Money";
@@ -94,7 +95,7 @@ export function PayView({
 // --- Elegir -------------------------------------------------------------------------
 
 const CLASE_OPCION =
-  "flex min-h-fila cursor-pointer items-center gap-3 rounded-radio border-(length:--borde-ancho) border-borde bg-fondo px-4 py-3 " +
+  "relative flex min-h-fila cursor-pointer items-center gap-3 rounded-radio border-(length:--borde-ancho) border-borde bg-fondo px-4 py-3 " +
   "has-[:checked]:border-tinta has-[:checked]:bg-amarillo-tenue " +
   "has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-tinta";
 
@@ -122,8 +123,9 @@ function Opcion({
         name={name}
         checked={checked}
         onChange={onChange}
-        className="size-5 shrink-0 accent-tinta outline-none"
+        className={CONTROL_ESCONDIDO}
       />
+      <MarcaCasilla redonda checked={checked} />
       {icon}
       <span className="grid min-w-0 flex-1">
         <span className="text-nombre break-words">{title}</span>
@@ -634,7 +636,15 @@ function Paid({
           Pagado
         </h1>
         <Money size="grande" cents={charge.amountCents} />
-        <p>Confirmado por CoDi{found ? ` · Folio ${found.folio}` : ""}</p>
+        <p>
+          Confirmado por CoDi
+          {found && (
+            <>
+              {" · "}
+              <span className="whitespace-nowrap">Folio {found.folio}</span>
+            </>
+          )}
+        </p>
         {found?.balanceAfterCents !== undefined &&
           (found.balanceAfterCents > 0 ? (
             <p className="text-nombre">Te faltan {formatCents(found.balanceAfterCents)}</p>

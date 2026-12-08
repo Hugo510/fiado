@@ -27,7 +27,10 @@ export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => v
   return (
     <div className="grid animate-fade gap-3 py-5">
       <p className="text-subtitulo">{offline ? "Sin conexión" : "No pudimos cargar esto"}</p>
-      <p className="text-tinta-suave">{errorMessage(error)}</p>
+      <p className="text-tinta-suave">
+        {/* El título ya dice que no hay conexión: abajo va solo qué hacer. */}
+        {offline ? "Vuelve a intentarlo cuando tengas internet." : errorMessage(error)}
+      </p>
       <BotonSecundario onClick={onRetry}>Reintentar</BotonSecundario>
     </div>
   );

@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { BotonSecundario } from "@/components/ui/botones";
 import { ErrorNote } from "@/components/ui/Feedback";
 import { Field } from "@/components/ui/Field";
+import { Folio } from "@/components/ui/Folio";
 import { TarjetaComprobante } from "@/components/ui/TarjetaComprobante";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { ApiError } from "@/lib/api";
@@ -56,7 +57,11 @@ export function FindReceipt() {
       <form onSubmit={search} noValidate className="grid gap-3">
         <Field
           label="Folio del comprobante"
-          hint="Está en el comprobante y empieza con F. Ejemplo: F-7K2Q-93XH."
+          hint={
+            <>
+              Está en el comprobante y empieza con F. Ejemplo: <Folio>F-7K2Q-93XH</Folio>.
+            </>
+          }
           value={folio}
           onChange={(event) => {
             setFolio(formatFolioInput(event.target.value));
@@ -72,7 +77,7 @@ export function FindReceipt() {
           enterKeyHint="search"
         />
         <BotonSecundario type="submit" busy={busy} disabled={!complete}>
-          {complete ? `Comprobar ${folio}` : "Comprobar el folio"}
+          {complete ? <>Comprobar <Folio>{folio}</Folio></> : "Comprobar el folio"}
         </BotonSecundario>
       </form>
       <ErrorNote error={error} />
@@ -87,7 +92,7 @@ export function FindReceipt() {
           <div className="grid gap-1 rounded-radio border-(length:--borde-ancho) border-amarillo bg-amarillo-tenue p-3">
             <p className="text-subtitulo">No encontramos este comprobante</p>
             <p>
-              Puede ser falso. Ningún pago de este negocio tiene el folio {result.folio}. Revisa
+              Puede ser falso. Ningún pago de este negocio tiene el folio <Folio>{result.folio}</Folio>. Revisa
               que esté bien escrito.
             </p>
           </div>

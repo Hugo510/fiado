@@ -5,17 +5,19 @@ interface Props {
   /** El total, normalmente un <Money size="grande">. */
   readonly children: ReactNode;
   /** Resumen en la pastilla blanca: «2 de 5 clientes deben». */
-  readonly resumen: string;
+  readonly resumen?: string;
+  /** Nombre de la sección para lectores de pantalla, si no basta la etiqueta. */
+  readonly nombre?: string;
 }
 
 /**
- * El bloque paprika de la Libreta. Las formas de fondo son decoración de la
+ * El bloque paprika de la Libreta y de Mi cuenta. Las formas de fondo son decoración de la
  * marca y quedan recortadas por la tarjeta.
  */
-export function TarjetaPorCobrar({ etiqueta, children, resumen }: Props) {
+export function TarjetaPorCobrar({ etiqueta, children, resumen, nombre }: Props) {
   return (
     <section
-      aria-label={etiqueta}
+      aria-label={nombre ?? etiqueta}
       className="relative overflow-hidden rounded-radio-lg bg-paprika px-5 pt-4 pb-5 text-sobre-paprika relieve relieve-lg relieve-paprika"
     >
       <svg viewBox="0 0 170 170" aria-hidden className="absolute -top-10 -right-8 size-44">
@@ -27,9 +29,11 @@ export function TarjetaPorCobrar({ etiqueta, children, resumen }: Props) {
       </svg>
       <p className="relative text-etiqueta">{etiqueta}</p>
       <p className="relative">{children}</p>
-      <p className="relative mt-2 inline-flex min-h-8 items-center rounded-total bg-fondo px-3 text-etiqueta text-tinta">
-        {resumen}
-      </p>
+      {resumen && (
+        <p className="relative mt-2 inline-flex min-h-8 items-center rounded-total bg-fondo px-3 py-1 text-etiqueta text-tinta">
+          {resumen}
+        </p>
+      )}
     </section>
   );
 }

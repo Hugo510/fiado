@@ -28,7 +28,9 @@ interface Props {
 
 /** Elegir cómo cobrar. Un doble toque no crea dos cobros: viaja la misma clave. */
 export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onCreated }: Props) {
-  const { api } = useSession();
+  const { api, me } = useSession();
+  // «Crear un link de pago» es un ajuste del dueño y nace apagado.
+  const linkEnabled = me?.store.paymentLinkEnabled ?? false;
   const [busy, setBusy] = useState<Channel | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [linkUnavailable, setLinkUnavailable] = useState(false);
@@ -102,7 +104,7 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
             Le llega a su banco, al {customer.phoneMasked}.
           </p>
         </div>
-        {!linkUnavailable && (
+        {linkEnabled && !linkUnavailable && (
           <div className="grid gap-1">
             <BotonSecundario
               busy={busy === "LINK"}

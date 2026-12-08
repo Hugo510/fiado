@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { CHANNEL_LABEL, ORIGIN_LABEL } from "@/lib/receipts";
+import { paymentMethodLabel, type ReceiptVoice } from "@/lib/receipts";
 import { dayAndTime } from "@/lib/time";
 import type { ReceiptCard } from "@/lib/types";
+import { Folio } from "./Folio";
 import { Money } from "./Money";
 import { PastillaEstado } from "./PastillaEstado";
 
@@ -9,7 +10,16 @@ import { PastillaEstado } from "./PastillaEstado";
  * El comprobante de un pago confirmado por pey. Solo texto: sin logotipos de
  * CoDi, pey ni Banco de México. Lo que dice sale del servidor, nunca de la pantalla.
  */
-export function TarjetaComprobante({ receipt }: { receipt: ReceiptCard }) {
+export function TarjetaComprobante({
+  receipt,
+  voz = "tienda",
+}: {
+  receipt: ReceiptCard;
+  /** Quién lo lee: al cliente se le habla de tú. */
+  voz?: ReceiptVoice;
+}) {
+  const own = voz === "cliente";
+  const owes = (receipt.balanceAfterCents ?? 0) > 0;
   return (
     <article
       aria-label={`Comprobante ${receipt.folio}`}
@@ -26,18 +36,18 @@ export function TarjetaComprobante({ receipt }: { receipt: ReceiptCard }) {
       </p>
       {receipt.late && (
         <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-center text-etiqueta text-tinta">
-          Recibido fuera de tiempo: llegó cuando su cobro ya había vencido.
+          Recibido fuera de tiempo: llegó cuando {own ? "tu" : voz === "publico" ? "el" : "su"} cobro
+          ya había vencido.
         </p>
       )}
       <dl className="grid divide-y-(length:--borde-ancho) divide-borde">
         <Dato nombre="Folio">
-          <span className="text-nombre tracking-wide">{receipt.folio}</span>
+          <Folio className="text-nombre tracking-wide">{receipt.folio}</Folio>
         </Dato>
         <Dato nombre="Fecha">{dayAndTime(receipt.issuedAt)}</Dato>
         <Dato nombre="Cliente">{receipt.customerFirstName}</Dato>
         <Dato nombre="Forma de pago">
-          {CHANNEL_LABEL[receipt.channel]}
-          {receipt.origin ? `, ${ORIGIN_LABEL[receipt.origin]}` : ""}
+          {paymentMethodLabel(receipt.channel, receipt.origin, voz)}
         </Dato>
         {receipt.lines && (
           <div className="grid gap-1 py-2">
@@ -55,8 +65,8 @@ export function TarjetaComprobante({ receipt }: { receipt: ReceiptCard }) {
           </div>
         )}
         {receipt.balanceAfterCents !== undefined && (
-          <Dato nombre={(receipt.balanceAfterCents ?? 0) > 0 ? "Quedó debiendo" : "Quedó"}>
-            {(receipt.balanceAfterCents ?? 0) > 0 ? (
+          <Dato nombre={own ? (owes ? "Te falta pagar" : "Quedaste") : owes ? "Quedó debiendo" : "Quedó"}>
+            {owes ? (
               <Money cents={receipt.balanceAfterCents} />
             ) : (
               <PastillaEstado tono="corriente">Al corriente</PastillaEstado>

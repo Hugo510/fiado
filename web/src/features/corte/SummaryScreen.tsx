@@ -6,6 +6,7 @@ import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { BotonCuadrado, CLASE_ENLACE, TRAZO } from "@/components/ui/botones";
 import { EmptyState, ListSkeleton, LoadError } from "@/components/ui/Feedback";
+import { Folio } from "@/components/ui/Folio";
 import { Money } from "@/components/ui/Money";
 import { PastillaEstado } from "@/components/ui/PastillaEstado";
 import { FindReceipt } from "@/features/comprobantes/FindReceipt";
@@ -173,7 +174,7 @@ function Summary() {
                           href={`/comprobante/?id=${encodeURIComponent(payment.receiptId)}&de=corte`}
                           className={CLASE_ENLACE}
                         >
-                          Comprobante {payment.folio}
+                          Comprobante <Folio>{payment.folio}</Folio>
                         </Link>
                       )}
                     </span>

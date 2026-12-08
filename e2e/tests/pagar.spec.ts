@@ -67,10 +67,15 @@ test("el cliente paga una parte desde su celular y el mostrador se entera", asyn
   cliente.on("framenavigated", (frame) => loads.push(frame.url()));
   payWithSimulator(await ownChargeId(lupita));
   const paidAt = Date.now();
-  await expect(mostrador.page.getByText(/pagó \$100\.00 desde su celular/)).toBeVisible({
-    timeout: 5_000,
-  });
+  const aviso = mostrador.page.getByRole("status").filter({ hasText: "Desde su celular" });
+  await expect(aviso).toContainText("pagó $100.00", { timeout: 5_000 });
   expect(Date.now() - paidAt).toBeLessThan(5_000);
+  // El aviso sale abajo, sobre la barra: no tapa el encabezado ni el total por cobrar.
+  const caja = await aviso.locator("> div").first().boundingBox();
+  const total = await mostrador.page.getByRole("region", { name: /Por cobrar|Clientes que deben/ }).boundingBox();
+  const barra = await mostrador.page.getByRole("navigation", { name: "Secciones" }).boundingBox();
+  expect(caja!.y).toBeGreaterThan(total!.y + total!.height);
+  expect(caja!.y + caja!.height).toBeLessThanOrEqual(barra!.y);
   await expect(cliente.getByRole("heading", { name: "Pagado" })).toBeVisible({ timeout: 5_000 });
   expect(loads).toEqual([]);
   await expect(cliente.getByText(/Confirmado por CoDi · Folio F-/)).toBeVisible();

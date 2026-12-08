@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { BotonPrincipal, CLASE_ENLACE } from "@/components/ui/botones";
+import { Casilla } from "@/components/ui/Casilla";
 import { ErrorNote } from "@/components/ui/Feedback";
 import { Field } from "@/components/ui/Field";
 import { Sheet } from "@/components/ui/Sheet";
@@ -77,20 +78,16 @@ export function NewCustomerSheet({ open, onClose, onCreated }: Props) {
           error={digits.length > 10 ? "El celular debe tener 10 dígitos." : null}
           enterKeyHint="done"
         />
-        <label className="flex min-h-toque cursor-pointer items-start gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3">
-          <input
-            type="checkbox"
-            checked={consent}
-            onChange={(event) => setConsent(event.target.checked)}
-            className="mt-0.5 size-6 shrink-0"
-          />
-          <span>
-            <span className="block text-nombre">El cliente está de acuerdo</span>
-            <span className="block text-nota text-tinta-suave">
-              Aceptó que guardemos su nombre y celular para llevar su cuenta y cobrarle.
-            </span>
+        <Casilla
+          checked={consent}
+          onChange={setConsent}
+          className="border-(length:--borde-ancho) border-borde p-3"
+        >
+          <span className="block text-nombre">El cliente está de acuerdo</span>
+          <span className="block text-nota text-tinta-suave">
+            Aceptó que guardemos su nombre y celular para llevar su cuenta y cobrarle.
           </span>
-        </label>
+        </Casilla>
         <Link
           href="/privacidad/"
           className={`${CLASE_ENLACE} justify-self-start`}

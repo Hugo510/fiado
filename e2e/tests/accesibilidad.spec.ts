@@ -119,7 +119,12 @@ test("las pantallas de la tienda no tienen fallas automáticas de accesibilidad"
 
   await page.goto("/cuenta/");
   const ajustes = page.getByRole("region", { name: "Ajustes del negocio" });
-  await expect(ajustes.getByRole("combobox").first()).toBeVisible();
+  await expect(ajustes.getByRole("switch", { name: /Link de pago al cobrar/ })).not.toBeChecked();
+  await ajustes.getByRole("button", { name: /Primer cobro/ }).click();
+  const horas = page.getByRole("dialog", { name: "Hora del primer cobro" });
+  await expect(horas.getByRole("radio", { name: "10:00" })).toBeChecked();
+  await expectAccessible(page, "Lista de horas");
+  await horas.getByRole("button", { name: "Cerrar" }).click();
   await expectAccessible(page, "Ajustes del negocio");
 
   await page.goto("/privacidad/");

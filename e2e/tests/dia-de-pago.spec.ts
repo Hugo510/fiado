@@ -39,7 +39,7 @@ async function phoneOf(browser: Browser, customer: Seeded): Promise<Page> {
 function todayRow(page: Page, customer: Seeded) {
   return page
     .getByRole("region", { name: "Hoy cobran" })
-    .getByRole("button", { name: new RegExp(customer.name) });
+    .getByRole("button", { name: new RegExp(`^${customer.name}`) });
 }
 
 test("el cliente elige su día de pago, le llega el cobro y lo paga", async ({ browser }) => {
@@ -78,7 +78,7 @@ test("el cliente elige su día de pago, le llega el cobro y lo paga", async ({ b
   runPayday(`${friday} 10:05`);
   runPayday(`${friday} 10:06`);
   await mostrador.page.reload();
-  await expect(todayRow(mostrador.page, lupita)).toContainText("Cobro enviado");
+  await expect(todayRow(mostrador.page, lupita)).toContainText("Cobro enviado · 10:05");
   await cliente.reload();
   await expect(cliente.getByText("Cobro de tu día de pago")).toBeVisible();
   await expect(cliente.getByText(/el cobro ya llegó a tu celular/)).toBeVisible();
@@ -89,9 +89,9 @@ test("el cliente elige su día de pago, le llega el cobro y lo paga", async ({ b
 
   // El mostrador se entera y «Hoy cobran» dice que pagó.
   await expect(
-    mostrador.page.getByRole("status").filter({ hasText: "en su día de pago" }),
+    mostrador.page.getByRole("status").filter({ hasText: "En su día de pago" }),
   ).toContainText("$240.00");
-  await expect(todayRow(mostrador.page, lupita)).toContainText("Pagó");
+  await expect(todayRow(mostrador.page, lupita)).toContainText(/Pagó a las 10:\d\d/);
   await cliente.reload();
   await expect(cliente.getByText("No debes nada")).toBeVisible();
   await expect(cliente.getByRole("region", { name: "Tus pagos" }).getByRole("button")).toHaveCount(1);
@@ -128,8 +128,14 @@ test("la tienda fija el día, confirma la autorización y manda el cobro a mano"
   const acciones = page.getByRole("dialog", { name: `Hoy cobra ${chuy.firstName}` });
   await expect(acciones.getByRole("button", { name: "Cobrar aquí con código" })).toBeVisible();
   await expect(acciones.getByRole("button", { name: "Compartir recordatorio" })).toBeVisible();
-  await acciones.getByRole("button", { name: "Mandar el cobro de $80.00 ahora" }).click();
-  await expect(todayRow(page, chuy)).toContainText("Cobro enviado");
+  await expect(acciones.getByRole("button", { name: "Mandar el cobro de $80.00 ahora" })).toBeVisible();
+  await acciones.getByRole("button", { name: "Cerrar" }).click();
+
+  // Desde la fila, de un toque y sin entrar a su cuenta.
+  const hoy = page.getByRole("region", { name: "Hoy cobran" });
+  await hoy.getByRole("button", { name: `Mandar el cobro de $80.00 ahora a ${chuy.name}` }).click();
+  await expect(todayRow(page, chuy)).toContainText(/Cobro enviado · 10:\d\d/);
+  await expect(hoy.getByRole("button", { name: /Mandar el cobro/ })).toHaveCount(0);
 
   const { pendingCharges } = await account(chuy.id);
   expect(pendingCharges).toHaveLength(1);
@@ -158,7 +164,7 @@ test("si no paga a las 10, sale un segundo intento a las 18 y ninguno más ese d
   const [segundo] = (await account(lupita.id)).pendingCharges;
   expect(segundo.id).not.toBe(primero.id);
   await page.reload();
-  await expect(todayRow(page, lupita)).toContainText("Cobro enviado");
+  await expect(todayRow(page, lupita)).toContainText("Segundo cobro enviado · 18:05");
 
   // Tampoco lo paga: ya no sale ninguno más y el mostrador lo dice.
   runPayday(`${friday} 19:00`);

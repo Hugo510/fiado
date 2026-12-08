@@ -6,6 +6,7 @@ import { useState } from "react";
 import { BotonSecundario, TRAZO } from "@/components/ui/botones";
 import { ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { CLASE_FILA } from "@/components/ui/FilaCliente";
+import { Folio } from "@/components/ui/Folio";
 import { Money } from "@/components/ui/Money";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
@@ -76,7 +77,7 @@ export function CustomerReceipts({ customerId }: { customerId: string }) {
                 >
                   <span className="grid min-w-0 flex-1">
                     <span className="break-words font-extrabold">
-                      {receiptTitle(receipt)} · {receipt.folio}
+                      {receiptTitle(receipt)} · <Folio>{receipt.folio}</Folio>
                     </span>
                     <span className="text-nota text-tinta-suave">
                       {dayOfMonth(receipt.issuedAt)} · {ORIGIN_LABEL[receipt.origin]}

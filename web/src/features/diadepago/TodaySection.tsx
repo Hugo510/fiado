@@ -73,7 +73,7 @@ export function TodaySection() {
       </div>
       <ul className="grid gap-2">
         {entries.map((each) => (
-          <li key={each.customer.id}>
+          <li key={each.customer.id} className="grid gap-2">
             <button
               type="button"
               className={`${CLASE_FILA} flex-wrap`}
@@ -82,13 +82,15 @@ export function TodaySection() {
               <Avatar name={each.customer.name} />
               <span className="grid min-w-32 flex-1 justify-items-start gap-1">
                 <span className="text-nombre break-words">{each.customer.name}</span>
-                <PastillaEstado tono={TONE[each.status]}>
-                  {todayStatusLabel(each.status, each.scheduledHour)}
-                </PastillaEstado>
+                <PastillaEstado tono={TONE[each.status]}>{todayStatusLabel(each)}</PastillaEstado>
               </span>
               {each.customer.balanceCents > 0 && <Money cents={each.customer.balanceCents} />}
               <ChevronRight className="size-5 shrink-0 text-tinta" strokeWidth={TRAZO} aria-hidden />
             </button>
+            {/* Sin cobro automático: se le manda ahora, de un toque, sin entrar a su cuenta. */}
+            {each.status === "NO_AUTO" && !each.charge && each.customer.availableCents > 0 && (
+              <QuickPush entry={each} onSent={() => void today.reload()} />
+            )}
           </li>
         ))}
       </ul>
@@ -98,6 +100,48 @@ export function TodaySection() {
         onChanged={() => void today.reload()}
       />
     </section>
+  );
+}
+
+/** «Mandar el cobro ahora» desde la fila: mismo cobro que el de la hoja. */
+function QuickPush({ entry, onSent }: { entry: TodayEntry; onSent: () => void }) {
+  const { api } = useSession();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const { customer } = entry;
+  const first = customer.name.split(" ")[0];
+
+  const push = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api<{ charge: Charge }>(
+        `/api/customers/${encodeURIComponent(customer.id)}/payday/push`,
+        { method: "POST", body: {} },
+      );
+      toast(`Cobro enviado al celular de ${first}`);
+      onSent();
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <BotonSecundario
+        busy={busy}
+        onClick={() => void push()}
+        aria-label={`Mandar el cobro de ${formatCents(customer.availableCents)} ahora a ${customer.name}`}
+        icon={<Smartphone className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
+      >
+        Mandar el cobro de {formatCents(customer.availableCents)} ahora
+      </BotonSecundario>
+      <ErrorNote error={error} />
+    </>
   );
 }
 
@@ -119,7 +163,7 @@ function TodaySheet({
       open={entry !== null}
       onClose={onClose}
       title={entry ? `Hoy cobra ${entry.customer.name.split(" ")[0]}` : "Hoy cobran"}
-      description={entry ? todayStatusLabel(entry.status, entry.scheduledHour) : undefined}
+      description={entry ? todayStatusLabel(entry) : undefined}
     >
       {entry && (
         <TodayActions
