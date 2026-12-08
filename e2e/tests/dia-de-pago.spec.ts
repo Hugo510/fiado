@@ -3,6 +3,7 @@ import {
   account,
   accountLink,
   device,
+  fridaysWithAutoPush,
   pastThursdayAndFriday,
   payWithSimulator,
   resetClock,
@@ -134,4 +135,36 @@ test("la tienda fija el día, confirma la autorización y manda el cobro a mano"
   expect(pendingCharges).toHaveLength(1);
   payWithSimulator(pendingCharges[0].id);
   await expect(todayRow(page, chuy)).toContainText("Pagó");
+});
+
+test("si no paga a las 10, sale un segundo intento a las 18 y ninguno más ese día", async ({
+  browser,
+}) => {
+  const lupita = await seedCustomer([["Abarrotes", 12_000]]);
+  await fridaysWithAutoPush(lupita.id);
+  const { page } = await device(browser, "empleado");
+
+  // Primer intento a las 10: nadie lo paga y vence solo a los 10 minutos.
+  runPayday(`${friday} 10:05`);
+  const [primero] = (await account(lupita.id)).pendingCharges;
+  expect(primero).toBeDefined();
+  runPayday(`${friday} 12:00`);
+  expect((await account(lupita.id)).pendingCharges).toHaveLength(0);
+  await page.goto("/");
+  await expect(todayRow(page, lupita)).toContainText("Programado para las 18:00");
+
+  // Segundo intento a las 18, con un cobro nuevo.
+  runPayday(`${friday} 18:05`);
+  const [segundo] = (await account(lupita.id)).pendingCharges;
+  expect(segundo.id).not.toBe(primero.id);
+  await page.reload();
+  await expect(todayRow(page, lupita)).toContainText("Cobro enviado");
+
+  // Tampoco lo paga: ya no sale ninguno más y el mostrador lo dice.
+  runPayday(`${friday} 19:00`);
+  runPayday(`${friday} 21:30`);
+  expect((await account(lupita.id)).pendingCharges).toHaveLength(0);
+  await page.reload();
+  await expect(todayRow(page, lupita)).toContainText("No pagó");
+  expect((await account(lupita.id)).customer.balanceCents).toBe(12_000);
 });

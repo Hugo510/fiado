@@ -182,3 +182,23 @@ export function runPayday(at: string): string {
 export function resetClock(): void {
   paydayCommand("--reset-clock");
 }
+
+/** La tienda fija «cada viernes» con cobro automático, ya autorizado por el cliente. */
+export async function fridaysWithAutoPush(customerId: string): Promise<void> {
+  await api("dueña", "PUT", `/api/customers/${customerId}/payday`, {
+    frequency: "WEEKLY",
+    day: 5,
+    autoPush: true,
+    consentConfirmed: true,
+  });
+}
+
+/** El enlace público de comprobación de un comprobante, como lo compartiría la tienda. */
+export async function receiptCheckPath(receiptId: string): Promise<string> {
+  const { receipt } = await api<{ receipt: { shareToken: string } }>(
+    "empleado",
+    "GET",
+    `/api/receipts/${receiptId}`,
+  );
+  return `/comprobante/#r=${receipt.shareToken}`;
+}
