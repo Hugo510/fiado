@@ -4,6 +4,8 @@ Dec 10, 2026 · Equipo AMIR
 
 Pasos, en orden, para llevar Fiado a una cuenta nueva de AWS en el plan gratuito (Free plan): la tienda normal, la tienda de demostración y cómo borrarlo todo al final.
 
+La cuenta es del registro nuevo de AWS («Sign up for AWS (new)»): se entra con un AWS Builder ID, no hay usuario raíz, la región la asigna AWS y la administración se hace en [AWS Settings](https://settings.aws.com). Las diferencias con el registro de siempre están en [Compare sign-up options](https://docs.aws.amazon.com/accounts/latest/reference/sign-up-for-aws.html#compare-sign-up-options).
+
 Este documento no trae ningún valor real. Todo lo que va entre `<...>` es un marcador que se sustituye al escribir el comando y nunca se guarda en el repositorio.
 
 Los comandos están en una sola línea para que funcionen igual en PowerShell y en bash.
@@ -27,21 +29,24 @@ Los secretos no están en ningún stack: son cuatro parámetros cifrados por var
 
 Nada cobra por existir. No hay VPC ni NAT, ni Secrets Manager, ni concurrencia aprovisionada, ni concurrencia reservada salvo que se pida, y los registros de todas las funciones se guardan 7 días.
 
+Todo vive en la región del despliegue. Ningún stack usa Lambda@Edge, certificados de ACM, AWS WAF, réplicas ni referencias entre regiones: el sitio sale por el dominio `cloudfront.net` con el certificado por defecto de CloudFront y la reescritura de rutas es una función de CloudFront. Una prueba de `infra/test/stacks.test.ts` lo comprueba en las dos variantes y falla si alguien escribe una región a mano.
+
 ### Disponibilidad en el plan gratuito
 
 Consultado el 10 de diciembre de 2026. Todos los servicios de la tabla están en la lista de servicios del plan gratuito: [Supported AWS services for Sign up for AWS (new)](https://docs.aws.amazon.com/accounts/latest/reference/supported-services-sign-up-new.html). Parameter Store no aparece por separado: entra como parte de AWS Systems Manager, que sí está en la lista. La política que lo aplica permite completos `dynamodb`, `lambda`, `cloudfront`, `cognito-idp`, `scheduler`, `apigateway` y `s3`: [Managed policies for your organization](https://docs.aws.amazon.com/accounts/latest/reference/scps-and-rcps-for-projects.html).
 
 Tres límites del plan gratuito que sí nos tocan:
 
-- No admite Lambda@Edge ni funciones entre regiones. Fiado no los usa: la reescritura de rutas es una función de CloudFront, que sí está permitida.
-- Las regiones permitidas son `us-east-1`, `us-west-2` y la que se elige al crear la cuenta. Usa `us-east-1`.
+- No admite Lambda@Edge ni funciones entre regiones («Multi-Region or cross-Region features are not supported for any services», en la misma lista de servicios). Fiado no los usa.
+- La región no se elige: AWS la asigna según el país de la dirección de contacto y no se puede cambiar. A México le toca `us-east-2` (Ohio): [AWS Regions for your projects](https://docs.aws.amazon.com/accounts/latest/reference/project-regions.html). Los recursos regionales solo se pueden crear ahí. La política de la cuenta deja pasar `us-east-1` y `us-west-2` únicamente para los servicios globales (por ejemplo, la API de CloudFront), no para crear recursos.
+- Con CloudFront no están disponibles las funciones que crearían recursos fuera de la región, como AWS WAF (misma página de regiones). Fiado no las usa.
 - El plan termina a los 6 meses o al agotarse los créditos, lo que pase primero. Ahí AWS suspende la cuenta, guarda los datos 90 días y después los borra: [AWS Free Tier FAQs](https://aws.amazon.com/free/free-tier-faqs/). Mientras no se pase al plan de pago no hay ningún cargo.
 
 Un punto sin confirmar en la documentación: la tabla se declara como `AWS::DynamoDB::GlobalTable` con una sola réplica, y el plan gratuito no admite funciones entre regiones. Con una sola región no debería contar como tal. `FiadoData` es el primer stack en desplegarse, así que si AWS lo rechaza se sabe en el primer minuto y sin haber creado nada más.
 
 ## Costo mensual estimado
 
-Supuestos: unos 300 llamados a la API al día (9,000 al mes), región `us-east-1`, precios de lista en dólares consultados el 10 de diciembre de 2026. Las cifras son por variante. En el plan gratuito todo sale de los créditos; no se cobra nada.
+Supuestos: unos 300 llamados a la API al día (9,000 al mes), región `us-east-2`, precios de lista en dólares consultados el 10 de diciembre de 2026 en las páginas citadas (la estimación se hizo con las tarifas del este de Estados Unidos; antes de usarla para otra cosa, confirma en cada página que Ohio tenga la misma). Las cifras son por variante. En el plan gratuito todo sale de los créditos; no se cobra nada.
 
 | Servicio | Uso al mes | Costo estimado | Fuente |
 | --- | --- | --- | --- |
@@ -73,30 +78,75 @@ Secrets Manager cobra 0.40 dólares por secreto al mes aunque nadie use la aplic
 En el equipo desde el que se despliega:
 
 - Node.js 22 y Python 3.13 con `pip`. CDK arma la capa de dependencias de las funciones con `pip`, sin Docker.
-- AWS CLI versión 2.
+- AWS CLI 2.32.0 o posterior, que es la primera con `aws login`.
 - El repositorio clonado y al día con `main`.
 - De pey, a la mano pero fuera del repositorio: la API key de la cuenta de prueba y el `bankAccountId` que recibe los cobros.
 
-## 1. Crear la cuenta de AWS
+## 1. Crear la cuenta de AWS y entrar desde la terminal
 
-1. Crea la cuenta en [aws.amazon.com/free](https://aws.amazon.com/free/) y elige el plan gratuito (Free plan). Pide una tarjeta, pero no la cobra mientras la cuenta siga en ese plan.
-2. Elige la región `us-east-1`.
-3. Activa la verificación en dos pasos del usuario raíz.
-4. Inicia sesión en la CLI con un usuario administrador: `aws login` (AWS CLI 2.32 o posterior) o `aws configure sso`.
-5. Comprueba la cuenta y la región:
+1. Crea la cuenta en [aws.amazon.com/free](https://aws.amazon.com/free/) y elige el plan gratuito (Free plan). Los pasos están en [Sign up for AWS (new)](https://docs.aws.amazon.com/accounts/latest/reference/sign-in-new.html). Pide una tarjeta: AWS retiene 1 dólar de 3 a 5 días para verificarla y no cobra nada mientras la cuenta siga en ese plan.
+2. Usa una dirección de contacto en México. Con ella AWS asigna la región `us-east-2` (Ohio). Confírmala en [AWS Settings](https://settings.aws.com): «Project», «Overview», «Additional Info», «Region».
+3. Activa la verificación en dos pasos en AWS Settings ([Manage multi-factor authentication](https://docs.aws.amazon.com/accounts/latest/reference/register-mfa-devices.html)). Esta cuenta no tiene usuario raíz.
+4. Obtén las credenciales de la terminal como se explica abajo.
+5. Revisa la cuota de ejecuciones simultáneas de Lambda:
+
+   ```bash
+   aws lambda get-account-settings --query AccountLimit.ConcurrentExecutions
+   ```
+
+   En cuentas nuevas se han visto cuotas de 10, y AWS exige dejar un mínimo sin reservar (100 con la cuota normal de 1,000: [Configuring reserved concurrency](https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html)). Por eso la concurrencia reservada de la función pública vale 0 por defecto (`DEFAULT_PUBLIC_CONCURRENCY` en `infra/lib/api-stack.ts`): con cualquier otro valor el primer despliegue fallaría. La cuota de 10 alcanza para la escala del hackatón. Si más adelante sube, se reserva agregando `-c publicConcurrency=<n>` a cada `cdk deploy`.
+
+### Credenciales para la CLI de AWS y de CDK
+
+En esta cuenta no se crean llaves de acceso ni usuarios: la terminal recibe credenciales temporales con `aws login`, que abre el navegador y usa la misma sesión con la que entras a la consola. `aws configure sso` no aplica, porque IAM Identity Center no se puede configurar en este tipo de cuenta mientras no se activen las funciones avanzadas ([lista de servicios](https://docs.aws.amazon.com/accounts/latest/reference/supported-services-sign-up-new.html)).
+
+1. Inicia sesión en un perfil con nombre. En el navegador, elige la sesión del proyecto de Fiado:
+
+   ```bash
+   aws login --profile fiado
+   ```
+
+   En un equipo sin navegador: `aws login --profile fiado --remote`.
+
+2. Fija la región del perfil y úsalo en esa terminal. En PowerShell:
+
+   ```powershell
+   aws configure set region us-east-2 --profile fiado
+   $env:AWS_PROFILE = "fiado"
+   ```
+
+   En bash, la segunda línea es `export AWS_PROFILE=fiado`.
+
+3. Comprueba la cuenta y la región. La segunda línea debe decir `us-east-2`:
 
    ```bash
    aws sts get-caller-identity
    aws configure get region
    ```
 
-6. Revisa la cuota de ejecuciones simultáneas de Lambda:
+La sesión dura hasta 12 horas y la CLI renueva sola las credenciales; AWS puede renovar el acceso hasta por 90 días antes de pedir de nuevo el navegador. Para salir: `aws logout --profile fiado`. Fuentes: [Login for AWS local development using console credentials](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html) y [Connect an AI coding tool](https://docs.aws.amazon.com/accounts/latest/reference/connect-ai-coding-tool.html).
 
-   ```bash
-   aws lambda get-account-settings --query AccountLimit.ConcurrentExecutions
-   ```
+La CLI de CDK usa los mismos perfiles y el mismo orden de credenciales que la CLI de AWS ([Configure security credentials for the AWS CDK CLI](https://docs.aws.amazon.com/cdk/v2/guide/configure-access.html)). Lee las credenciales de `aws login` desde la versión 2.1034.0, según el [reporte en su repositorio](https://github.com/aws/aws-cdk-cli/issues/972); `infra/package.json` pide 2.1149 o posterior. La documentación de AWS advierte que las herramientas externas pueden no leer estas credenciales. Si `cdk` dice que no encuentra credenciales, agrega a `~/.aws/config` un perfil que se las pida a la CLI de AWS y úsalo con `AWS_PROFILE=fiado-cdk`:
 
-   En una cuenta nueva suele ser 10. Alcanza para la escala del hackatón. Por eso la concurrencia reservada de la función pública está apagada: AWS exige dejar 100 ejecuciones sin reservar y con esa cuota el despliegue fallaría. Si más adelante la cuota sube a 1,000, se puede reservar con `-c publicConcurrency=<n>`.
+```ini
+[profile fiado-cdk]
+credential_process = aws configure export-credentials --profile fiado --format process
+region = us-east-2
+```
+
+### La región de CDK
+
+`infra/bin/app.ts` toma la cuenta y la región de `CDK_DEFAULT_ACCOUNT` y `CDK_DEFAULT_REGION`. Esas variables no se escriben a mano: la CLI de CDK las calcula en cada comando a partir de `AWS_DEFAULT_REGION` o, si no existe, de la región del perfil activo ([Specify Region and other configuration](https://docs.aws.amazon.com/cdk/v2/guide/cli.html#cli-environment)). `CDK_DEFAULT_REGION` debe valer `us-east-2`: con cualquier otra región la política de la cuenta rechaza el despliegue. Si `aws configure get region` no dice `us-east-2`, repite el paso 2 de arriba o define `AWS_DEFAULT_REGION=us-east-2` en la terminal.
+
+### Otra opción: desplegar desde CloudShell
+
+[AWS CloudShell](https://docs.aws.amazon.com/cloudshell/latest/userguide/vm-specs.html) es una terminal dentro de la consola que ya trae credenciales, AWS CLI, Node.js, Python, Git y la CLI de CDK, y está en la lista de servicios del plan gratuito. Evita instalar y configurar la CLI, pero para Fiado no es lo más simple:
+
+- El repositorio es privado: hay que clonarlo ahí con un token de GitHub.
+- Solo `$HOME` se conserva entre sesiones y mide 1 GB; el equipo tiene 1 vCPU y 2 GiB de memoria. Compilar el sitio e instalar las dependencias de `web/` e `infra/` puede no caber o tardar mucho. No lo hemos probado.
+- La documentación no fija las versiones instaladas: revisa `node --version` (hace falta la 22) y `python3 --version` antes de empezar.
+
+Recomendamos `aws login` en el equipo donde ya está el repositorio. Si se usa CloudShell, ábrelo con la consola en `us-east-2` y sigue desde el paso 2 sin cambios.
 
 ## 2. Preparar CDK
 
@@ -110,11 +160,13 @@ En el equipo desde el que se despliega:
    npm ci
    ```
 
-2. Prepara la cuenta para CDK. Se hace una sola vez por cuenta y región:
+2. Prepara la cuenta para CDK. Se hace una sola vez, y en `us-east-2`: es la única región donde esta cuenta puede crear recursos, y Fiado no necesita ninguna otra.
 
    ```bash
-   npx cdk bootstrap aws://<ID_DE_CUENTA>/us-east-1
+   npx cdk bootstrap aws://<ID_DE_CUENTA>/us-east-2
    ```
+
+   El número de cuenta es el que mostró `aws sts get-caller-identity`. No prepares `us-east-1`: no hay certificados ni Lambda@Edge que lo pidan.
 
 3. Comprueba que las dos variantes sintetizan:
 
@@ -267,6 +319,34 @@ La demostración se restablece sola cada noche a las 3:00 (hora de la Ciudad de 
 
 Las pruebas reales que siguen (teléfono, pey con un centavo) están en el [README](../README.md#primera-prueba-real).
 
+## Para no pagar
+
+Mientras la cuenta siga en el plan gratuito no hay ningún cargo: todo sale de los créditos y, cuando se acaban o pasan 6 meses, la cuenta se cierra en vez de cobrar ([Choosing a plan](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html)). Lo único que puede generar un cobro es salir de ese plan, y no tiene regreso. Consultado el 10 de diciembre de 2026.
+
+- **No pases al plan de pago.** Está en AWS Settings, «Billing», «Upgrade», y la consola lo ofrece como «Upgrade plan». No se puede deshacer y, a partir de ahí, se paga lo que rebase los créditos: [Upgrade your account in AWS Settings](https://docs.aws.amazon.com/accounts/latest/reference/upgrade-account.html).
+- **No unas la cuenta a AWS Organizations ni montes AWS Control Tower.** Unirse a una organización o crear una zona de aterrizaje de Control Tower pasa la cuenta al plan de pago en automático. Lo mismo hacen unirse a AWS Partner Network, firmar un contrato de servicios profesionales o un Enterprise Agreement, comprar una suscripción de equipo de AWS Skill Builder y declarar la cuenta como HIPAA o SEC (misma página de «Choosing a plan»). No aceptes invitaciones a organizaciones de otras cuentas.
+- **No actives las funciones avanzadas** («Explore advanced features» en AWS Settings). Exigen pasar antes al plan de pago, no se pueden revertir y quitan los límites de gasto: [Activate advanced AWS features](https://docs.aws.amazon.com/accounts/latest/reference/activate-advanced-features.html). Fiado no necesita nada de lo que agregan (más regiones, IAM Identity Center propio, políticas de la organización).
+- **No agregues a Fiado nada fuera de la lista de servicios del plan.** La cuenta lo rechaza, y la salida que ofrece la consola es pasar al plan de pago.
+- **Revisa el saldo de créditos cada pocos días.** El saldo y los días que quedan aparecen en el recuadro «Cost and Usage» del inicio de la consola y en el inicio de «Billing and Cost Management». AWS también avisa por correo. Desde la terminal, sin costo ([AWS Free Tier FAQs](https://aws.amazon.com/free/free-tier-faqs/)):
+
+  ```bash
+  aws freetier get-account-plan-state
+  ```
+
+  Con el uso estimado arriba, los créditos deben bajar centavos al día. Si bajan dólares, algo quedó de más: revisa el paso 7 de «Borrarlo todo al final».
+
+### Qué pasa a los 6 meses
+
+El plan gratuito termina a los 6 meses de crear la cuenta o al agotarse los créditos, lo que pase primero, y no se puede extender. Ese día:
+
+1. La cuenta se cierra sola y se pierde el acceso a los recursos y a los datos. Fiado deja de responder: el sitio, la API y el webhook.
+2. AWS conserva el contenido 90 días. En ese plazo la única forma de recuperar el acceso es pasar al plan de pago.
+3. Pasados los 90 días, AWS borra la cuenta y todo lo que contiene de forma permanente.
+
+Fuentes: «Choosing a plan» y «AWS Free Tier FAQs», enlazadas arriba.
+
+Antes de esa fecha, anótala (fecha de creación de la cuenta más 6 meses) y haz dos cosas: borra los webhooks en el portal de pey, para que no sigan llamando a una dirección que ya no existe, y sigue «Borrarlo todo al final». Si para entonces hay datos que conservar, expórtalos antes: después del cierre no hay forma de sacarlos sin pagar.
+
 ## 10. Borrarlo todo al final
 
 1. En el portal de pey, borra los webhooks registrados. Si las API key ya no se van a usar, revócalas.
@@ -320,4 +400,4 @@ Las pruebas reales que siguen (teléfono, pey con un centavo) están en el [READ
 
    Un grupo de registros que haya quedado se borra con `aws logs delete-log-group --log-group-name <NOMBRE>`.
 
-8. Si la cuenta ya no se va a usar, ciérrala desde la consola: «Account», «Close account». Es lo único que garantiza que no quede nada.
+8. Si la cuenta ya no se va a usar, ciérrala en [AWS Settings](https://settings.aws.com): primero el proyecto y después «Project», «Actions», «Close management account» ([Close your account in AWS Settings](https://docs.aws.amazon.com/accounts/latest/reference/close-account-new-experience.html)). Se puede reabrir durante 90 días. Es lo único que garantiza que no quede nada.

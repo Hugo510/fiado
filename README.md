@@ -703,9 +703,10 @@ CDK lo dice con una advertencia.
 
 La Lambda pública (Mi cuenta) puede reservar ejecuciones simultáneas para no
 competir con la API del negocio: `-c publicConcurrency=<n>`. Está apagado por
-defecto (sin el contexto, o con 0, no reserva nada), porque AWS exige dejar al
-menos 100 sin reservar en la cuenta y una cuenta nueva suele tener una cuota
-menor: reservar ahí hace fallar el despliegue. Las rutas `/public` tienen
+defecto (`DEFAULT_PUBLIC_CONCURRENCY` vale 0: sin el contexto, o con 0, no
+reserva nada), porque AWS exige dejar un mínimo sin reservar en la cuenta y una
+cuenta nueva puede traer una cuota de apenas 10: reservar ahí hace fallar el
+primer despliegue. Las rutas `/public` tienen
 además su propio límite en API Gateway, 10 por segundo con ráfaga de 20, común
 a todos los clientes.
 
