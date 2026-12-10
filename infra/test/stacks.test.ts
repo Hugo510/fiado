@@ -97,19 +97,45 @@ test("API: el webhook es público, limitado en frecuencia y con capa de dependen
   });
 });
 
-test("API: los secretos de pey nacen con un marcador y la llave de enlaces la genera AWS", () => {
-  t.api.resourceCountIs("AWS::SecretsManager::Secret", 4);
-  const secrets = Object.entries(t.api.findResources("AWS::SecretsManager::Secret"));
-  const generated = secrets.filter(([, secret]) => secret.Properties.GenerateSecretString);
-  assert.equal(generated.length, 1);
-  assert.match(generated[0][0], /^LinkSigningKey/);
-  assert.equal(generated[0][1].Properties.GenerateSecretString.PasswordLength, 64);
-  assert.equal(generated[0][1].Properties.SecretString, undefined);
-  for (const [name, secret] of secrets) {
-    if (!name.startsWith("LinkSigningKey")) {
-      assert.equal(secret.Properties.SecretString, "PENDIENTE", name);
+test("API: los secretos son parámetros que se crean a mano; ningún stack guarda secretos", () => {
+  for (const context of [{}, { demoMode: "true" }] as Array<Record<string, string>>) {
+    const stacks = buildTestApp(context);
+    for (const stack of [stacks.data, stacks.auth, stacks.api, stacks.web]) {
+      const template = Template.fromStack(stack);
+      // Secrets Manager cobra por secreto al mes aunque nadie lo lea.
+      template.resourceCountIs("AWS::SecretsManager::Secret", 0);
+      // CloudFormation no crea parámetros cifrados: uno declarado aquí iría en claro.
+      template.resourceCountIs("AWS::SSM::Parameter", 0);
     }
   }
+  t.api.hasResourceProperties("AWS::Lambda::Function", {
+    Handler: "fiado.entrypoints.webhook.handler",
+    Environment: {
+      Variables: Match.objectLike({ WEBHOOK_SECRET_ID: "/fiado/main/pey-webhook-secret" }),
+    },
+  });
+  t.api.hasResourceProperties("AWS::Lambda::Function", {
+    Handler: "fiado.entrypoints.api.handler",
+    Environment: {
+      Variables: Match.objectLike({
+        PEY_API_KEY_SECRET_ID: "/fiado/main/pey-api-key",
+        PEY_BANK_ACCOUNT_SECRET_ID: "/fiado/main/pey-bank-account-id",
+        LINK_KEY_SECRET_ID: "/fiado/main/link-signing-key",
+      }),
+    },
+  });
+  // La demostración lee los suyos: nunca comparte secretos con la tienda normal.
+  Template.fromStack(buildTestApp({ demoMode: "true" }).api).hasResourceProperties(
+    "AWS::Lambda::Function",
+    {
+      Handler: "fiado.entrypoints.api.handler",
+      Environment: {
+        Variables: Match.objectLike({
+          PEY_API_KEY_SECRET_ID: "/fiado/tienda-de-demostracion/pey-api-key",
+        }),
+      },
+    },
+  );
 });
 
 test("API: /public va en una Lambda aparte, sin Cognito, con límite propio y sin reservar concurrencia", () => {
@@ -156,11 +182,11 @@ test("API: /public va en una Lambda aparte, sin Cognito, con límite propio y si
       .filter(([name, r]) => r.Type === "AWS::IAM::Policy" && name.startsWith("PublicFunction"))
       .map(([, r]) => r.Properties.PolicyDocument),
   );
-  assert.match(policy, /LinkSigningKey/);
-  assert.match(policy, /PeyApiKey/);
-  assert.match(policy, /PeyBankAccountId/);
+  assert.match(policy, /link-signing-key/);
+  assert.match(policy, /pey-api-key/);
+  assert.match(policy, /pey-bank-account-id/);
   // Nunca el secreto del webhook: esta función no recibe avisos de pey.
-  assert.doesNotMatch(policy, /PeyWebhookSecret/);
+  assert.doesNotMatch(policy, /pey-webhook-secret/);
   assert.match(policy, /dynamodb:UpdateItem/);
   assert.match(policy, /dynamodb:PutItem/);
   assert.doesNotMatch(policy, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
@@ -212,9 +238,9 @@ test("API: el día de pago corre cada 15 minutos en su Lambda, con cola de fallo
       .filter(([name, r]) => r.Type === "AWS::IAM::Policy" && name.startsWith("PaydayFunction"))
       .map(([, r]) => r.Properties.PolicyDocument),
   );
-  assert.match(policy, /PeyApiKey/);
-  assert.match(policy, /PeyBankAccountId/);
-  assert.doesNotMatch(policy, /PeyWebhookSecret|LinkSigningKey/);
+  assert.match(policy, /pey-api-key/);
+  assert.match(policy, /pey-bank-account-id/);
+  assert.doesNotMatch(policy, /pey-webhook-secret|link-signing-key/);
   assert.match(policy, /dynamodb:Query/);
   assert.match(policy, /sqs:SendMessage/);
   assert.doesNotMatch(policy, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
@@ -333,19 +359,23 @@ test("API: cada Lambda lee solo su secreto y ninguna puede borrar ni recorrer la
     );
 
   const webhook = policyOf("WebhookFunctionServiceRole");
-  assert.match(webhook, /PeyWebhookSecret/);
-  assert.doesNotMatch(webhook, /PeyApiKey|PeyBankAccountId/);
+  assert.match(webhook, /pey-webhook-secret/);
+  assert.doesNotMatch(webhook, /pey-api-key|pey-bank-account-id/);
+  // Solo lee parámetros con nombre: nunca recorre la ruta ni escribe en ella.
+  assert.doesNotMatch(webhook, /ssm:(\*|GetParametersByPath|PutParameter)|secretsmanager/);
+  // Descifra solo a través de Parameter Store.
+  assert.match(webhook, /kms:ViaService/);
   assert.match(webhook, /dynamodb:PutItem/);
   // Un pago tardío lee por lotes las notas abiertas del cliente.
   assert.match(webhook, /dynamodb:BatchGetItem/);
   assert.doesNotMatch(webhook, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
 
-  assert.doesNotMatch(webhook, /LinkSigningKey/);
+  assert.doesNotMatch(webhook, /link-signing-key/);
   // La de API crea cobros con la llave de pey y nunca ve el secreto del webhook.
   const api = policyOf("ApiFunctionServiceRole");
-  assert.match(api, /PeyApiKey/);
-  assert.match(api, /PeyBankAccountId/);
-  assert.doesNotMatch(api, /PeyWebhookSecret/);
+  assert.match(api, /pey-api-key/);
+  assert.match(api, /pey-bank-account-id/);
+  assert.doesNotMatch(api, /pey-webhook-secret/);
   // Lee por lotes las notas y los cobros pendientes que señala el índice 1.
   assert.match(api, /dynamodb:BatchGetItem/);
   assert.doesNotMatch(api, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
@@ -354,9 +384,9 @@ test("API: cada Lambda lee solo su secreto y ninguna puede borrar ni recorrer la
   assert.match(api, /index\/\*/);
 
   const ops = policyOf("PeyOpsFunctionServiceRole");
-  assert.match(ops, /PeyApiKey/);
-  assert.match(ops, /PeyBankAccountId/);
-  assert.doesNotMatch(ops, /PeyWebhookSecret/);
+  assert.match(ops, /pey-api-key/);
+  assert.match(ops, /pey-bank-account-id/);
+  assert.doesNotMatch(ops, /pey-webhook-secret/);
 
   assert.equal(policyOf("HealthFunctionServiceRole"), "[]");
 });

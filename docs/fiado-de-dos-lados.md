@@ -390,7 +390,7 @@ Notas de implementación que no cambian ninguna regla:
 - La última vez que el tendero compartió el enlace se guarda en `linkSharedAt`, junto a `linkLastSeenDay`. Pedir el enlace (`GET /api/customers/{id}/link`) cuenta como compartirlo.
 - La API devuelve el token y la ruta (`/mi-cuenta/#t=…`); la dirección completa la arma el sitio con su propio origen, así el enlace funciona igual en local y desplegado.
 - El límite de lecturas cuenta solo enlaces vigentes, para que quien conserve un enlace anulado no gaste el límite del cliente. La comprobación pública de un comprobante lleva su propio contador por comprobante (60 por minuto).
-- La llave de enlaces la genera Secrets Manager al desplegar, en lugar de cargarse a mano: nadie necesita conocerla. En local sale de `LINK_SIGNING_KEY`.
+- La llave de enlaces vive en Parameter Store, igual que los demás secretos: se genera al azar y se crea a mano antes de desplegar, sin que nadie necesite leerla. En local sale de `LINK_SIGNING_KEY`.
 - Desde el paso 4 Mi cuenta suelta los cobros vencidos (un lote acotado, por el índice de pendientes) antes de decir cuánto se puede pagar. En el paso 3 solo leía.
 - Paso 4: el aviso de mostrador del pago hecho desde Mi cuenta conserva el tipo `CHARGE_PAID` y se distingue por `origin: CUSTOMER`; la pantalla dice «pagó … desde su celular».
 - Paso 4: repetir el mismo cobro (mismo monto y canal, o «todo» por el mismo canal) devuelve el que está en curso y no gasta el límite de cobros nuevos. El límite diario usa ventanas fijas de 24 horas en UTC, no el día del negocio.

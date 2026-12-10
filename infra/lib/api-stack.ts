@@ -2,7 +2,6 @@ import {
   Annotations,
   CfnOutput,
   Duration,
-  SecretValue,
   Stack,
   type StackProps,
   TimeZone,
@@ -14,18 +13,35 @@ import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import { SnsAction } from "aws-cdk-lib/aws-cloudwatch-actions";
 import type * as cognito from "aws-cdk-lib/aws-cognito";
 import type * as dynamodb from "aws-cdk-lib/aws-dynamodb";
+import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as scheduler from "aws-cdk-lib/aws-scheduler";
 import { LambdaInvoke } from "aws-cdk-lib/aws-scheduler-targets";
-import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as sns from "aws-cdk-lib/aws-sns";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import type { Construct } from "constructs";
 import { weekLogGroup } from "./log-group";
 import { PYTHON_ARCHITECTURE, PYTHON_RUNTIME, pythonDependenciesLayer } from "./python-layer";
 
-/** Valor con el que nacen los secretos. El real se carga a mano después del despliegue. */
-export const SECRET_PLACEHOLDER = "PENDIENTE";
+/**
+ * Los cuatro secretos de una instalación. Son parámetros `SecureString` de
+ * Parameter Store, bajo `/fiado/<storeId>/`. Se crean a mano: CloudFormation no
+ * crea parámetros cifrados, y así ningún valor pasa por CDK ni por una plantilla.
+ */
+export const SECRET_PARAMETERS = {
+  peyApiKey: "pey-api-key",
+  peyWebhookSecret: "pey-webhook-secret",
+  peyBankAccountId: "pey-bank-account-id",
+  linkSigningKey: "link-signing-key",
+} as const;
+
+/** Nombre completo del parámetro de un secreto para un negocio. */
+export function secretParameterName(
+  storeId: string,
+  secret: (typeof SECRET_PARAMETERS)[keyof typeof SECRET_PARAMETERS],
+): string {
+  return `/fiado/${storeId}/${secret}`;
+}
 
 export interface ApiStackProps extends StackProps {
   readonly table: dynamodb.ITableV2;
@@ -157,7 +173,7 @@ export const PUBLIC_ROUTE_THROTTLE = { rateLimit: 10, burstLimit: 20 } as const;
 export const PAYDAY_RATE_MINUTES = 15;
 
 /**
- * Stack de API: HTTP API, Lambdas en Python y contenedores de secretos.
+ * Stack de API: HTTP API y Lambdas en Python. Los secretos viven en Parameter Store.
  *
  * Cada Lambda recibe solo lo que usa: la de webhook lee el secreto del webhook
  * y salda cobros en la tabla, sin acceso a la llave de pey; la de API lee la
@@ -170,28 +186,34 @@ export class ApiStack extends Stack {
   constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props);
 
-    // --- Secretos: CDK crea el contenedor, nunca el valor real. ---------------
-    const placeholder = SecretValue.unsafePlainText(SECRET_PLACEHOLDER);
-    const peyApiKey = new secretsmanager.Secret(this, "PeyApiKey", {
-      description: "Fiado: llave de la API de pey. Se carga a mano.",
-      secretStringValue: placeholder,
-    });
-    const peyWebhookSecret = new secretsmanager.Secret(this, "PeyWebhookSecret", {
-      description: "Fiado: secreto del webhook de pey. Se carga a mano tras registrar la URL.",
-      secretStringValue: placeholder,
-    });
-
-    const peyBankAccountId = new secretsmanager.Secret(this, "PeyBankAccountId", {
-      description: "Fiado: bankAccountId de pey que recibe los cobros. Se carga a mano.",
-      secretStringValue: placeholder,
-    });
-
-    // La llave de enlaces la genera Secrets Manager: nadie necesita conocerla.
+    // --- Secretos: parámetros cifrados que se crean a mano -----------------------
+    // Aquí solo van sus nombres y el permiso de leer cada uno. Sin costo fijo.
+    const peyApiKey = secretParameterName(props.storeId, SECRET_PARAMETERS.peyApiKey);
+    const peyWebhookSecret = secretParameterName(props.storeId, SECRET_PARAMETERS.peyWebhookSecret);
+    const peyBankAccountId = secretParameterName(props.storeId, SECRET_PARAMETERS.peyBankAccountId);
     // Cambiarla anula todos los enlaces de Mi cuenta y de comprobantes ya compartidos.
-    const linkSigningKey = new secretsmanager.Secret(this, "LinkSigningKey", {
-      description: "Fiado: llave HMAC con la que se firman los enlaces de Mi cuenta.",
-      generateSecretString: { passwordLength: 64, excludePunctuation: true },
-    });
+    const linkSigningKey = secretParameterName(props.storeId, SECRET_PARAMETERS.linkSigningKey);
+    const grantSecrets = (fn: lambda.Function, ...names: string[]) => {
+      fn.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ["ssm:GetParameter"],
+          resources: names.map((name) =>
+            this.formatArn({ service: "ssm", resource: `parameter${name}` }),
+          ),
+        }),
+      );
+      // Descifrar solo a través de Parameter Store y solo con su llave administrada.
+      fn.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ["kms:Decrypt"],
+          resources: [this.formatArn({ service: "kms", resource: "key", resourceName: "*" })],
+          conditions: {
+            StringEquals: { "kms:ViaService": `ssm.${this.region}.amazonaws.com` },
+            "ForAnyValue:StringEquals": { "kms:ResourceAliases": "alias/aws/ssm" },
+          },
+        }),
+      );
+    };
 
     // --- Lambdas ---------------------------------------------------------------
     const code = lambda.Code.fromAsset(props.servicesSourcePath, {
@@ -247,7 +269,7 @@ export class ApiStack extends Stack {
       timeout: Duration.seconds(10),
       environment: {
         TABLE_NAME: props.table.tableName,
-        WEBHOOK_SECRET_ID: peyWebhookSecret.secretArn,
+        WEBHOOK_SECRET_ID: peyWebhookSecret,
         // Cómo leer un secreto sin prefijo whsec_: "base64" (estándar) o "text".
         PEY_WEBHOOK_SECRET_FORMAT: props.webhookSecretFormat,
         STORE_ID: props.storeId,
@@ -256,10 +278,10 @@ export class ApiStack extends Stack {
         ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
       },
     });
-    peyWebhookSecret.grantRead(webhookFn);
     // Localiza el cobro (lectura e índice 2) y lo salda en una transacción.
     // Un pago tardío se reparte entre las notas abiertas del cliente, que se
     // leen por el índice 1 y después, en consistente, por lotes.
+    grantSecrets(webhookFn, peyWebhookSecret);
     props.table.grant(
       webhookFn,
       "dynamodb:PutItem",
@@ -278,9 +300,9 @@ export class ApiStack extends Stack {
       timeout: Duration.seconds(29),
       environment: {
         TABLE_NAME: props.table.tableName,
-        PEY_API_KEY_SECRET_ID: peyApiKey.secretArn,
-        PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId.secretArn,
-        LINK_KEY_SECRET_ID: linkSigningKey.secretArn,
+        PEY_API_KEY_SECRET_ID: peyApiKey,
+        PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId,
+        LINK_KEY_SECRET_ID: linkSigningKey,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-api",
         ...storeSettings,
@@ -288,10 +310,8 @@ export class ApiStack extends Stack {
         ...(props.webUrl ? { WEB_URL: props.webUrl } : {}),
       },
     });
-    peyApiKey.grantRead(apiFn);
-    peyBankAccountId.grantRead(apiFn);
-    // Para armar el enlace que la tienda comparte.
-    linkSigningKey.grantRead(apiFn);
+    // La llave de enlaces, para armar el enlace que la tienda comparte.
+    grantSecrets(apiFn, peyApiKey, peyBankAccountId, linkSigningKey);
     props.table.grant(
       apiFn,
       "dynamodb:PutItem",
@@ -318,18 +338,16 @@ export class ApiStack extends Stack {
       ...(publicConcurrency > 0 ? { reservedConcurrentExecutions: publicConcurrency } : {}),
       environment: {
         TABLE_NAME: props.table.tableName,
-        LINK_KEY_SECRET_ID: linkSigningKey.secretArn,
-        PEY_API_KEY_SECRET_ID: peyApiKey.secretArn,
-        PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId.secretArn,
+        LINK_KEY_SECRET_ID: linkSigningKey,
+        PEY_API_KEY_SECRET_ID: peyApiKey,
+        PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-public",
         ...storeSettings,
         ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
       },
     });
-    linkSigningKey.grantRead(publicFn);
-    peyApiKey.grantRead(publicFn);
-    peyBankAccountId.grantRead(publicFn);
+    grantSecrets(publicFn, linkSigningKey, peyApiKey, peyBankAccountId);
     props.table.grant(
       publicFn,
       "dynamodb:GetItem",
@@ -366,16 +384,15 @@ export class ApiStack extends Stack {
       deadLetterQueue: paydayFailures,
       environment: {
         TABLE_NAME: props.table.tableName,
-        PEY_API_KEY_SECRET_ID: peyApiKey.secretArn,
-        PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId.secretArn,
+        PEY_API_KEY_SECRET_ID: peyApiKey,
+        PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-payday",
         ...storeSettings,
         ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
       },
     });
-    peyApiKey.grantRead(paydayFn);
-    peyBankAccountId.grantRead(paydayFn);
+    grantSecrets(paydayFn, peyApiKey, peyBankAccountId);
     props.table.grant(
       paydayFn,
       // El índice del día de pago, la corrida del cliente y sus cobros.
@@ -512,15 +529,14 @@ export class ApiStack extends Stack {
       timeout: Duration.seconds(30),
       environment: {
         TABLE_NAME: props.table.tableName,
-        PEY_API_KEY_SECRET_ID: peyApiKey.secretArn,
-        PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId.secretArn,
+        PEY_API_KEY_SECRET_ID: peyApiKey,
+        PEY_BANK_ACCOUNT_SECRET_ID: peyBankAccountId,
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-pey-ops",
         ...demoMode,
       },
     });
-    peyApiKey.grantRead(peyOpsFn);
-    peyBankAccountId.grantRead(peyOpsFn);
+    grantSecrets(peyOpsFn, peyApiKey, peyBankAccountId);
     props.table.grant(
       peyOpsFn,
       "dynamodb:PutItem",
@@ -629,10 +645,10 @@ export class ApiStack extends Stack {
       value: `${this.apiUrl}/webhooks/pey`,
       description: "URL que se registra en el portal de pey",
     });
-    new CfnOutput(this, "PeyApiKeySecretArn", { value: peyApiKey.secretArn });
-    new CfnOutput(this, "PeyWebhookSecretArn", { value: peyWebhookSecret.secretArn });
-    new CfnOutput(this, "PeyBankAccountIdSecretArn", { value: peyBankAccountId.secretArn });
-    new CfnOutput(this, "LinkSigningKeySecretArn", { value: linkSigningKey.secretArn });
+    new CfnOutput(this, "SecretParametersPath", {
+      value: `/fiado/${props.storeId}/`,
+      description: "Ruta de Parameter Store donde se crean a mano los cuatro secretos",
+    });
     new CfnOutput(this, "PeyOpsFunctionName", { value: peyOpsFn.functionName });
     new CfnOutput(this, "AlarmTopicArn", {
       value: alarmTopic.topicArn,

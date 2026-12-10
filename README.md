@@ -81,8 +81,8 @@ Los handlers no saben dónde corren. Lo que cambia son los adaptadores, que elig
 | HTTP | API Gateway | `services/local/fiado_local/server.py`, con las rutas de `services/local/routes.json` |
 | Identidad | Cognito, validado por API Gateway | Dos usuarios ficticios: `Bearer dev-owner` y `Bearer dev-employee` |
 | Datos | DynamoDB | DynamoDB Local, vía `AWS_ENDPOINT_URL_DYNAMODB` |
-| Secretos | Secrets Manager | `.env.local` |
-| Llave de enlaces | Secreto que genera Secrets Manager; nadie lo conoce | `LINK_SIGNING_KEY` en `.env.local` (valor ficticio en `.env.example`) |
+| Secretos | Parameter Store (parámetros cifrados) | `.env.local` |
+| Llave de enlaces | Parámetro cifrado con un valor al azar; nadie necesita leerlo | `LINK_SIGNING_KEY` en `.env.local` (valor ficticio en `.env.example`) |
 | Pagos | pey real | Simulador, o pey real |
 | Reloj | El del sistema | El del sistema más el desfase de `FIADO_SIMULATED_CLOCK` (`.local/reloj.json`), que mueve `npm run payday -- --at …` |
 | Día de pago | EventBridge Scheduler invoca su Lambda cada 15 minutos | `npm run payday`, a mano |
@@ -102,7 +102,7 @@ Se eligen con `FIADO_PAYMENTS_MODE` en `.env.local`:
 | --- | --- | --- | --- |
 | `simulator` | Simulador, sin red ni dinero | `.env.local` | Desarrollo diario. Es el valor por defecto en local. |
 | `pey` | API real de pey | `.env.local` | Probar contra pey desde tu equipo. Cada cobro es real. |
-| `aws` | API real de pey | Secrets Manager | El despliegue. Es el valor por defecto fuera de local. |
+| `aws` | API real de pey | Parameter Store | El despliegue. Es el valor por defecto fuera de local. |
 
 ### Simulador de pey y webhooks firmados
 
@@ -611,7 +611,7 @@ npx cdk deploy --all -c demoMode=true \
 
 - Son otros stacks (`FiadoDemoData`, `FiadoDemoAuth`, `FiadoDemoApi`, `FiadoDemoWeb`): otra tabla, otro grupo de usuarios y otro sitio. `storeId` y `storeName` se ignoran: el negocio es siempre `tienda-de-demostracion`.
 - La lista de celulares se pasa al desplegar y nunca se escribe en el repositorio. Sin ella, toda solicitud al celular se rechaza con un mensaje.
-- Los secretos de pey se cargan a mano, igual que en el despliegue normal.
+- Los secretos se crean a mano bajo `/fiado/tienda-de-demostracion/`, igual que en el despliegue normal.
 - Las cuentas de prueba se crean con un comando que pide las contraseñas por entrada estándar; no se pasan como argumento ni se guardan en ningún archivo:
 
   ```bash
@@ -623,26 +623,33 @@ npx cdk deploy --all -c demoMode=true \
 
 ## Puesta en marcha con pey
 
-CDK crea tres contenedores de secretos con el marcador `PENDIENTE`. Los valores
-reales se cargan a mano y nunca pasan por el repositorio. El orden importa,
-porque cada API key de pey admite un solo webhook y su secreto se muestra una
-sola vez:
+Los secretos son cuatro parámetros cifrados (`SecureString`) de Parameter
+Store, bajo `/fiado/<storeId>/` (`/fiado/main/` si no se cambia `storeId`). No
+tienen costo. Se crean a mano y nunca pasan por el repositorio ni por CDK. El
+orden importa, porque cada API key de pey admite un solo webhook y su secreto
+se muestra una sola vez:
 
-1. Despliega (`npm run deploy`). Anota las salidas de `FiadoApi`.
-2. Carga la API key y la cuenta que recibe los cobros:
+1. Crea la API key, la cuenta que recibe los cobros y la llave de enlaces, que
+   es un valor al azar (en PowerShell, el comando está en
+   [docs/despliegue.md](docs/despliegue.md)):
    ```bash
-   aws secretsmanager put-secret-value --secret-id <PeyApiKeySecretArn> --secret-string "<API key>"
-   aws secretsmanager put-secret-value --secret-id <PeyBankAccountIdSecretArn> --secret-string "<bankAccountId>"
+   aws ssm put-parameter --type SecureString --name /fiado/main/pey-api-key --value "<API key>"
+   aws ssm put-parameter --type SecureString --name /fiado/main/pey-bank-account-id --value "<bankAccountId>"
+   aws ssm put-parameter --type SecureString --name /fiado/main/link-signing-key --value "$(openssl rand -hex 32)"
    ```
+2. Despliega (`npm run deploy`). Anota las salidas de `FiadoApi`.
 3. Registra `PeyWebhookUrl` en [portal.pey.mx/developers](https://portal.pey.mx/developers):
    engrane de la API key, URL, "Crear Webhook".
-4. Carga el secreto que muestra el portal:
+4. Crea el parámetro con el secreto que muestra el portal:
    ```bash
-   aws secretsmanager put-secret-value --secret-id <PeyWebhookSecretArn> --secret-string "<secreto>"
+   aws ssm put-parameter --type SecureString --name /fiado/main/pey-webhook-secret --value "<secreto>"
    ```
 
-Mientras el secreto del webhook siga en `PENDIENTE`, la ruta responde 503 y no
-guarda nada.
+Para cambiar un valor, el mismo comando con `--overwrite`. Las funciones lo
+leen al ejecutarse y lo guardan cinco minutos en memoria.
+
+Mientras el parámetro del webhook no exista (o valga `PENDIENTE`), la ruta
+responde 503 y no guarda nada.
 
 #### Formato del secreto del webhook
 
@@ -702,12 +709,12 @@ menor: reservar ahí hace fallar el despliegue. Las rutas `/public` tienen
 además su propio límite en API Gateway, 10 por segundo con ráfaga de 20, común
 a todos los clientes.
 
-Nada en los stacks cobra por existir salvo los secretos de Secrets Manager: no
-hay VPC ni NAT, ni concurrencia aprovisionada, y los registros de todas las
-funciones se guardan 7 días.
+Nada en los stacks cobra por existir: no hay VPC ni NAT, ni concurrencia
+aprovisionada, ni Secrets Manager, y los registros de todas las funciones se
+guardan 7 días.
 
-La llave con la que se firman los enlaces (`LinkSigningKey`) la genera Secrets
-Manager al desplegar; no hay que cargarla a mano.
+Cambiar la llave de enlaces (`link-signing-key`) anula todos los enlaces de Mi
+cuenta y de comprobantes ya compartidos.
 
 ### Métricas y alarmas
 
