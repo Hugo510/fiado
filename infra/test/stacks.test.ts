@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { App } from "aws-cdk-lib";
 import { Annotations, Match, Template } from "aws-cdk-lib/assertions";
-import { PUBLIC_ROUTES } from "../lib/api-stack";
+import { DEFAULT_PUBLIC_CONCURRENCY, PUBLIC_ROUTES } from "../lib/api-stack";
 import { buildFiadoApp } from "../lib/build-app";
 
 function buildTestApp(context: Record<string, string> = {}) {
@@ -660,6 +660,68 @@ test("Costo: ninguna variante trae red propia, concurrencia aprovisionada ni res
         assert.equal(resource.Properties?.VpcConfig, undefined, stack.stackName);
         assert.equal(resource.Properties?.ProvisionedConcurrencyConfig, undefined, stack.stackName);
         assert.equal(resource.Properties?.ReservedConcurrentExecutions, undefined, stack.stackName);
+      }
+    }
+  }
+});
+
+test("Costo: la concurrencia reservada vale 0 por defecto y se sube por contexto", () => {
+  // Una cuenta nueva puede traer una cuota de 10: reservar haría fallar el primer despliegue.
+  assert.equal(DEFAULT_PUBLIC_CONCURRENCY, 0);
+  for (const context of VARIANTS) {
+    const raised = Template.fromStack(buildTestApp({ ...context, publicConcurrency: "3" }).api);
+    raised.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "fiado.entrypoints.public.handler",
+      ReservedConcurrentExecutions: 3,
+    });
+  }
+  assert.throws(() => buildTestApp({ publicConcurrency: "-1" }), /publicConcurrency/);
+  assert.throws(() => buildTestApp({ publicConcurrency: "1.5" }), /publicConcurrency/);
+});
+
+test("Región: todo vive en la región del despliegue, sin Lambda@Edge ni certificados", () => {
+  // El plan gratuito no admite Lambda@Edge ni funciones entre regiones.
+  for (const context of VARIANTS) {
+    const stacks = buildTestApp(context);
+    const all = [stacks.data, stacks.auth, stacks.api, stacks.web];
+    // Los cuatro stacks comparten entorno: ninguno fija una región propia.
+    assert.equal(new Set(all.map((stack) => stack.region)).size, 1);
+    assert.equal(new Set(all.map((stack) => stack.account)).size, 1);
+    for (const stack of all) {
+      const json = Template.fromStack(stack).toJSON();
+      const text = JSON.stringify(json);
+      // Ninguna región escrita a mano: ni us-east-1 (certificados, Lambda@Edge) ni otra.
+      assert.doesNotMatch(text, /\b[a-z]{2}-[a-z]+-\d\b/, stack.stackName);
+      // Lambda@Edge aparece como asociación de la distribución o como principal de un rol.
+      assert.doesNotMatch(text, /LambdaFunctionAssociations|edgelambda/, stack.stackName);
+      const resources = Object.values(
+        json.Resources as Record<string, { Type: string; Properties?: Record<string, any> }>,
+      );
+      for (const resource of resources) {
+        // Sin dominio propio no hay certificado; el de CloudFront tendría que vivir en us-east-1.
+        assert.ok(
+          !resource.Type.startsWith("AWS::CertificateManager::"),
+          `${stack.stackName}: ${resource.Type}`,
+        );
+        // WAF para CloudFront y los parámetros entre regiones crean recursos fuera de la región.
+        assert.ok(!resource.Type.startsWith("AWS::WAFv2::"), `${stack.stackName}: ${resource.Type}`);
+        assert.ok(
+          !resource.Type.startsWith("Custom::CrossRegion"),
+          `${stack.stackName}: ${resource.Type}`,
+        );
+        if (resource.Type === "AWS::CloudFront::Distribution") {
+          const config = resource.Properties?.DistributionConfig;
+          assert.equal(config.Aliases, undefined, "sin dominio propio");
+          assert.equal(config.ViewerCertificate, undefined, "certificado por defecto de CloudFront");
+          assert.equal(config.WebACLId, undefined);
+        }
+        // La tabla tiene una sola réplica: la de la región del stack.
+        if (resource.Type === "AWS::DynamoDB::GlobalTable") {
+          assert.deepEqual(
+            resource.Properties?.Replicas.map((replica: { Region: unknown }) => replica.Region),
+            [{ Ref: "AWS::Region" }],
+          );
+        }
       }
     }
   }

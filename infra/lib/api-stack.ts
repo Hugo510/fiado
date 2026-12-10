@@ -43,6 +43,15 @@ export function secretParameterName(
   return `/fiado/${storeId}/${secret}`;
 }
 
+/**
+ * Concurrencia reservada de la Lambda pública cuando no se pide otra: 0, sin
+ * reservar. AWS exige dejar un mínimo de ejecuciones sin reservar (100 con la
+ * cuota normal de 1,000) y una cuenta nueva puede traer una cuota de 10, así
+ * que reservar ahí hace fallar el primer despliegue. Se sube al desplegar con
+ * `-c publicConcurrency=<n>` cuando la cuota de la cuenta lo permita.
+ */
+export const DEFAULT_PUBLIC_CONCURRENCY = 0;
+
 export interface ApiStackProps extends StackProps {
   readonly table: dynamodb.ITableV2;
   readonly userPool: cognito.IUserPool;
@@ -70,9 +79,8 @@ export interface ApiStackProps extends StackProps {
   readonly webUrl?: string;
   /**
    * Concurrencia reservada de la Lambda pública (Mi cuenta). La separa de la
-   * API del negocio. Apagada por defecto: sin valor, o con 0, no reserva nada.
-   * AWS exige dejar 100 ejecuciones sin reservar, y una cuenta nueva suele
-   * tener una cuota menor: reservar ahí hace fallar el despliegue.
+   * API del negocio. Sin valor vale DEFAULT_PUBLIC_CONCURRENCY; con 0 no
+   * reserva nada.
    */
   readonly publicConcurrency?: number;
   /** Zona horaria del negocio (nombre IANA). Sin ella, America/Mexico_City. */
@@ -327,7 +335,7 @@ export class ApiStack extends Stack {
     // por eso lee la llave y la cuenta de pey y escribe en la tabla, igual que
     // la API del negocio. Sigue sin conocer el secreto del webhook y sin poder
     // borrar ni recorrer la tabla.
-    const publicConcurrency = props.publicConcurrency ?? 0;
+    const publicConcurrency = props.publicConcurrency ?? DEFAULT_PUBLIC_CONCURRENCY;
     const publicFn = new lambda.Function(this, "PublicFunction", {
       ...common,
       logGroup: weekLogGroup(this, "PublicLogs"),
