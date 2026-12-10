@@ -112,7 +112,7 @@ test("API: los secretos de pey nacen con un marcador y la llave de enlaces la ge
   }
 });
 
-test("API: /public va en una Lambda aparte, sin Cognito, con límite y concurrencia propios", () => {
+test("API: /public va en una Lambda aparte, sin Cognito, con límite propio y sin reservar concurrencia", () => {
   for (const [method, routePath] of PUBLIC_ROUTES) {
     t.api.hasResourceProperties("AWS::ApiGatewayV2::Route", {
       RouteKey: `${method} ${routePath}`,
@@ -121,7 +121,7 @@ test("API: /public va en una Lambda aparte, sin Cognito, con límite y concurren
   }
   t.api.hasResourceProperties("AWS::Lambda::Function", {
     Handler: "fiado.entrypoints.public.handler",
-    ReservedConcurrentExecutions: 10,
+    ReservedConcurrentExecutions: Match.absent(),
     Environment: {
       Variables: Match.objectLike({
         LINK_KEY_SECRET_ID: Match.anyValue(),
@@ -301,6 +301,11 @@ test("API: CORS acepta PUT y DELETE, y solo el origen del sitio cuando se conoce
   assert.equal(open.length, 1, "sin webUrl, synth pasa con una advertencia visible");
 
   const withSite = buildTestApp({ webUrl: "https://fiado.example", publicConcurrency: "0" });
+  const reserved = Template.fromStack(buildTestApp({ publicConcurrency: "5" }).api);
+  reserved.hasResourceProperties("AWS::Lambda::Function", {
+    Handler: "fiado.entrypoints.public.handler",
+    ReservedConcurrentExecutions: 5,
+  });
   const api = Template.fromStack(withSite.api);
   api.hasResourceProperties("AWS::ApiGatewayV2::Api", {
     CorsConfiguration: Match.objectLike({ AllowOrigins: ["https://fiado.example"] }),
@@ -309,7 +314,7 @@ test("API: CORS acepta PUT y DELETE, y solo el origen del sitio cuando se conoce
     Annotations.fromStack(withSite.api).findWarning("*", Match.stringLikeRegexp("webUrl")).length,
     0,
   );
-  // publicConcurrency=0 no reserva: para cuentas con cuota de concurrencia baja.
+  // publicConcurrency=0 tampoco reserva: igual que no dar el contexto.
   const [fn] = Object.values(api.findResources("AWS::Lambda::Function")).filter(
     (resource) => resource.Properties.Handler === "fiado.entrypoints.public.handler",
   );
@@ -605,4 +610,48 @@ test("Demostración: la lista de celulares y el tope se pasan al desplegar y se 
   // Sin demoMode, esos contextos no se ignoran en silencio.
   assert.throws(() => buildTestApp({ demoPushAllowlist: "5555550101" }), /demoMode=true/);
   assert.throws(() => buildTestApp({ demoDailyChargeLimit: "10" }), /demoMode=true/);
+});
+
+const VARIANTS: ReadonlyArray<Record<string, string>> = [{}, { demoMode: "true" }];
+
+test("Costo: ninguna variante trae red propia, concurrencia aprovisionada ni reservada", () => {
+  for (const context of VARIANTS) {
+    const stacks = buildTestApp(context);
+    for (const stack of [stacks.data, stacks.auth, stacks.api, stacks.web]) {
+      const resources = Object.values(
+        Template.fromStack(stack).toJSON().Resources as Record<
+          string,
+          { Type: string; Properties?: Record<string, unknown> }
+        >,
+      );
+      for (const resource of resources) {
+        // Sin VPC no hay NAT, direcciones fijas ni puntos de enlace que cobren por hora.
+        assert.ok(!resource.Type.startsWith("AWS::EC2::"), `${stack.stackName}: ${resource.Type}`);
+        assert.equal(resource.Properties?.VpcConfig, undefined, stack.stackName);
+        assert.equal(resource.Properties?.ProvisionedConcurrencyConfig, undefined, stack.stackName);
+        assert.equal(resource.Properties?.ReservedConcurrentExecutions, undefined, stack.stackName);
+      }
+    }
+  }
+});
+
+test("Costo: cada función tiene su grupo de registros, con 7 días y borrado con el stack", () => {
+  for (const context of VARIANTS) {
+    const stacks = buildTestApp(context);
+    for (const stack of [stacks.api, stacks.web]) {
+      const template = Template.fromStack(stack);
+      const functions = Object.values(template.findResources("AWS::Lambda::Function"));
+      const groups = template.findResources("AWS::Logs::LogGroup");
+      assert.ok(functions.length > 0, stack.stackName);
+      // Una función sin grupo declarado crea el suyo al ejecutarse, sin caducidad.
+      for (const fn of functions) {
+        const group = fn.Properties.LoggingConfig?.LogGroup?.Ref as string | undefined;
+        assert.ok(group && groups[group], `${stack.stackName}: ${fn.Properties.Handler}`);
+      }
+      for (const [name, group] of Object.entries(groups)) {
+        assert.equal(group.Properties.RetentionInDays, 7, name);
+        assert.equal(group.DeletionPolicy, "Delete", name);
+      }
+    }
+  }
 });

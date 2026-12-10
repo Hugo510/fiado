@@ -21,6 +21,7 @@ import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as sns from "aws-cdk-lib/aws-sns";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import type { Construct } from "constructs";
+import { weekLogGroup } from "./log-group";
 import { PYTHON_ARCHITECTURE, PYTHON_RUNTIME, pythonDependenciesLayer } from "./python-layer";
 
 /** Valor con el que nacen los secretos. El real se carga a mano después del despliegue. */
@@ -53,8 +54,9 @@ export interface ApiStackProps extends StackProps {
   readonly webUrl?: string;
   /**
    * Concurrencia reservada de la Lambda pública (Mi cuenta). La separa de la
-   * API del negocio. 0 no reserva nada: úsalo si la cuenta de AWS tiene una
-   * cuota de concurrencia tan baja que no permite reservar.
+   * API del negocio. Apagada por defecto: sin valor, o con 0, no reserva nada.
+   * AWS exige dejar 100 ejecuciones sin reservar, y una cuenta nueva suele
+   * tener una cuota menor: reservar ahí hace fallar el despliegue.
    */
   readonly publicConcurrency?: number;
   /** Zona horaria del negocio (nombre IANA). Sin ella, America/Mexico_City. */
@@ -151,7 +153,6 @@ export const PUBLIC_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]>
 
 /** Límite por ruta de `/public`, común a todos los clientes (riesgo aceptado, 19.18). */
 export const PUBLIC_ROUTE_THROTTLE = { rateLimit: 10, burstLimit: 20 } as const;
-export const DEFAULT_PUBLIC_CONCURRENCY = 10;
 /** Cada cuánto corre el proceso del día de pago. */
 export const PAYDAY_RATE_MINUTES = 15;
 
@@ -230,6 +231,7 @@ export class ApiStack extends Stack {
 
     const healthFn = new lambda.Function(this, "HealthFunction", {
       ...common,
+      logGroup: weekLogGroup(this, "HealthLogs"),
       handler: "fiado.entrypoints.health.handler",
       memorySize: 256,
       timeout: Duration.seconds(5),
@@ -239,6 +241,7 @@ export class ApiStack extends Stack {
 
     const webhookFn = new lambda.Function(this, "WebhookFunction", {
       ...common,
+      logGroup: weekLogGroup(this, "WebhookLogs"),
       handler: "fiado.entrypoints.webhook.handler",
       layers: [dependencies],
       timeout: Duration.seconds(10),
@@ -269,6 +272,7 @@ export class ApiStack extends Stack {
     // La API del negocio: clientes, deudas, cobros y avisos de mostrador.
     const apiFn = new lambda.Function(this, "ApiFunction", {
       ...common,
+      logGroup: weekLogGroup(this, "ApiLogs"),
       handler: "fiado.entrypoints.api.handler",
       layers: [dependencies],
       timeout: Duration.seconds(29),
@@ -299,13 +303,14 @@ export class ApiStack extends Stack {
     );
 
     // Mi cuenta: lo que el cliente ve y paga con su enlace. Función aparte,
-    // con su propia concurrencia. Desde «Pagar desde su celular» crea cobros:
+    // con su propia concurrencia si se pide por contexto. Desde «Pagar desde su celular» crea cobros:
     // por eso lee la llave y la cuenta de pey y escribe en la tabla, igual que
     // la API del negocio. Sigue sin conocer el secreto del webhook y sin poder
     // borrar ni recorrer la tabla.
-    const publicConcurrency = props.publicConcurrency ?? DEFAULT_PUBLIC_CONCURRENCY;
+    const publicConcurrency = props.publicConcurrency ?? 0;
     const publicFn = new lambda.Function(this, "PublicFunction", {
       ...common,
+      logGroup: weekLogGroup(this, "PublicLogs"),
       handler: "fiado.entrypoints.public.handler",
       layers: [dependencies],
       // Crear un cobro llama a pey, que ante un 429 reintenta con espera creciente.
@@ -349,6 +354,7 @@ export class ApiStack extends Stack {
     });
     const paydayFn = new lambda.Function(this, "PaydayFunction", {
       ...common,
+      logGroup: weekLogGroup(this, "PaydayLogs"),
       handler: "fiado.entrypoints.payday.handler",
       layers: [dependencies],
       // Un lote llama a pey una vez por cliente; lo que falte sigue en 15 minutos.
@@ -408,6 +414,7 @@ export class ApiStack extends Stack {
       props.table.grant(apiFn, "dynamodb:BatchWriteItem", "dynamodb:DeleteItem");
       const demoResetFn = new lambda.Function(this, "DemoResetFunction", {
         ...common,
+        logGroup: weekLogGroup(this, "DemoResetLogs"),
         handler: "fiado.entrypoints.demo_reset.handler",
         layers: [dependencies],
         timeout: Duration.minutes(2),
@@ -499,6 +506,7 @@ export class ApiStack extends Stack {
     // POST /api/charges y POST /api/charges/{id}/verify.
     const peyOpsFn = new lambda.Function(this, "PeyOpsFunction", {
       ...common,
+      logGroup: weekLogGroup(this, "PeyOpsLogs"),
       handler: "fiado.entrypoints.pey_ops.handler",
       layers: [dependencies],
       timeout: Duration.seconds(30),
