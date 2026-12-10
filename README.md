@@ -580,6 +580,9 @@ tienen.
 
 ## Desplegar
 
+Los pasos completos y en orden, de la cuenta nueva de AWS al borrado final,
+están en [docs/despliegue.md](docs/despliegue.md). Lo que sigue es el resumen.
+
 El sitio debe estar compilado (`npm run build` en `web/`) antes de sintetizar.
 La cuenta y la región salen del perfil de AWS activo; no se escriben en el
 repositorio.
@@ -691,12 +694,17 @@ la dueña puede cambiarlo después en Ajustes).
 sitio. Sin él, `cdk synth` pasa pero CORS queda abierto a cualquier origen y
 CDK lo dice con una advertencia.
 
-La Lambda pública (Mi cuenta) reserva 10 ejecuciones simultáneas para no
-competir con la API del negocio. AWS exige dejar al menos 100 sin reservar en
-la cuenta, así que una cuenta con cuota baja no puede reservar: en ese caso
-despliega con `-c publicConcurrency=0` (no reserva) o pide más cuota. Las rutas
-`/public` tienen además su propio límite en API Gateway, 10 por segundo con
-ráfaga de 20, común a todos los clientes.
+La Lambda pública (Mi cuenta) puede reservar ejecuciones simultáneas para no
+competir con la API del negocio: `-c publicConcurrency=<n>`. Está apagado por
+defecto (sin el contexto, o con 0, no reserva nada), porque AWS exige dejar al
+menos 100 sin reservar en la cuenta y una cuenta nueva suele tener una cuota
+menor: reservar ahí hace fallar el despliegue. Las rutas `/public` tienen
+además su propio límite en API Gateway, 10 por segundo con ráfaga de 20, común
+a todos los clientes.
+
+Nada en los stacks cobra por existir salvo los secretos de Secrets Manager: no
+hay VPC ni NAT, ni concurrencia aprovisionada, y los registros de todas las
+funciones se guardan 7 días.
 
 La llave con la que se firman los enlaces (`LinkSigningKey`) la genera Secrets
 Manager al desplegar; no hay que cargarla a mano.
