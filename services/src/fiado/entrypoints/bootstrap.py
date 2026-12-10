@@ -3,7 +3,7 @@
 Los handlers no saben si corren en AWS o en local; piden aquí sus casos de uso.
 El modo de pagos se elige con `FIADO_PAYMENTS_MODE`:
 
-- `aws` (por defecto): pey real, secretos en AWS Secrets Manager.
+- `aws` (por defecto): pey real, secretos en Parameter Store de AWS.
 - `pey`: pey real desde local, secretos en variables de entorno (`.env.local`).
 - `simulator`: simulador de pey, sin red ni dinero.
 
@@ -100,11 +100,11 @@ def payments_mode() -> PaymentsMode:
 
 
 def _secret(aws_id_variable: str, local_variable: str) -> Callable[[], str]:
-    """Secreto desde Secrets Manager en AWS o desde el entorno en local."""
+    """Secreto desde Parameter Store en AWS o desde el entorno en local."""
     if payments_mode() is PaymentsMode.AWS:
-        from fiado.infrastructure.secrets import SecretsManagerSecret
+        from fiado.infrastructure.secrets import ParameterStoreSecret
 
-        return SecretsManagerSecret(os.environ[aws_id_variable])
+        return ParameterStoreSecret(os.environ[aws_id_variable])
     from fiado.infrastructure.env_secrets import EnvSecret
 
     return EnvSecret(local_variable)

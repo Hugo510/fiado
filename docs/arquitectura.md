@@ -2,20 +2,20 @@
 
 Dec 5, 2026 · Equipo AMIR
 
-La libreta de fiado se construye sobre el stack que exigen los bounties de pey, de modo que sirva igual para los premios generales: todo se despliega con AWS CDK, la API corre en Lambda con Python detrás de API Gateway y los datos viven en DynamoDB. Este documento es la especificación para implementarla en Claude Code.
+La libreta de fiado se construye sobre AWS sin servidores: todo se despliega con AWS CDK, la API corre en Lambda con Python detrás de API Gateway y los datos viven en DynamoDB. Este documento es la especificación para implementarla en Claude Code.
 
 ## Decisiones de arquitectura
 
 | Decisión | Elección | Motivo |
 | --- | --- | --- |
-| Infraestructura | AWS CDK, un solo `cdk deploy` para todo | Requisito del bounty: todo el proyecto se despliega con CDK. |
-| Lenguaje de CDK | TypeScript | El requisito de Python aplica a las funciones. El equipo ya trabaja en TypeScript. Queda como punto a confirmar con los organizadores. |
-| API | API Gateway HTTP API con funciones Lambda en Python | Requisito del bounty. |
-| Datos | DynamoDB, una sola tabla | Requisito del bounty. Las escrituras condicionales y las transacciones resuelven los pagos repetidos. |
+| Infraestructura | AWS CDK, un solo `cdk deploy` para todo | Toda la infraestructura queda en código y se levanta o se borra con un comando. |
+| Lenguaje de CDK | TypeScript | El equipo ya trabaja en TypeScript. Las funciones van en Python. |
+| API | API Gateway HTTP API con funciones Lambda en Python | Sin servidores que administrar y con cobro por uso. |
+| Datos | DynamoDB, una sola tabla | Cobro por uso. Las escrituras condicionales y las transacciones resuelven los pagos repetidos. |
 | Aplicación web | Next.js con TypeScript, exportada como sitio estático en S3 y CloudFront | Se despliega con CDK y no necesita servidor propio. La lógica vive en las Lambdas. |
 | Identidad y roles | Cognito con dos grupos: dueño y empleado | API Gateway valida el token sin código propio. Los permisos se aplican en el servidor. |
 | Aviso en mostrador | Consulta periódica a un registro de eventos, cada 2 o 3 segundos | Es lo más simple que funciona en una semana. Un canal WebSocket queda como mejora. |
-| Secretos | La llave de pey y el secreto del webhook en un almacén de secretos de AWS | Nunca en el repositorio, en el navegador ni en variables visibles. |
+| Secretos | La llave de pey y el secreto del webhook en Parameter Store de AWS, como parámetros cifrados | Nunca en el repositorio, en el navegador ni en variables visibles. |
 | Alcance | Una instalación por negocio | Las reglas piden que cada negocio cobre a su propia cuenta con sus credenciales. |
 | Dinero | Montos en centavos, como enteros | Evita errores de redondeo al comparar el monto esperado con el recibido. |
 
@@ -224,7 +224,7 @@ El cliente abre `https://<sitio>/mi-cuenta/#t=<token>`. El token (`<customerId>.
 3. Cuenta la llamada contra el límite del cliente (60 lecturas por minuto) y, si se pasó, responde 429 con el tiempo de espera.
 4. Anota la apertura del día, como mucho una vez al día, y responde con `Cache-Control: no-store`.
 
-Es una función separada de la API del negocio, con concurrencia reservada, y sus rutas llevan un límite propio en API Gateway. Ese límite es común a todos los clientes: un abuso sostenido puede dejar sin Mi cuenta a los demás durante ese rato, pero nunca afecta a la tienda. La llave de enlaces la genera Secrets Manager; la leen la Lambda pública (para comprobar) y la de API (para armar el enlace que la tienda comparte).
+Es una función separada de la API del negocio, con concurrencia reservada opcional (apagada por defecto, contexto `publicConcurrency`), y sus rutas llevan un límite propio en API Gateway. Ese límite es común a todos los clientes: un abuso sostenido puede dejar sin Mi cuenta a los demás durante ese rato, pero nunca afecta a la tienda. La llave de enlaces vive en Parameter Store; la leen la Lambda pública (para comprobar) y la de API (para armar el enlace que la tienda comparte).
 
 Desde «Pagar desde su celular» esta función también crea cobros. Por eso lee la llave y la cuenta de pey y puede escribir en la tabla (`PutItem` y `UpdateItem`, dentro de las mismas transacciones que usa la API del negocio). Sigue sin leer el secreto del webhook y sin poder borrar ni recorrer la tabla. Lo que la protege de un abuso son la firma del enlace, comprobada antes de cualquier lectura, y los límites por cliente: 5 cobros nuevos cada 10 minutos, 20 al día y 10 revisiones cada 10 minutos.
 
@@ -350,7 +350,7 @@ Cinco alarmas de CloudWatch avisan a un tema de SNS sin suscriptores (se suscrib
 
 | Tema | Medida |
 | --- | --- |
-| Llave de pey y secreto del webhook | En el almacén de secretos de AWS. Se cargan a mano una vez; no pasan por el repositorio ni por CDK. |
+| Llave de pey y secreto del webhook | En Parameter Store de AWS, cifrados. Se cargan a mano una vez; no pasan por el repositorio ni por CDK. |
 | Ruta del webhook | Firma obligatoria. Rechazo sin procesar si falla. Límite de tamaño y de frecuencia en API Gateway. |
 | Permisos por rol | Se deciden en la Lambda con el grupo del token. Las respuestas del empleado se filtran en el servidor. |
 | Datos de clientes | Solo nombre y celular. Consentimiento registrado con fecha. Aviso de privacidad propio visible en la aplicación. |
@@ -379,7 +379,6 @@ Si el tiempo aprieta, este es el orden para recortar: primero el link de pago, d
 
 ## Pendientes por verificar
 
-- [ ] Bases de los bounties: qué hay que construir y si CDK puede escribirse en TypeScript.
 - [ ] Cómo se registra la dirección del webhook y dónde se obtiene su secreto. Está en el tutorial [Configurar webhooks](https://docs.pey.mx/docs/tutorials/getting-started/set-up-webhooks/), que no se leyó aquí.
 - [ ] Política de reintentos de pey y tiempo máximo de respuesta. La documentación revisada no los menciona.
 - [ ] Nombre y campos del evento de link de pago.

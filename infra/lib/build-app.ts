@@ -115,7 +115,12 @@ function webhookSecretFormat(app: App): "base64" | "text" {
   return value;
 }
 
-/** Contexto `publicConcurrency`: concurrencia reservada de la Lambda pública; 0 no reserva. */
+/**
+ * Contexto `publicConcurrency`: concurrencia reservada de la Lambda pública.
+ * Apagada por defecto: sin el contexto, o con 0, no se reserva nada. Una cuenta
+ * nueva de AWS suele traer una cuota de ejecuciones simultáneas tan baja que
+ * reservar hace fallar el despliegue.
+ */
 function publicConcurrency(app: App): number | undefined {
   const value = contextString(app, "publicConcurrency");
   if (value === undefined) return undefined;

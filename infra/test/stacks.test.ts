@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { App } from "aws-cdk-lib";
 import { Annotations, Match, Template } from "aws-cdk-lib/assertions";
-import { PUBLIC_ROUTES } from "../lib/api-stack";
+import { DEFAULT_PUBLIC_CONCURRENCY, PUBLIC_ROUTES } from "../lib/api-stack";
 import { buildFiadoApp } from "../lib/build-app";
 
 function buildTestApp(context: Record<string, string> = {}) {
@@ -97,22 +97,48 @@ test("API: el webhook es público, limitado en frecuencia y con capa de dependen
   });
 });
 
-test("API: los secretos de pey nacen con un marcador y la llave de enlaces la genera AWS", () => {
-  t.api.resourceCountIs("AWS::SecretsManager::Secret", 4);
-  const secrets = Object.entries(t.api.findResources("AWS::SecretsManager::Secret"));
-  const generated = secrets.filter(([, secret]) => secret.Properties.GenerateSecretString);
-  assert.equal(generated.length, 1);
-  assert.match(generated[0][0], /^LinkSigningKey/);
-  assert.equal(generated[0][1].Properties.GenerateSecretString.PasswordLength, 64);
-  assert.equal(generated[0][1].Properties.SecretString, undefined);
-  for (const [name, secret] of secrets) {
-    if (!name.startsWith("LinkSigningKey")) {
-      assert.equal(secret.Properties.SecretString, "PENDIENTE", name);
+test("API: los secretos son parámetros que se crean a mano; ningún stack guarda secretos", () => {
+  for (const context of [{}, { demoMode: "true" }] as Array<Record<string, string>>) {
+    const stacks = buildTestApp(context);
+    for (const stack of [stacks.data, stacks.auth, stacks.api, stacks.web]) {
+      const template = Template.fromStack(stack);
+      // Secrets Manager cobra por secreto al mes aunque nadie lo lea.
+      template.resourceCountIs("AWS::SecretsManager::Secret", 0);
+      // CloudFormation no crea parámetros cifrados: uno declarado aquí iría en claro.
+      template.resourceCountIs("AWS::SSM::Parameter", 0);
     }
   }
+  t.api.hasResourceProperties("AWS::Lambda::Function", {
+    Handler: "fiado.entrypoints.webhook.handler",
+    Environment: {
+      Variables: Match.objectLike({ WEBHOOK_SECRET_ID: "/fiado/main/pey-webhook-secret" }),
+    },
+  });
+  t.api.hasResourceProperties("AWS::Lambda::Function", {
+    Handler: "fiado.entrypoints.api.handler",
+    Environment: {
+      Variables: Match.objectLike({
+        PEY_API_KEY_SECRET_ID: "/fiado/main/pey-api-key",
+        PEY_BANK_ACCOUNT_SECRET_ID: "/fiado/main/pey-bank-account-id",
+        LINK_KEY_SECRET_ID: "/fiado/main/link-signing-key",
+      }),
+    },
+  });
+  // La demostración lee los suyos: nunca comparte secretos con la tienda normal.
+  Template.fromStack(buildTestApp({ demoMode: "true" }).api).hasResourceProperties(
+    "AWS::Lambda::Function",
+    {
+      Handler: "fiado.entrypoints.api.handler",
+      Environment: {
+        Variables: Match.objectLike({
+          PEY_API_KEY_SECRET_ID: "/fiado/tienda-de-demostracion/pey-api-key",
+        }),
+      },
+    },
+  );
 });
 
-test("API: /public va en una Lambda aparte, sin Cognito, con límite y concurrencia propios", () => {
+test("API: /public va en una Lambda aparte, sin Cognito, con límite propio y sin reservar concurrencia", () => {
   for (const [method, routePath] of PUBLIC_ROUTES) {
     t.api.hasResourceProperties("AWS::ApiGatewayV2::Route", {
       RouteKey: `${method} ${routePath}`,
@@ -121,7 +147,7 @@ test("API: /public va en una Lambda aparte, sin Cognito, con límite y concurren
   }
   t.api.hasResourceProperties("AWS::Lambda::Function", {
     Handler: "fiado.entrypoints.public.handler",
-    ReservedConcurrentExecutions: 10,
+    ReservedConcurrentExecutions: Match.absent(),
     Environment: {
       Variables: Match.objectLike({
         LINK_KEY_SECRET_ID: Match.anyValue(),
@@ -156,11 +182,11 @@ test("API: /public va en una Lambda aparte, sin Cognito, con límite y concurren
       .filter(([name, r]) => r.Type === "AWS::IAM::Policy" && name.startsWith("PublicFunction"))
       .map(([, r]) => r.Properties.PolicyDocument),
   );
-  assert.match(policy, /LinkSigningKey/);
-  assert.match(policy, /PeyApiKey/);
-  assert.match(policy, /PeyBankAccountId/);
+  assert.match(policy, /link-signing-key/);
+  assert.match(policy, /pey-api-key/);
+  assert.match(policy, /pey-bank-account-id/);
   // Nunca el secreto del webhook: esta función no recibe avisos de pey.
-  assert.doesNotMatch(policy, /PeyWebhookSecret/);
+  assert.doesNotMatch(policy, /pey-webhook-secret/);
   assert.match(policy, /dynamodb:UpdateItem/);
   assert.match(policy, /dynamodb:PutItem/);
   assert.doesNotMatch(policy, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
@@ -212,9 +238,9 @@ test("API: el día de pago corre cada 15 minutos en su Lambda, con cola de fallo
       .filter(([name, r]) => r.Type === "AWS::IAM::Policy" && name.startsWith("PaydayFunction"))
       .map(([, r]) => r.Properties.PolicyDocument),
   );
-  assert.match(policy, /PeyApiKey/);
-  assert.match(policy, /PeyBankAccountId/);
-  assert.doesNotMatch(policy, /PeyWebhookSecret|LinkSigningKey/);
+  assert.match(policy, /pey-api-key/);
+  assert.match(policy, /pey-bank-account-id/);
+  assert.doesNotMatch(policy, /pey-webhook-secret|link-signing-key/);
   assert.match(policy, /dynamodb:Query/);
   assert.match(policy, /sqs:SendMessage/);
   assert.doesNotMatch(policy, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
@@ -301,6 +327,11 @@ test("API: CORS acepta PUT y DELETE, y solo el origen del sitio cuando se conoce
   assert.equal(open.length, 1, "sin webUrl, synth pasa con una advertencia visible");
 
   const withSite = buildTestApp({ webUrl: "https://fiado.example", publicConcurrency: "0" });
+  const reserved = Template.fromStack(buildTestApp({ publicConcurrency: "5" }).api);
+  reserved.hasResourceProperties("AWS::Lambda::Function", {
+    Handler: "fiado.entrypoints.public.handler",
+    ReservedConcurrentExecutions: 5,
+  });
   const api = Template.fromStack(withSite.api);
   api.hasResourceProperties("AWS::ApiGatewayV2::Api", {
     CorsConfiguration: Match.objectLike({ AllowOrigins: ["https://fiado.example"] }),
@@ -309,7 +340,7 @@ test("API: CORS acepta PUT y DELETE, y solo el origen del sitio cuando se conoce
     Annotations.fromStack(withSite.api).findWarning("*", Match.stringLikeRegexp("webUrl")).length,
     0,
   );
-  // publicConcurrency=0 no reserva: para cuentas con cuota de concurrencia baja.
+  // publicConcurrency=0 tampoco reserva: igual que no dar el contexto.
   const [fn] = Object.values(api.findResources("AWS::Lambda::Function")).filter(
     (resource) => resource.Properties.Handler === "fiado.entrypoints.public.handler",
   );
@@ -328,19 +359,23 @@ test("API: cada Lambda lee solo su secreto y ninguna puede borrar ni recorrer la
     );
 
   const webhook = policyOf("WebhookFunctionServiceRole");
-  assert.match(webhook, /PeyWebhookSecret/);
-  assert.doesNotMatch(webhook, /PeyApiKey|PeyBankAccountId/);
+  assert.match(webhook, /pey-webhook-secret/);
+  assert.doesNotMatch(webhook, /pey-api-key|pey-bank-account-id/);
+  // Solo lee parámetros con nombre: nunca recorre la ruta ni escribe en ella.
+  assert.doesNotMatch(webhook, /ssm:(\*|GetParametersByPath|PutParameter)|secretsmanager/);
+  // Descifra solo a través de Parameter Store.
+  assert.match(webhook, /kms:ViaService/);
   assert.match(webhook, /dynamodb:PutItem/);
   // Un pago tardío lee por lotes las notas abiertas del cliente.
   assert.match(webhook, /dynamodb:BatchGetItem/);
   assert.doesNotMatch(webhook, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
 
-  assert.doesNotMatch(webhook, /LinkSigningKey/);
+  assert.doesNotMatch(webhook, /link-signing-key/);
   // La de API crea cobros con la llave de pey y nunca ve el secreto del webhook.
   const api = policyOf("ApiFunctionServiceRole");
-  assert.match(api, /PeyApiKey/);
-  assert.match(api, /PeyBankAccountId/);
-  assert.doesNotMatch(api, /PeyWebhookSecret/);
+  assert.match(api, /pey-api-key/);
+  assert.match(api, /pey-bank-account-id/);
+  assert.doesNotMatch(api, /pey-webhook-secret/);
   // Lee por lotes las notas y los cobros pendientes que señala el índice 1.
   assert.match(api, /dynamodb:BatchGetItem/);
   assert.doesNotMatch(api, /dynamodb:(\*|Scan|DeleteItem|BatchWriteItem)/);
@@ -349,9 +384,9 @@ test("API: cada Lambda lee solo su secreto y ninguna puede borrar ni recorrer la
   assert.match(api, /index\/\*/);
 
   const ops = policyOf("PeyOpsFunctionServiceRole");
-  assert.match(ops, /PeyApiKey/);
-  assert.match(ops, /PeyBankAccountId/);
-  assert.doesNotMatch(ops, /PeyWebhookSecret/);
+  assert.match(ops, /pey-api-key/);
+  assert.match(ops, /pey-bank-account-id/);
+  assert.doesNotMatch(ops, /pey-webhook-secret/);
 
   assert.equal(policyOf("HealthFunctionServiceRole"), "[]");
 });
@@ -605,4 +640,110 @@ test("Demostración: la lista de celulares y el tope se pasan al desplegar y se 
   // Sin demoMode, esos contextos no se ignoran en silencio.
   assert.throws(() => buildTestApp({ demoPushAllowlist: "5555550101" }), /demoMode=true/);
   assert.throws(() => buildTestApp({ demoDailyChargeLimit: "10" }), /demoMode=true/);
+});
+
+const VARIANTS: ReadonlyArray<Record<string, string>> = [{}, { demoMode: "true" }];
+
+test("Costo: ninguna variante trae red propia, concurrencia aprovisionada ni reservada", () => {
+  for (const context of VARIANTS) {
+    const stacks = buildTestApp(context);
+    for (const stack of [stacks.data, stacks.auth, stacks.api, stacks.web]) {
+      const resources = Object.values(
+        Template.fromStack(stack).toJSON().Resources as Record<
+          string,
+          { Type: string; Properties?: Record<string, unknown> }
+        >,
+      );
+      for (const resource of resources) {
+        // Sin VPC no hay NAT, direcciones fijas ni puntos de enlace que cobren por hora.
+        assert.ok(!resource.Type.startsWith("AWS::EC2::"), `${stack.stackName}: ${resource.Type}`);
+        assert.equal(resource.Properties?.VpcConfig, undefined, stack.stackName);
+        assert.equal(resource.Properties?.ProvisionedConcurrencyConfig, undefined, stack.stackName);
+        assert.equal(resource.Properties?.ReservedConcurrentExecutions, undefined, stack.stackName);
+      }
+    }
+  }
+});
+
+test("Costo: la concurrencia reservada vale 0 por defecto y se sube por contexto", () => {
+  // Una cuenta nueva puede traer una cuota de 10: reservar haría fallar el primer despliegue.
+  assert.equal(DEFAULT_PUBLIC_CONCURRENCY, 0);
+  for (const context of VARIANTS) {
+    const raised = Template.fromStack(buildTestApp({ ...context, publicConcurrency: "3" }).api);
+    raised.hasResourceProperties("AWS::Lambda::Function", {
+      Handler: "fiado.entrypoints.public.handler",
+      ReservedConcurrentExecutions: 3,
+    });
+  }
+  assert.throws(() => buildTestApp({ publicConcurrency: "-1" }), /publicConcurrency/);
+  assert.throws(() => buildTestApp({ publicConcurrency: "1.5" }), /publicConcurrency/);
+});
+
+test("Región: todo vive en la región del despliegue, sin Lambda@Edge ni certificados", () => {
+  // El plan gratuito no admite Lambda@Edge ni funciones entre regiones.
+  for (const context of VARIANTS) {
+    const stacks = buildTestApp(context);
+    const all = [stacks.data, stacks.auth, stacks.api, stacks.web];
+    // Los cuatro stacks comparten entorno: ninguno fija una región propia.
+    assert.equal(new Set(all.map((stack) => stack.region)).size, 1);
+    assert.equal(new Set(all.map((stack) => stack.account)).size, 1);
+    for (const stack of all) {
+      const json = Template.fromStack(stack).toJSON();
+      const text = JSON.stringify(json);
+      // Ninguna región escrita a mano: ni us-east-1 (certificados, Lambda@Edge) ni otra.
+      assert.doesNotMatch(text, /\b[a-z]{2}-[a-z]+-\d\b/, stack.stackName);
+      // Lambda@Edge aparece como asociación de la distribución o como principal de un rol.
+      assert.doesNotMatch(text, /LambdaFunctionAssociations|edgelambda/, stack.stackName);
+      const resources = Object.values(
+        json.Resources as Record<string, { Type: string; Properties?: Record<string, any> }>,
+      );
+      for (const resource of resources) {
+        // Sin dominio propio no hay certificado; el de CloudFront tendría que vivir en us-east-1.
+        assert.ok(
+          !resource.Type.startsWith("AWS::CertificateManager::"),
+          `${stack.stackName}: ${resource.Type}`,
+        );
+        // WAF para CloudFront y los parámetros entre regiones crean recursos fuera de la región.
+        assert.ok(!resource.Type.startsWith("AWS::WAFv2::"), `${stack.stackName}: ${resource.Type}`);
+        assert.ok(
+          !resource.Type.startsWith("Custom::CrossRegion"),
+          `${stack.stackName}: ${resource.Type}`,
+        );
+        if (resource.Type === "AWS::CloudFront::Distribution") {
+          const config = resource.Properties?.DistributionConfig;
+          assert.equal(config.Aliases, undefined, "sin dominio propio");
+          assert.equal(config.ViewerCertificate, undefined, "certificado por defecto de CloudFront");
+          assert.equal(config.WebACLId, undefined);
+        }
+        // La tabla tiene una sola réplica: la de la región del stack.
+        if (resource.Type === "AWS::DynamoDB::GlobalTable") {
+          assert.deepEqual(
+            resource.Properties?.Replicas.map((replica: { Region: unknown }) => replica.Region),
+            [{ Ref: "AWS::Region" }],
+          );
+        }
+      }
+    }
+  }
+});
+
+test("Costo: cada función tiene su grupo de registros, con 7 días y borrado con el stack", () => {
+  for (const context of VARIANTS) {
+    const stacks = buildTestApp(context);
+    for (const stack of [stacks.api, stacks.web]) {
+      const template = Template.fromStack(stack);
+      const functions = Object.values(template.findResources("AWS::Lambda::Function"));
+      const groups = template.findResources("AWS::Logs::LogGroup");
+      assert.ok(functions.length > 0, stack.stackName);
+      // Una función sin grupo declarado crea el suyo al ejecutarse, sin caducidad.
+      for (const fn of functions) {
+        const group = fn.Properties.LoggingConfig?.LogGroup?.Ref as string | undefined;
+        assert.ok(group && groups[group], `${stack.stackName}: ${fn.Properties.Handler}`);
+      }
+      for (const [name, group] of Object.entries(groups)) {
+        assert.equal(group.Properties.RetentionInDays, 7, name);
+        assert.equal(group.DeletionPolicy, "Delete", name);
+      }
+    }
+  }
 });

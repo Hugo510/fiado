@@ -85,7 +85,7 @@ def test_modo_desconocido_es_un_error(local_env, monkeypatch) -> None:
 def test_cada_modo_elige_su_pasarela_y_su_fuente_de_secretos(local_env, monkeypatch) -> None:
     from fiado.infrastructure.pey_client import PeyClient
     from fiado.infrastructure.pey_simulator import SimulatedPeyGateway
-    from fiado.infrastructure.secrets import SecretsManagerSecret
+    from fiado.infrastructure.secrets import ParameterStoreSecret
 
     assert isinstance(bootstrap.pey_gateway(), SimulatedPeyGateway)
     assert isinstance(bootstrap.webhook_secret(), EnvSecret)
@@ -99,10 +99,10 @@ def test_cada_modo_elige_su_pasarela_y_su_fuente_de_secretos(local_env, monkeypa
 
     bootstrap.reset()
     monkeypatch.setenv("FIADO_PAYMENTS_MODE", "aws")
-    monkeypatch.setenv("WEBHOOK_SECRET_ID", "arn:aws:secretsmanager:ficticio")
-    monkeypatch.setenv("PEY_API_KEY_SECRET_ID", "arn:aws:secretsmanager:ficticio")
+    monkeypatch.setenv("WEBHOOK_SECRET_ID", "/fiado/tienda-ficticia/secreto")
+    monkeypatch.setenv("PEY_API_KEY_SECRET_ID", "/fiado/tienda-ficticia/secreto")
     assert isinstance(bootstrap.pey_gateway()._inner, PeyClient)
-    assert isinstance(bootstrap.webhook_secret(), SecretsManagerSecret)
+    assert isinstance(bootstrap.webhook_secret(), ParameterStoreSecret)
 
 
 def test_secreto_de_entorno_vacio_o_pendiente_no_esta_configurado(monkeypatch) -> None:

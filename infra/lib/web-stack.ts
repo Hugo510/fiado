@@ -7,6 +7,7 @@ import type * as cognito from "aws-cdk-lib/aws-cognito";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as s3deploy from "aws-cdk-lib/aws-s3-deployment";
 import type { Construct } from "constructs";
+import { weekLogGroup } from "./log-group";
 
 export interface WebStackProps extends StackProps {
   readonly apiUrl: string;
@@ -88,6 +89,8 @@ export class WebStack extends Stack {
       ],
       distribution: this.distribution,
       distributionPaths: ["/*"],
+      // La función que sube el sitio también deja registros.
+      logGroup: weekLogGroup(this, "DeploySiteLogs"),
     });
 
     new CfnOutput(this, "SiteUrl", {
