@@ -1,6 +1,6 @@
 # Despliegue en AWS (plan gratuito)
 
-Dec 10, 2026 · Equipo AMIR
+Dec 11, 2026 · Equipo AMIR
 
 Pasos, en orden, para llevar Fiado a una cuenta nueva de AWS en el plan gratuito (Free plan): la tienda normal, la tienda de demostración y cómo borrarlo todo al final.
 
@@ -77,8 +77,10 @@ Secrets Manager cobra 0.40 dólares por secreto al mes aunque nadie use la aplic
 
 En el equipo desde el que se despliega:
 
-- Node.js 22 y Python 3.13 con `pip`. CDK arma la capa de dependencias de las funciones con `pip`, sin Docker.
-- AWS CLI 2.32.0 o posterior, que es la primera con `aws login`.
+- Node.js 22 y Python 3.12 o posterior con `pip`. La versión local no tiene que ser la de las funciones (3.13): `pip` baja los paquetes para esa versión. En Windows no importa que `python3` sea el alias de la Microsoft Store; se usa `python` o `py`.
+- AWS CLI 2.32.0 o posterior, que es la primera con `aws login`. Se comprueba con `aws --version` y `aws login help`.
+- La CLI de CDK no se instala aparte: `npm ci` en `infra/` trae la 2.1149 o posterior y se usa con `npx cdk`.
+- Docker no hace falta para desplegar. Las funciones son Python sobre ARM64 y CDK arma su capa de dependencias con el `pip` del equipo, que descarga paquetes ya compilados para Linux ARM64 (`manylinux2014_aarch64`) desde cualquier sistema, también Windows en x86. Si una dependencia no publica ese paquete, `pip` falla en vez de compilar. Docker solo entra como respaldo cuando el equipo no tiene Python, y ahí sí haría falta la emulación de ARM64.
 - El repositorio clonado y al día con `main`.
 - De pey, a la mano pero fuera del repositorio: la API key de la cuenta de prueba y el `bankAccountId` que recibe los cobros.
 
@@ -134,6 +136,31 @@ credential_process = aws configure export-credentials --profile fiado --format p
 region = us-east-2
 ```
 
+### Plan B: un usuario de IAM temporal
+
+Solo si `aws login` no funciona en tu equipo. No lo hemos probado en este tipo de cuenta: IAM está en la lista de servicios del plan gratuito, pero la documentación no dice si la cuenta deja crear usuarios con llaves de acceso. Si la consola lo rechaza, no actives las funciones avanzadas para conseguirlo: despliega desde CloudShell (abajo).
+
+1. En la consola, IAM, «Users», «Create user»: nombre `fiado-deployer`, sin acceso a la consola, con la política `AdministratorAccess` (CDK crea roles de IAM y necesita permisos amplios).
+2. En el usuario, «Security credentials», «Create access key», uso «Command Line Interface». La llave secreta se muestra una sola vez.
+3. Guárdala en un perfil. El comando pide los dos valores sin mostrarlos en el historial; nunca los pegues en un archivo del repositorio ni en un chat:
+
+   ```bash
+   aws configure --profile fiado
+   ```
+
+   Región `us-east-2`, formato `json`. Después, `AWS_PROFILE=fiado` como en el paso 2 de arriba y la misma comprobación con `aws sts get-caller-identity`.
+
+4. Al terminar el despliegue, borra la llave y el usuario:
+
+   ```bash
+   aws iam list-access-keys --user-name fiado-deployer --query "AccessKeyMetadata[].AccessKeyId"
+   aws iam delete-access-key --user-name fiado-deployer --access-key-id <ID_DE_LA_LLAVE>
+   aws iam detach-user-policy --user-name fiado-deployer --policy-arn arn:aws:iam::aws:policy/AdministratorAccess
+   aws iam delete-user --user-name fiado-deployer
+   ```
+
+   Los últimos dos comandos ya no pueden correr con la llave borrada: hazlos desde la consola o con `aws login`. Borra también el perfil de `~/.aws/credentials`.
+
 ### La región de CDK
 
 `infra/bin/app.ts` toma la cuenta y la región de `CDK_DEFAULT_ACCOUNT` y `CDK_DEFAULT_REGION`. Esas variables no se escriben a mano: la CLI de CDK las calcula en cada comando a partir de `AWS_DEFAULT_REGION` o, si no existe, de la región del perfil activo ([Specify Region and other configuration](https://docs.aws.amazon.com/cdk/v2/guide/cli.html#cli-environment)). `CDK_DEFAULT_REGION` debe valer `us-east-2`: con cualquier otra región la política de la cuenta rechaza el despliegue. Si `aws configure get region` no dice `us-east-2`, repite el paso 2 de arriba o define `AWS_DEFAULT_REGION=us-east-2` en la terminal.
@@ -181,11 +208,21 @@ Los secretos son parámetros cifrados (`SecureString`) de Parameter Store. No pe
 
 Cada variante tiene los suyos: la normal bajo `/fiado/main/` y la demostración bajo `/fiado/tienda-de-demostracion/`. Si la tienda normal se despliega con otro `storeId`, la ruta es `/fiado/<storeId>/`.
 
-1. La API key de pey y la cuenta que recibe los cobros, para la tienda normal:
+1. La API key de pey y la cuenta que recibe los cobros, para la tienda normal. El valor se escribe o se pega cuando la terminal lo pide, sin que se vea y sin que quede en el historial: ahí solo queda el nombre de la variable. En PowerShell, una vez por parámetro:
+
+   ```powershell
+   $s = Read-Host "API key de pey" -AsSecureString; $v = [System.Net.NetworkCredential]::new("", $s).Password
+   aws ssm put-parameter --type SecureString --name /fiado/main/pey-api-key --value $v
+   $s = Read-Host "bankAccountId" -AsSecureString; $v = [System.Net.NetworkCredential]::new("", $s).Password
+   aws ssm put-parameter --type SecureString --name /fiado/main/pey-bank-account-id --value $v
+   Remove-Variable s, v
+   ```
+
+   En bash:
 
    ```bash
-   aws ssm put-parameter --type SecureString --name /fiado/main/pey-api-key --value "<API_KEY_DE_PEY>"
-   aws ssm put-parameter --type SecureString --name /fiado/main/pey-bank-account-id --value "<BANK_ACCOUNT_ID>"
+   read -rs -p "API key de pey: " V && aws ssm put-parameter --type SecureString --name /fiado/main/pey-api-key --value "$V"; unset V
+   read -rs -p "bankAccountId: " V && aws ssm put-parameter --type SecureString --name /fiado/main/pey-bank-account-id --value "$V"; unset V
    ```
 
 2. La llave con la que se firman los enlaces de Mi cuenta. Es un valor al azar que nadie necesita ver. En PowerShell:
@@ -210,7 +247,7 @@ Cada variante tiene los suyos: la normal bajo `/fiado/main/` y la demostración 
    aws ssm get-parameters-by-path --path /fiado --recursive --query "Parameters[].Name"
    ```
 
-Los comandos del paso 1 quedan en el historial de la terminal. Para evitarlo, crea esos parámetros desde la consola de AWS: Systems Manager, «Parameter Store», «Create parameter», tipo «SecureString».
+Otra forma de no dejar rastro en la terminal es crear los parámetros desde la consola de AWS: Systems Manager, «Parameter Store», «Create parameter», tipo «SecureString». La llave de enlaces del paso 2 se genera dentro del propio comando, así que su valor tampoco queda en el historial.
 
 Para cambiar un valor, el mismo comando con `--overwrite`. Las funciones leen el parámetro al ejecutarse y lo guardan cinco minutos en memoria: no hace falta volver a desplegar.
 
@@ -221,6 +258,16 @@ El secreto del webhook es el cuarto parámetro y se crea en el paso 5, porque pe
 Los comandos de `cdk` de aquí en adelante se corren en `infra/`.
 
 La dirección del sitio no existe hasta el primer despliegue, y la API la necesita para aceptar solo ese origen. Por eso son dos pasadas.
+
+La forma corta hace las dos pasadas sola. Desde la raíz del repositorio:
+
+```bash
+npm run deploy -- --store-name "<NOMBRE_DEL_NEGOCIO>"
+```
+
+`scripts/deploy.mjs` comprueba las credenciales, que la región sea `us-east-2` y que la cuenta esté preparada (paso 2); compila el sitio; despliega; lee `SiteUrl` y vuelve a desplegar con `webUrl`. En los despliegues siguientes toma `webUrl` del sitio que ya existe y hace una sola pasada. No toca secretos. Acepta `-c clave=valor` para los contextos opcionales, `--dry-run` para ver los comandos de `cdk` sin ejecutarlos y `--yes` para no confirmar a mano los cambios de IAM. Las salidas se vuelven a ver cuando haga falta con `npm run outputs`.
+
+Los pasos 1 a 3 que siguen son lo mismo a mano. Si usaste el comando, pasa al 4.
 
 1. Primera pasada. CDK avisa que CORS queda abierto; es lo esperado aquí.
 
@@ -251,8 +298,16 @@ El orden importa: cada API key de pey admite un solo webhook y su secreto aparec
 1. Entra a [portal.pey.mx/developers](https://portal.pey.mx/developers), abre el engrane de la API key, pega `<PEY_WEBHOOK_URL>` y elige «Crear Webhook».
 2. Copia el secreto que muestra el portal y crea su parámetro enseguida:
 
+   ```powershell
+   $s = Read-Host "Secreto del webhook" -AsSecureString; $v = [System.Net.NetworkCredential]::new("", $s).Password
+   aws ssm put-parameter --type SecureString --name /fiado/main/pey-webhook-secret --value $v
+   Remove-Variable s, v
+   ```
+
+   En bash:
+
    ```bash
-   aws ssm put-parameter --type SecureString --name /fiado/main/pey-webhook-secret --value "<SECRETO_DEL_WEBHOOK>"
+   read -rs -p "Secreto del webhook: " V && aws ssm put-parameter --type SecureString --name /fiado/main/pey-webhook-secret --value "$V"; unset V
    ```
 
 3. Mientras ese parámetro no exista, la ruta responde 503 y no guarda nada. Si la firma falla con el secreto ya cargado, revisa el formato en el [README](../README.md#formato-del-secreto-del-webhook).
@@ -266,11 +321,49 @@ aws cognito-idp admin-create-user --user-pool-id <USER_POOL_ID> --username <CORR
 aws cognito-idp admin-add-user-to-group --user-pool-id <USER_POOL_ID> --username <CORREO_DE_LA_DUENA> --group-name owner
 ```
 
-Cognito manda al correo una contraseña temporal, que se cambia al entrar por primera vez. Para un empleado, lo mismo con el grupo `employee`.
+Cognito manda al correo una contraseña temporal, que se cambia al entrar por primera vez. Para un empleado, lo mismo con otro correo y el grupo `employee`:
 
-## 7. Desplegar la variante de demostración
+```bash
+aws cognito-idp admin-create-user --user-pool-id <USER_POOL_ID> --username <CORREO_DEL_EMPLEADO> --user-attributes Name=email,Value=<CORREO_DEL_EMPLEADO> Name=email_verified,Value=true
+aws cognito-idp admin-add-user-to-group --user-pool-id <USER_POOL_ID> --username <CORREO_DEL_EMPLEADO> --group-name employee
+```
+
+Son cuentas de prueba: usa buzones tuyos a los que sí llegue el correo (por ejemplo, dos alias de tu propio correo), no datos de otra persona.
+
+## 7. Prueba de humo con un centavo
+
+En pey no hay ambiente de pruebas: el cobro es real, por eso es de $0.01 y con la cuenta de prueba de pey. Los clientes que se anoten son ficticios.
+
+1. Abre `<SITE_URL>` en el teléfono, entra con la cuenta de la dueña y cambia la contraseña temporal. En Android, Chrome ofrece instalar la aplicación.
+2. Agrega un cliente ficticio (por ejemplo, «Lupita Ficticia», celular `5555550101`) y anótale un fiado de $0.01.
+3. En la cuenta del cliente elige cobrar con el código QR. Debe aparecer el código de CoDi y la pantalla queda esperando.
+4. Paga el código desde la aplicación de un banco con CoDi.
+5. Sin tocar nada, la pantalla debe pasar a «Pagado» y la nota quedar saldada: eso es el webhook de pey llegando a `<PEY_WEBHOOK_URL>`. Revisa también que el pago aparezca en el corte.
+6. Si en un minuto no cambia, usa «Verificar el pago de $0.01» en la pantalla del cobro, que le pregunta a pey y aplica el mismo pago. Si eso sí lo salda, el problema está en el webhook: que el parámetro `pey-webhook-secret` exista (paso 5), que su formato sea el correcto y que la dirección registrada en pey sea la de las salidas. Un aviso que no se pudo aplicar aparece en «Por revisar».
+
+Anota tres cosas de esta primera prueba, que no se pueden saber antes: si el banco acepta cobrar un centavo, cuánto tardó el aviso de pey y cómo llegó `metadata.externalMetadata` (se ve en los registros de la función del webhook, en CloudWatch).
+
+La misma prueba sin la aplicación, directo contra pey, está en el [README](../README.md#primera-prueba-real).
+
+## 8. Suscribirse a las alarmas
+
+El tema de SNS de las alarmas nace sin suscriptores. Con la salida `FiadoApi.AlarmTopicArn`:
+
+```bash
+aws sns subscribe --topic-arn <ALARM_TOPIC_ARN> --protocol email --notification-endpoint <TU_CORREO>
+```
+
+SNS manda un correo de confirmación: mientras no abras su enlace, la suscripción queda pendiente y no llega ningún aviso. Se comprueba con `aws sns list-subscriptions-by-topic --topic-arn <ALARM_TOPIC_ARN>`. El correo no se escribe en el repositorio. Los avisos por correo no tienen cuota fija y los primeros 1,000 al mes son gratis ([precios de SNS](https://aws.amazon.com/sns/pricing/)). La demostración tiene su propio tema (`FiadoDemoApi.AlarmTopicArn`); suscribirlo es opcional.
+
+## 9. Desplegar la variante de demostración
 
 Son otros stacks, otra tabla, otro grupo de usuarios y otro sitio. `storeName` y `storeId` no aplican: el negocio es siempre `tienda-de-demostracion`.
+
+   La forma corta, desde la raíz del repositorio, hace los pasos 1 a 3 (las salidas se ven después con `npm run outputs:demo`):
+
+   ```bash
+   npm run deploy:demo -- -c demoDailyChargeLimit=200
+   ```
 
 1. Primera pasada:
 
@@ -294,7 +387,7 @@ Son otros stacks, otra tabla, otro grupo de usuarios y otro sitio. `storeName` y
 
 6. Comprueba que `curl <API_URL_DE_LA_DEMOSTRACION>/health` dice que es la demostración.
 
-## 8. Crear las cuentas de prueba del jurado
+## 10. Crear las cuentas de prueba del jurado
 
 Desde la raíz del repositorio, con el grupo de usuarios de `FiadoDemoAuth`:
 
@@ -309,10 +402,11 @@ npm run demo:accounts -- --user-pool-id <USER_POOL_ID_DE_LA_DEMOSTRACION>
 
 La demostración se restablece sola cada noche a las 3:00 (hora de la Ciudad de México) y la dueña puede restablecerla desde Cuenta.
 
-## 9. Revisión final
+## 11. Revisión final
 
 - [ ] `/health` responde en las dos variantes.
-- [ ] La dueña entra en el sitio normal, anota un fiado y genera un cobro.
+- [ ] La prueba de humo del paso 7 saldó la nota de un centavo.
+- [ ] La suscripción al tema de alarmas está confirmada.
 - [ ] El jurado entra con las dos cuentas de la demostración y el pago simulado salda la nota.
 - [ ] `webUrl` quedó puesto en las dos variantes: el despliegue ya no muestra la advertencia de CORS.
 - [ ] En la consola de facturación, los créditos bajan centavos al día, no dólares.
@@ -347,7 +441,7 @@ Fuentes: «Choosing a plan» y «AWS Free Tier FAQs», enlazadas arriba.
 
 Antes de esa fecha, anótala (fecha de creación de la cuenta más 6 meses) y haz dos cosas: borra los webhooks en el portal de pey, para que no sigan llamando a una dirección que ya no existe, y sigue «Borrarlo todo al final». Si para entonces hay datos que conservar, expórtalos antes: después del cierre no hay forma de sacarlos sin pagar.
 
-## 10. Borrarlo todo al final
+## 12. Borrarlo todo al final
 
 1. En el portal de pey, borra los webhooks registrados. Si las API key ya no se van a usar, revócalas.
 

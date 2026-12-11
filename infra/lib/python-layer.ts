@@ -35,6 +35,11 @@ function localPip(requirementsDir: string): ILocalBundling {
   return {
     tryBundle(outputDir: string): boolean {
       for (const python of ["python3", "python", "py"]) {
+        // En Windows, `python3` puede ser el alias de la Microsoft Store: existe
+        // pero no es Python y sale con error. Un intérprete solo cuenta si
+        // responde a `--version`; si no, se prueba el siguiente.
+        const probe = spawnSync(python, ["--version"], { stdio: "ignore" });
+        if (probe.error || probe.status !== 0) continue;
         const result = spawnSync(python, pipArgs(outputDir), {
           cwd: requirementsDir,
           stdio: ["ignore", "inherit", "inherit"],
