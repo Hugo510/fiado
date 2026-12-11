@@ -14,6 +14,11 @@ export class AuthStack extends Stack {
   constructor(scope: Construct, id: string, props?: StackProps) {
     super(scope, id, props);
 
+    // Los correos de Cognito salen en español. Con la dirección del sitio
+    // (contexto webUrl, la misma que usa el despliegue) la invitación dice dónde entrar.
+    const webUrl = this.node.tryGetContext("webUrl") as string | undefined;
+    const where = webUrl ? `Entra en ${webUrl}` : "Entra a Fiado";
+
     // Sin registro abierto: el dueño invita a sus empleados.
     this.userPool = new cognito.UserPool(this, "UserPool", {
       selfSignUpEnabled: false,
@@ -21,6 +26,29 @@ export class AuthStack extends Stack {
       signInCaseSensitive: false,
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       passwordPolicy: { minLength: 10, requireDigits: true, requireLowercase: true },
+      // Invitación: llega al crear la cuenta, con la contraseña temporal.
+      userInvitation: {
+        emailSubject: "Tu invitación a Fiado",
+        emailBody:
+          "Hola.<br><br>Te invitaron a Fiado, la libreta de fiado de la tienda.<br><br>" +
+          "Tu usuario: {username}<br>Tu contraseña temporal: {####}<br><br>" +
+          `${where} con ese correo y esa contraseña. La primera vez vas a elegir una ` +
+          "contraseña nueva que solo tú conozcas.<br><br>" +
+          "Si no esperabas esta invitación, ignora este correo.",
+        smsMessage: "Fiado: tu usuario es {username} y tu contraseña temporal es {####}",
+      },
+      // Plantilla de verificación: es la que Cognito usa para el código de
+      // «¿Olvidaste tu contraseña?» (ForgotPassword), siempre con código.
+      userVerification: {
+        emailStyle: cognito.VerificationEmailStyle.CODE,
+        emailSubject: "Tu código de Fiado",
+        emailBody:
+          "Tu código de Fiado es {####}<br><br>" +
+          "Escríbelo en la pantalla donde lo pediste para elegir una contraseña nueva. " +
+          "Vence en una hora.<br><br>" +
+          "Si no lo pediste, ignora este correo: tu contraseña sigue igual.",
+        smsMessage: "Tu código de Fiado es {####}",
+      },
     });
 
     new cognito.UserPoolGroup(this, "OwnerGroup", {
