@@ -9,7 +9,7 @@ import {
 } from "./api-stack";
 import { AuthStack } from "./auth-stack";
 import { DataStack } from "./data-stack";
-import { WebStack } from "./web-stack";
+import { type ContentSecurityPolicyMode, WebStack } from "./web-stack";
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 
@@ -66,6 +66,7 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
     userPool: auth.userPool,
     userPoolClient: auth.webClient,
     webAssetPath: props.webAssetPath ?? path.join(REPO_ROOT, "web", "out"),
+    contentSecurityPolicy: contentSecurityPolicyMode(app),
   });
 
   return { data, auth, api, web };
@@ -104,6 +105,21 @@ function demoSettings(app: App): DemoSettings | undefined {
     throw new Error(`demoDailyChargeLimit debe ser un entero mayor a cero, no "${limit}"`);
   }
   return { pushAllowlist, dailyChargeLimit };
+}
+
+/**
+ * Contexto `contentSecurityPolicy`: "report-only" (por defecto: la política viaja
+ * sin bloquear nada), "enforce" (se aplica) u "off" (no se manda).
+ */
+function contentSecurityPolicyMode(app: App): ContentSecurityPolicyMode | undefined {
+  const value = contextString(app, "contentSecurityPolicy");
+  if (value === undefined) return undefined;
+  if (value !== "enforce" && value !== "report-only" && value !== "off") {
+    throw new Error(
+      `contentSecurityPolicy debe ser "enforce", "report-only" u "off", no "${value}"`,
+    );
+  }
+  return value;
 }
 
 /** Contexto `peyWebhookSecretFormat`: "base64" (por defecto, el estándar) o "text". */
