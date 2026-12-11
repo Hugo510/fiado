@@ -111,6 +111,8 @@ test("cancelar un cobro suelta lo apartado y el abono se puede teclear sin tocar
   await page.keyboard.press("Tab");
   await sheet.getByRole("button", { name: "Cobrar $25.50" }).press("Enter");
   await page.getByRole("button", { name: "Mandar el cobro a su celular" }).click();
+  // Antes de salir a la red de CoDi se confirma a qué número va.
+  await page.getByRole("button", { name: "Sí, mandar el cobro" }).click();
 
   await expect(page.getByText("El cobro ya está en su celular")).toBeVisible();
   expect((await account(customer.id)).customer.availableCents).toBe(3_450);
