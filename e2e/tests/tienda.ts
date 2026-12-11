@@ -26,6 +26,8 @@ export interface Seeded {
   readonly id: string;
   readonly name: string;
   readonly firstName: string;
+  /** Celular ficticio de 10 dígitos. */
+  readonly phone: string;
   readonly debtIds: readonly string[];
 }
 
@@ -59,7 +61,7 @@ export async function seedCustomer(
     // La antigüedad de una nota se mide en segundos: que no empaten.
     await new Promise((resolve) => setTimeout(resolve, 1100));
   }
-  return { id: customer.id, name, firstName, debtIds };
+  return { id: customer.id, name, firstName, phone, debtIds };
 }
 
 export async function account(customerId: string) {

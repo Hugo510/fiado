@@ -111,6 +111,8 @@ test("cancelar un cobro suelta lo apartado y el abono se puede teclear sin tocar
   await page.keyboard.press("Tab");
   await sheet.getByRole("button", { name: "Cobrar $25.50" }).press("Enter");
   await page.getByRole("button", { name: "Mandar el cobro a su celular" }).click();
+  // Antes de salir a la red de CoDi se confirma a qué número va.
+  await page.getByRole("button", { name: "Sí, mandar el cobro" }).click();
 
   await expect(page.getByText("El cobro ya está en su celular")).toBeVisible();
   expect((await account(customer.id)).customer.availableCents).toBe(3_450);
@@ -120,6 +122,39 @@ test("cancelar un cobro suelta lo apartado y el abono se puede teclear sin tocar
   const state = await account(customer.id);
   expect(state.customer).toMatchObject({ balanceCents: 6_000, availableCents: 6_000 });
   expect(state.pendingCharges).toEqual([]);
+
+  await context.close();
+});
+
+test("15 y la tecla de centavos, sin escribirlos, anota y cobra $15.00", async ({ browser }) => {
+  const customer = await seedCustomer([["Abarrotes", 6_000]]);
+  const { context, page } = await device(browser, "empleado");
+  await openCustomer(page, customer);
+
+  // Anotar fiado: 1, 5, «centavos».
+  await page.getByRole("button", { name: "Anotar fiado", exact: true }).click();
+  const nota = page.getByRole("dialog", { name: "Anotar fiado" });
+  const teclado = nota.getByRole("group", { name: "Teclado de montos" });
+  await teclado.getByRole("button", { name: "1", exact: true }).click();
+  await teclado.getByRole("button", { name: "5", exact: true }).click();
+  await teclado.getByRole("button", { name: "Escribir centavos" }).click();
+  await expect(teclado.getByRole("button", { name: "Escribir centavos" })).toHaveAttribute("aria-pressed", "true");
+  await expect(nota.getByText("Monto: 15 pesos, escribe los centavos")).toBeAttached();
+  await expect(nota.getByText("Quedará debiendo")).toContainText("$75.00");
+  await nota.getByRole("button", { name: "Pan", exact: true }).click();
+  await nota.getByRole("button", { name: "Anotar $15.00 de Pan" }).click();
+  await expect(nota).toBeHidden();
+  await expect.poll(async () => (await account(customer.id)).customer.balanceCents).toBe(7_500);
+
+  // Cobrar una parte: lo mismo vale en la otra hoja con teclado.
+  await page.getByRole("button", { name: "Solo una parte" }).click();
+  const abono = page.getByRole("dialog", { name: /Cobrar una parte/ });
+  const teclas = abono.getByRole("group", { name: "Teclado de montos" });
+  await teclas.getByRole("button", { name: "1", exact: true }).click();
+  await teclas.getByRole("button", { name: "5", exact: true }).click();
+  await teclas.getByRole("button", { name: "Escribir centavos" }).click();
+  await expect(abono.getByText("Quedará debiendo")).toContainText("$60.00");
+  await expect(abono.getByRole("button", { name: "Cobrar $15.00" })).toBeEnabled();
 
   await context.close();
 });

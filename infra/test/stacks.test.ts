@@ -65,6 +65,35 @@ test("Identidad: grupos de dueño y empleado, cliente web sin secreto y sin regi
   t.auth.hasResourceProperties("AWS::Cognito::UserPoolClient", { GenerateSecret: false });
 });
 
+test("Identidad: los correos de invitación y de recuperación salen en español", () => {
+  const pool = Object.values(t.auth.findResources("AWS::Cognito::UserPool"))[0].Properties;
+
+  // Invitación (AdminCreateUser): lleva el usuario y la contraseña temporal.
+  const invite = pool.AdminCreateUserConfig.InviteMessageTemplate;
+  assert.equal(invite.EmailSubject, "Tu invitación a Fiado");
+  assert.match(invite.EmailMessage, /Tu contraseña temporal: \{####\}/);
+  assert.match(invite.EmailMessage, /\{username\}/);
+  assert.match(invite.EmailMessage, /Entra a Fiado con ese correo/);
+  assert.match(invite.SMSMessage, /\{username\}.*\{####\}/);
+
+  // El código de «¿Olvidaste tu contraseña?» usa la plantilla de verificación, con código.
+  assert.equal(pool.VerificationMessageTemplate.DefaultEmailOption, "CONFIRM_WITH_CODE");
+  assert.equal(pool.VerificationMessageTemplate.EmailSubject, "Tu código de Fiado");
+  assert.match(pool.VerificationMessageTemplate.EmailMessage, /Tu código de Fiado es \{####\}/);
+  assert.equal(pool.EmailVerificationSubject, "Tu código de Fiado");
+  assert.match(pool.EmailVerificationMessage, /contraseña nueva/);
+
+  // Nada del texto por defecto, que sale en inglés.
+  const texts = JSON.stringify([invite, pool.VerificationMessageTemplate]);
+  assert.doesNotMatch(texts, /Your|password|verification code/i);
+
+  // Con la dirección del sitio, la invitación dice dónde entrar.
+  const withSite = Template.fromStack(buildTestApp({ webUrl: "https://fiado.example" }).auth);
+  const invited = Object.values(withSite.findResources("AWS::Cognito::UserPool"))[0].Properties
+    .AdminCreateUserConfig.InviteMessageTemplate;
+  assert.match(invited.EmailMessage, /Entra en https:\/\/fiado\.example con ese correo/);
+});
+
 test("API: Lambda en Python, salud pública y ruta /api protegida con JWT", () => {
   t.api.hasResourceProperties("AWS::Lambda::Function", {
     Runtime: Match.stringLikeRegexp("^python3\\."),

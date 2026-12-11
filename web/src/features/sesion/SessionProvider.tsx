@@ -26,6 +26,9 @@ interface Session {
   readonly authMode: "cognito" | "dev";
   signInDev(token: string): Promise<void>;
   signInWithPassword(email: string, password: string): Promise<SignInResult>;
+  /** Manda al correo el código para elegir contraseña nueva. */
+  requestPasswordReset(email: string): Promise<void>;
+  confirmPasswordReset(email: string, code: string, newPassword: string): Promise<void>;
   /** Vuelve a leer quién es el usuario, tras iniciar sesión. */
   refresh(): Promise<void>;
   signOut(): Promise<void>;
@@ -116,6 +119,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const result = await provider.current.signIn(email, password);
         if (result.kind === "signedIn") await refresh();
         return result;
+      },
+      async requestPasswordReset(email) {
+        if (!(provider.current instanceof CognitoAuth)) throw new Error("Solo con Cognito");
+        await provider.current.requestPasswordReset(email);
+      },
+      async confirmPasswordReset(email, code, newPassword) {
+        if (!(provider.current instanceof CognitoAuth)) throw new Error("Solo con Cognito");
+        await provider.current.confirmPasswordReset(email, code, newPassword);
       },
       refresh,
       signOut,

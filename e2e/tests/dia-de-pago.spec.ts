@@ -134,6 +134,11 @@ test("la tienda fija el día, confirma la autorización y manda el cobro a mano"
   // Desde la fila, de un toque y sin entrar a su cuenta.
   const hoy = page.getByRole("region", { name: "Hoy cobran" });
   await hoy.getByRole("button", { name: `Mandar el cobro de $80.00 ahora a ${chuy.name}` }).click();
+  // El toque abre la confirmación del número; el cobro sale hasta el «sí».
+  const confirmar = page.getByRole("dialog", { name: `Cobrar a ${chuy.firstName}` });
+  await expect(confirmar.getByText(`¿Es el celular de ${chuy.firstName}?`)).toBeVisible();
+  expect((await account(chuy.id)).pendingCharges).toHaveLength(0);
+  await confirmar.getByRole("button", { name: "Sí, mandar el cobro" }).click();
   await expect(todayRow(page, chuy)).toContainText(/Cobro enviado · 10:\d\d/);
   await expect(hoy.getByRole("button", { name: /Mandar el cobro/ })).toHaveCount(0);
 

@@ -87,7 +87,9 @@ test("el jurado recorre la tienda: anota, cobra una parte, ve la cuenta del clie
   const how = page.getByRole("dialog", { name: /Cobrar a Chuy/ });
   await expect(how.getByText("En la demostración solo sale a celulares autorizados.")).toBeVisible();
   await how.getByRole("button", { name: "Mandar el cobro a su celular" }).click();
+  await how.getByRole("button", { name: "Sí, mandar el cobro" }).click();
   await expect(how.getByRole("alert")).toContainText("solo sale a celulares autorizados");
+  await how.getByRole("button", { name: "No, regresar" }).click();
   await how.getByRole("button", { name: "Cobrar $100.00 con código" }).click();
   await expect(page).toHaveURL(/\/cobro\/\?id=/);
   await expect(page.getByRole("img", { name: /Código QR/ })).toBeVisible();

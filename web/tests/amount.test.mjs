@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { amountKeyFromKeyboard, displayAmount, pressAmountKey } from "../src/lib/amount.ts";
+import { amountEntry, amountKeyFromKeyboard, pressAmountKey, spokenAmount } from "../src/lib/amount.ts";
 import { AVATAR_TONES, avatarInitials, avatarTone } from "../src/lib/avatar.ts";
 import { parsePesos } from "../src/lib/money.ts";
 
@@ -29,15 +29,103 @@ test("borrar quita la última tecla y vacío no es un monto", () => {
   assert.equal(parsePesos(type(["0", "."])), null);
 });
 
-test("lo escrito se muestra con miles y siempre dos centavos", () => {
-  assert.deepEqual(displayAmount(""), { whole: "0", fraction: "00" });
-  assert.deepEqual(displayAmount("1240.5"), { whole: "1,240", fraction: "50" });
-  assert.deepEqual(displayAmount("45."), { whole: "45", fraction: "00" });
+test("un centavo y diez centavos se escriben con la tecla de centavos", () => {
+  assert.equal(type([".", "0", "1"]), "0.01");
+  assert.equal(parsePesos(type([".", "0", "1"])), 1);
+  assert.equal(parsePesos(type([".", "1"])), 10);
+  assert.equal(parsePesos(type(["0", ".", "1", "0"])), 10);
+  assert.equal(parsePesos(type(["1", "5"])), 1500);
+  assert.equal(parsePesos(type(["1", "5", ".", "5"])), 1550);
+});
+
+test("tocar centavos sin escribirlos todavía no borra los pesos: 15. vale $15.00", () => {
+  assert.equal(type(["1", "5", "."]), "15.");
+  assert.equal(parsePesos(type(["1", "5", "."])), 1500);
+  assert.equal(parsePesos("1,250."), 125000);
+  // Sin pesos sigue sin ser un monto.
+  assert.equal(parsePesos(type(["."])), null);
+  assert.equal(parsePesos("."), null);
+});
+
+test("antes del punto el cursor está en los pesos y los centavos son sugerencia", () => {
+  assert.deepEqual(amountEntry(""), {
+    whole: "0",
+    wholeIsHint: true,
+    inCents: false,
+    centsTyped: "",
+    centsHint: "00",
+  });
+  assert.deepEqual(amountEntry("15"), {
+    whole: "15",
+    wholeIsHint: false,
+    inCents: false,
+    centsTyped: "",
+    centsHint: "00",
+  });
+  assert.equal(amountEntry("1240").whole, "1,240");
+});
+
+test("al tocar el punto el cursor pasa a los centavos y lo que falta sigue sugerido", () => {
+  assert.deepEqual(amountEntry("15."), {
+    whole: "15",
+    wholeIsHint: false,
+    inCents: true,
+    centsTyped: "",
+    centsHint: "00",
+  });
+  // 15.5 se lee como 15.50: el cero que falta se sugiere, no se escribe.
+  assert.deepEqual(amountEntry("15.5"), {
+    whole: "15",
+    wholeIsHint: false,
+    inCents: true,
+    centsTyped: "5",
+    centsHint: "0",
+  });
+  assert.equal(amountEntry("15.50").centsHint, "");
+  // Con el punto ya tocado, el cero de los pesos es de verdad.
+  assert.equal(amountEntry("0.").wholeIsHint, false);
+});
+
+test("borrar los centavos regresa a los pesos sin perder lo escrito", () => {
+  const typed = type(["1", "5", ".", "5", "0"]);
+  assert.equal(pressAmountKey(typed, "del"), "15.5");
+  assert.equal(type(["1", "5", ".", "5", "0", "del", "del"]), "15.");
+  assert.equal(amountEntry("15.").inCents, true);
+  const back = type(["1", "5", ".", "5", "0", "del", "del", "del"]);
+  assert.equal(back, "15");
+  assert.equal(amountEntry(back).inCents, false);
+  // Y se puede seguir escribiendo pesos.
+  assert.equal(pressAmountKey(back, "0"), "150");
+  // El "0." que puso el propio punto se borra completo.
+  assert.equal(type([".", "del"]), "");
+  assert.equal(type(["0", ".", "0", "1", "del", "del", "del"]), "");
+});
+
+test("el tope es de cinco cifras de pesos y dos de centavos", () => {
+  assert.equal(type(["9", "9", "9", "9", "9", "9"]), "99999");
+  assert.equal(type(["9", "9", "9", "9", "9", ".", "9", "9", "9"]), "99999.99");
+  assert.equal(parsePesos("99999.99"), 9999999);
+});
+
+test("el monto se dice en palabras para lectores de pantalla", () => {
+  assert.equal(spokenAmount(""), "0 pesos");
+  assert.equal(spokenAmount("15"), "15 pesos");
+  assert.equal(spokenAmount("1"), "1 peso");
+  assert.equal(spokenAmount("15."), "15 pesos, escribe los centavos");
+  assert.equal(spokenAmount("15.5"), "15 pesos con 50 centavos");
+  assert.equal(spokenAmount("15.50"), "15 pesos con 50 centavos");
+  assert.equal(spokenAmount("0.01"), "1 centavo");
+  assert.equal(spokenAmount("0.1"), "10 centavos");
+  assert.equal(spokenAmount("1240.05"), "1,240 pesos con 5 centavos");
 });
 
 test("el teclado físico solo aporta dígitos, punto y borrar", () => {
   assert.equal(amountKeyFromKeyboard("7"), "7");
+  assert.equal(amountKeyFromKeyboard("."), ".");
+  // En teclados en español la tecla decimal escribe coma.
   assert.equal(amountKeyFromKeyboard(","), ".");
+  const typed = ["1", "5", ",", "5"].map(amountKeyFromKeyboard);
+  assert.equal(parsePesos(typed.reduce((buffer, key) => pressAmountKey(buffer, key), "")), 1550);
   assert.equal(amountKeyFromKeyboard("Backspace"), "del");
   assert.equal(amountKeyFromKeyboard("a"), null);
   assert.equal(amountKeyFromKeyboard("Enter"), null);

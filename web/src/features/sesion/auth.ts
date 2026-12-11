@@ -1,4 +1,7 @@
 import type { AppConfig } from "@/lib/config";
+import { resetRequestIsSilent, toAuthError } from "./authErrors";
+
+export { AuthError } from "./authErrors";
 
 /**
  * Proveedor de identidad. En AWS es Cognito; en local, dos usuarios ficticios
@@ -14,16 +17,6 @@ export type SignInResult =
   | { readonly kind: "signedIn" }
   /** Primera entrada de un usuario invitado: debe elegir su contraseña. */
   | { readonly kind: "newPasswordRequired"; complete(newPassword: string): Promise<void> };
-
-export class AuthError extends Error {
-  constructor(
-    readonly code: "INVALID_CREDENTIALS" | "WEAK_PASSWORD" | "TOO_MANY_ATTEMPTS" | "UNKNOWN",
-    message: string,
-  ) {
-    super(message);
-    this.name = "AuthError";
-  }
-}
 
 // --- Local: usuarios ficticios ---------------------------------------------------
 
@@ -57,38 +50,6 @@ export class DevAuth implements AuthProvider {
 }
 
 // --- AWS: Cognito con SRP --------------------------------------------------------
-
-const MESSAGES: Record<string, AuthError> = {
-  NotAuthorizedException: new AuthError(
-    "INVALID_CREDENTIALS",
-    "El correo o la contraseña no coinciden.",
-  ),
-  UserNotFoundException: new AuthError(
-    "INVALID_CREDENTIALS",
-    "El correo o la contraseña no coinciden.",
-  ),
-  InvalidPasswordException: new AuthError(
-    "WEAK_PASSWORD",
-    "La contraseña necesita al menos 10 caracteres, con letras minúsculas y números.",
-  ),
-  InvalidParameterException: new AuthError(
-    "WEAK_PASSWORD",
-    "La contraseña necesita al menos 10 caracteres, con letras minúsculas y números.",
-  ),
-  LimitExceededException: new AuthError(
-    "TOO_MANY_ATTEMPTS",
-    "Demasiados intentos. Espera unos minutos y vuelve a probar.",
-  ),
-  TooManyRequestsException: new AuthError(
-    "TOO_MANY_ATTEMPTS",
-    "Demasiados intentos. Espera unos minutos y vuelve a probar.",
-  ),
-};
-
-function toAuthError(error: unknown): AuthError {
-  const name = (error as { code?: string; name?: string })?.code ?? (error as Error)?.name ?? "";
-  return MESSAGES[name] ?? new AuthError("UNKNOWN", "No pudimos iniciar sesión. Intenta de nuevo.");
-}
 
 export class CognitoAuth implements AuthProvider {
   constructor(private readonly config: AppConfig) {}
@@ -124,7 +85,7 @@ export class CognitoAuth implements AuthProvider {
     return new Promise<SignInResult>((resolve, reject) => {
       user.authenticateUser(details, {
         onSuccess: () => resolve({ kind: "signedIn" }),
-        onFailure: (error: unknown) => reject(toAuthError(error)),
+        onFailure: (error: unknown) => reject(toAuthError(error, "signIn")),
         newPasswordRequired: () =>
           resolve({
             kind: "newPasswordRequired",
@@ -135,11 +96,44 @@ export class CognitoAuth implements AuthProvider {
                   {},
                   {
                     onSuccess: () => done(),
-                    onFailure: (error: unknown) => fail(toAuthError(error)),
+                    onFailure: (error: unknown) => fail(toAuthError(error, "newPassword")),
                   },
                 );
               }),
           }),
+      });
+    });
+  }
+
+  private async user(email: string) {
+    const { CognitoUser } = await import("amazon-cognito-identity-js");
+    return new CognitoUser({ Username: email.trim().toLowerCase(), Pool: await this.pool() });
+  }
+
+  /**
+   * Pide a Cognito el código para elegir contraseña nueva; llega al correo
+   * verificado de la cuenta. Termina igual exista o no la cuenta.
+   */
+  async requestPasswordReset(email: string): Promise<void> {
+    const user = await this.user(email);
+    return new Promise<void>((resolve, reject) => {
+      const failed = (error: unknown) =>
+        resetRequestIsSilent(error) ? resolve() : reject(toAuthError(error, "requestReset"));
+      user.forgotPassword({
+        onSuccess: () => resolve(),
+        inputVerificationCode: () => resolve(),
+        onFailure: failed,
+      });
+    });
+  }
+
+  /** Guarda la contraseña nueva con el código que llegó al correo. */
+  async confirmPasswordReset(email: string, code: string, newPassword: string): Promise<void> {
+    const user = await this.user(email);
+    return new Promise<void>((resolve, reject) => {
+      user.confirmPassword(code.trim(), newPassword, {
+        onSuccess: () => resolve(),
+        onFailure: (error: unknown) => reject(toAuthError(error, "confirmReset")),
       });
     });
   }

@@ -12,9 +12,10 @@ import { CLASE_FILA, FilaCliente } from "@/components/ui/FilaCliente";
 import { Filtro } from "@/components/ui/Filtro";
 import { Money } from "@/components/ui/Money";
 import { Sheet } from "@/components/ui/Sheet";
+import { CifraCaptura } from "@/components/ui/CifraCaptura";
 import { TecladoMontos } from "@/components/ui/TecladoMontos";
 import { useSession } from "@/features/sesion/SessionProvider";
-import { amountKeyFromKeyboard, displayAmount, pressAmountKey, type AmountKey } from "@/lib/amount";
+import { amountKeyFromKeyboard, pressAmountKey, type AmountKey } from "@/lib/amount";
 import { cx } from "@/lib/cx";
 import { formatCents, parsePesos } from "@/lib/money";
 import { normalizeText } from "@/lib/quick";
@@ -165,10 +166,7 @@ export function NewDebtSheet({
     );
   }
 
-  const shown = displayAmount(buffer);
   const balance = target.balanceCents;
-  // La cifra se achica cuando crece el monto, para que nunca se corte.
-  const amountSize = shown.whole.length <= 3 ? 21 : shown.whole.length <= 5 ? 16 : 13;
   const chip = (
     <>
       <Avatar name={target.name} small />
@@ -203,20 +201,7 @@ export function NewDebtSheet({
           )}
 
           <div className="@container flex flex-1 flex-col items-center justify-center gap-2 py-3 apaisado:py-1">
-            <p
-              aria-live="polite"
-              aria-label={`Monto: ${shown.whole}.${shown.fraction} pesos`}
-              className="flex items-baseline text-cifra-xl apaisado:[--tope-cifra:3.5rem]"
-              style={{
-                fontSize: `min(var(--tope-cifra, 5.25rem), ${amountSize}cqw)`,
-              }}
-            >
-              <span className="mr-1 text-[0.55em] tracking-normal text-paprika">$</span>
-              {shown.whole}
-              <span className="text-[0.5em] tracking-normal text-tinta-suave">
-                .{shown.fraction}
-              </span>
-            </p>
+            <CifraCaptura buffer={buffer} label="Monto" />
             <p className="inline-flex min-h-8 items-center gap-1 rounded-total bg-amarillo-tenue px-3 text-etiqueta text-tinta">
               Quedará debiendo <Money cents={balance + (cents ?? 0)} className="text-etiqueta" />
             </p>
@@ -268,7 +253,7 @@ export function NewDebtSheet({
 
         {/* Con el teléfono acostado el teclado pasa a la derecha y todo cabe sin deslizar. */}
         <div className="pt-3 apaisado:col-start-2 apaisado:row-span-3 apaisado:row-start-1 apaisado:self-center apaisado:pt-0">
-          <TecladoMontos onKey={press} />
+          <TecladoMontos onKey={press} inCents={buffer.includes(".")} />
         </div>
 
         <div className="grid gap-2 pt-4 apaisado:col-start-1 apaisado:pt-2">
@@ -276,7 +261,7 @@ export function NewDebtSheet({
           {!ready && !saved && (
             <p className="text-center text-nota text-tinta-suave">
               {cents === null
-                ? "Marca el monto con el teclado."
+                ? "Marca el monto. Para centavos, toca «centavos»."
                 : other
                   ? "Escribe qué se lleva para poder anotarlo."
                   : "Elige qué se lleva para poder anotarlo."}

@@ -12,6 +12,7 @@ import { Money } from "@/components/ui/Money";
 import { PastillaEstado } from "@/components/ui/PastillaEstado";
 import { Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toasts";
+import { ConfirmPhone } from "@/features/cobros/ConfirmPhone";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { accountUrl } from "@/lib/links";
@@ -114,8 +115,13 @@ function QuickPush({ entry, onSent }: { entry: TodayEntry; onSent: () => void })
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [confirming, setConfirming] = useState(false);
   const { customer } = entry;
   const first = customer.name.split(" ")[0];
+  const cancel = () => {
+    setConfirming(false);
+    setError(null);
+  };
 
   const push = async () => {
     if (busy) return;
@@ -127,6 +133,7 @@ function QuickPush({ entry, onSent }: { entry: TodayEntry; onSent: () => void })
         { method: "POST", body: {} },
       );
       toast(`Cobro enviado al celular de ${first}`);
+      setConfirming(false);
       onSent();
     } catch (failure) {
       setError(failure);
@@ -138,14 +145,25 @@ function QuickPush({ entry, onSent }: { entry: TodayEntry; onSent: () => void })
   return (
     <>
       <BotonSecundario
-        busy={busy}
-        onClick={() => void push()}
+        onClick={() => setConfirming(true)}
         aria-label={`Mandar el cobro de ${formatCents(customer.availableCents)} ahora a ${customer.name}`}
         icon={<Smartphone className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
       >
         Mandar el cobro de {formatCents(customer.availableCents)} ahora
       </BotonSecundario>
-      <ErrorNote error={error} />
+      {/* De un toque se abre la confirmación del número; el cobro sale hasta el «sí». */}
+      <Sheet open={confirming} onClose={cancel} title={`Cobrar a ${first}`} fill>
+        {confirming && (
+          <ConfirmPhone
+            customer={customer}
+            amountCents={customer.availableCents}
+            busy={busy}
+            error={error}
+            onConfirm={() => void push()}
+            onBack={cancel}
+          />
+        )}
+      </Sheet>
     </>
   );
 }
@@ -197,6 +215,7 @@ function TodayActions({
   const [busy, setBusy] = useState<"push" | "qr" | "share" | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [reminder, setReminder] = useState<string | null>(null);
+  const [confirmingPhone, setConfirmingPhone] = useState(false);
   const key = useRef(newIdempotencyKey());
   const { customer, charge } = entry;
   const first = customer.name.split(" ")[0];
@@ -258,6 +277,24 @@ function TodayActions({
       }
     });
 
+  if (confirmingPhone) {
+    return (
+      <div className="grid gap-3 pb-5">
+        <ConfirmPhone
+          customer={customer}
+          amountCents={available}
+          busy={busy === "push"}
+          error={error}
+          onConfirm={() => void pushNow()}
+          onBack={() => {
+            setConfirmingPhone(false);
+            setError(null);
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="grid gap-3 pb-5">
       <p className="flex flex-wrap items-center gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3">
@@ -286,9 +323,11 @@ function TodayActions({
         available > 0 && (
           <>
             <BotonPrincipal
-              busy={busy === "push"}
               disabled={busy !== null}
-              onClick={() => void pushNow()}
+              onClick={() => {
+                setError(null);
+                setConfirmingPhone(true);
+              }}
               icon={<Smartphone className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
             >
               Mandar el cobro de {formatCents(available)} ahora
