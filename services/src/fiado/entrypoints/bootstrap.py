@@ -22,6 +22,8 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from aws_lambda_powertools import Logger
+
 from fiado.application.charges import Charges, ChargeSettings
 from fiado.application.customers import Customers
 from fiado.application.dashboard import Dashboards
@@ -53,6 +55,8 @@ if TYPE_CHECKING:  # el paquete de demostración no se importa al cargar este m�
     from fiado.demo.seed import DemoSeed, SeedMoment
 
 PAYMENTS_MODE_VARIABLE = "FIADO_PAYMENTS_MODE"
+
+logger = Logger(service="fiado-bootstrap")
 
 
 @cache
@@ -114,10 +118,44 @@ def webhook_secret() -> Callable[[], str]:
     return _secret("WEBHOOK_SECRET_ID", "PEY_WEBHOOK_SECRET")
 
 
+LINKED_BANK_ACCOUNT = "cuenta vinculada a la API key"
+CONFIGURED_BANK_ACCOUNT = "bankAccountId configurado"
+
+
+class OptionalBankAccount:
+    """El `bankAccountId` de pey, que es opcional.
+
+    Si el parámetro no existe o vale el marcador, devuelve `None` y el cobro
+    viaja sin `bankAccountId`: pey lo deposita en la cuenta CoDi vinculada a la
+    API key. Cualquier otra falla al leerlo (permisos, red) sigue siendo error.
+
+    Deja en el registro, una vez por arranque, cuál de las dos cuentas se usa.
+    El identificador nunca se registra.
+    """
+
+    def __init__(self, secret: Callable[[], str]) -> None:
+        self._secret = secret
+        self._announced: str | None = None
+
+    def __call__(self) -> str | None:
+        from fiado.infrastructure.secrets import SecretNotConfigured
+
+        try:
+            value: str | None = self._secret()
+        except SecretNotConfigured:
+            value = None
+        source = CONFIGURED_BANK_ACCOUNT if value else LINKED_BANK_ACCOUNT
+        if source != self._announced:
+            logger.info("pey_bank_account", extra={"bank_account": source})
+            self._announced = source
+        return value
+
+
+@cache
 def bank_account_id() -> Callable[[], str | None]:
     if payments_mode() is PaymentsMode.SIMULATOR:
         return lambda: None  # el simulador no tiene cuentas
-    return _secret("PEY_BANK_ACCOUNT_SECRET_ID", "PEY_BANK_ACCOUNT_ID")
+    return OptionalBankAccount(_secret("PEY_BANK_ACCOUNT_SECRET_ID", "PEY_BANK_ACCOUNT_ID"))
 
 
 SIMULATED_CLOCK_VARIABLE = "FIADO_SIMULATED_CLOCK"
@@ -517,6 +555,7 @@ def reset() -> None:
     """Olvida los adaptadores construidos. Para pruebas que cambian el entorno."""
     for factory in (
         demo_mode,
+        bank_account_id,
         simulate_payment,
         telemetry,
         pey_gateway,

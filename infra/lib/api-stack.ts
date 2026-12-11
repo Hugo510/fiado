@@ -24,7 +24,7 @@ import { weekLogGroup } from "./log-group";
 import { PYTHON_ARCHITECTURE, PYTHON_RUNTIME, pythonDependenciesLayer } from "./python-layer";
 
 /**
- * Los cuatro secretos de una instalación. Son parámetros `SecureString` de
+ * Los secretos de una instalación (el `bankAccountId` es opcional). Son parámetros `SecureString` de
  * Parameter Store, bajo `/fiado/<storeId>/`. Se crean a mano: CloudFormation no
  * crea parámetros cifrados, y así ningún valor pasa por CDK ni por una plantilla.
  */
@@ -655,7 +655,7 @@ export class ApiStack extends Stack {
     });
     new CfnOutput(this, "SecretParametersPath", {
       value: `/fiado/${props.storeId}/`,
-      description: "Ruta de Parameter Store donde se crean a mano los cuatro secretos",
+      description: "Ruta de Parameter Store donde se crean a mano los secretos",
     });
     new CfnOutput(this, "PeyOpsFunctionName", { value: peyOpsFn.functionName });
     new CfnOutput(this, "AlarmTopicArn", {

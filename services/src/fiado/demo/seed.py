@@ -89,7 +89,7 @@ class DemoSeed:
         # 4. Pagó todo hace un rato: sale en el corte de hoy, separado como simulado.
         beto = self._customer(now - 10 * DAY, "Beto Imaginario Soto", "5555550104")
         self._note(now - 5 * DAY, beto, "Cigarros y refresco", 7_500, EMPLOYEE)
-        self._pay(now - HOUR, beto, 7_500, EMPLOYEE)
+        self._pay(self._earlier_today(now), beto, 7_500, EMPLOYEE)
 
         # 5. La cuenta más vieja, con dos abonos.
         carmen = self._customer(now - 50 * DAY, "Carmen Ejemplo Ríos", "5555550105")
@@ -126,8 +126,18 @@ class DemoSeed:
         charge = charging.charges.create(
             by, customer_id=customer.id, amount_cents=cents, channel="QR"
         )
-        self._at(moment + 60).simulate.execute(charge.id)
+        self._at(min(moment + 60, self._clock())).simulate.execute(charge.id)
         self._payments += 1
+
+    def _earlier_today(self, now: int) -> int:
+        """Hace una hora, sin salirse del día de hoy en la hora del negocio.
+
+        En la primera hora del día, «hace una hora» fue ayer y el pago no
+        saldría en el corte de hoy: ahí se usa la medianoche.
+        """
+        local = datetime.fromtimestamp(now, tz=self._zone)
+        midnight = int(local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        return max(now - HOUR, midnight)
 
     def _payday_today(self, now: int, customer: Customer) -> None:
         """«Cada semana» en el día de hoy, fijado hace una semana: hoy le toca."""

@@ -488,8 +488,10 @@ En PowerShell las comillas del JSON se escapan distinto: usa
 
 ### pey real desde local
 
-1. En `.env.local` pon `FIADO_PAYMENTS_MODE=pey` y llena `PEY_API_KEY` y
-   `PEY_BANK_ACCOUNT_ID`. Esos valores nunca van en el repositorio.
+1. En `.env.local` pon `FIADO_PAYMENTS_MODE=pey` y llena `PEY_API_KEY`. Ese
+   valor nunca va en el repositorio. `PEY_BANK_ACCOUNT_ID` se deja vacío: los
+   cobros llegan a la cuenta CoDi vinculada a la API key (ver
+   [La cuenta que recibe los cobros](#la-cuenta-que-recibe-los-cobros)).
 2. Crea el cobro con `npm run invoke -- pey_ops '{"action": "create_qr", "amountCents": 1}'`
    y págalo desde la app del banco.
 3. Confirma el pago con la conciliación, que consulta `GET /transaction/...` y
@@ -623,18 +625,17 @@ npx cdk deploy --all -c demoMode=true \
 
 ## Puesta en marcha con pey
 
-Los secretos son cuatro parámetros cifrados (`SecureString`) de Parameter
+Los secretos son parámetros cifrados (`SecureString`) de Parameter
 Store, bajo `/fiado/<storeId>/` (`/fiado/main/` si no se cambia `storeId`). No
 tienen costo. Se crean a mano y nunca pasan por el repositorio ni por CDK. El
 orden importa, porque cada API key de pey admite un solo webhook y su secreto
 se muestra una sola vez:
 
-1. Crea la API key, la cuenta que recibe los cobros y la llave de enlaces, que
-   es un valor al azar (en PowerShell, el comando está en
+1. Crea la API key y la llave de enlaces, que es un valor al azar (en
+   PowerShell, y sin dejar el valor en el historial, los comandos están en
    [docs/despliegue.md](docs/despliegue.md)):
    ```bash
    aws ssm put-parameter --type SecureString --name /fiado/main/pey-api-key --value "<API key>"
-   aws ssm put-parameter --type SecureString --name /fiado/main/pey-bank-account-id --value "<bankAccountId>"
    aws ssm put-parameter --type SecureString --name /fiado/main/link-signing-key --value "$(openssl rand -hex 32)"
    ```
 2. Despliega (`npm run deploy`). Anota las salidas de `FiadoApi`.
@@ -716,6 +717,22 @@ guardan 7 días.
 
 Cambiar la llave de enlaces (`link-signing-key`) anula todos los enlaces de Mi
 cuenta y de comprobantes ya compartidos.
+
+### La cuenta que recibe los cobros
+
+`bankAccountId` es opcional en `POST /codi/qr` y `POST /codi/pn` de pey: si no
+se manda, el pago va a la cuenta CoDi vinculada a la API key. Fiado lo omite
+por defecto. El parámetro `/fiado/<storeId>/pey-bank-account-id` (en local,
+`PEY_BANK_ACCOUNT_ID`) es opcional: si no existe, está vacío o vale
+`PENDIENTE`, el cobro viaja sin `bankAccountId`; si no se puede leer por
+permisos o por red, el cobro falla.
+
+El identificador de la cuenta que muestra el portal de pey no sirve: la API
+solo reconoce las cuentas registradas con esa API key por `POST /bank-account`
+y responde 404 `BANK_ACCOUNT_NOT_FOUND` con cualquier otro. El parámetro solo
+se llena con un `id` devuelto por esa llamada. Cada función registra una vez
+por arranque cuál usa (`cuenta vinculada a la API key` o `bankAccountId
+configurado`), sin el identificador.
 
 ### Métricas y alarmas
 

@@ -17,6 +17,7 @@ La libreta de fiado se construye sobre AWS sin servidores: todo se despliega con
 | Aviso en mostrador | Consulta periódica a un registro de eventos, cada 2 o 3 segundos | Es lo más simple que funciona en una semana. Un canal WebSocket queda como mejora. |
 | Secretos | La llave de pey y el secreto del webhook en Parameter Store de AWS, como parámetros cifrados | Nunca en el repositorio, en el navegador ni en variables visibles. |
 | Alcance | Una instalación por negocio | Las reglas piden que cada negocio cobre a su propia cuenta con sus credenciales. |
+| Cuenta que recibe los cobros | La cuenta CoDi vinculada a la API key de pey: los cobros se crean sin `bankAccountId` | Hoy hay una tienda por API key, y pey deposita ahí cuando el campo se omite. El identificador que muestra el portal no sirve para la API. Para varios negocios con una sola API key, cada negocio registraría su cuenta con `POST /bank-account` y guardaría el `id` que devuelve en `STORE#<storeId>` / `META`; el parámetro opcional `pey-bank-account-id` cubre mientras el caso de una sola cuenta registrada por la API. |
 | Dinero | Montos en centavos, como enteros | Evita errores de redondeo al comparar el monto esperado con el recibido. |
 
 Tres principios guían el resto:
@@ -62,7 +63,7 @@ Una sola tabla con clave de partición `PK` y clave de orden `SK`, más dos índ
 
 | Entidad | PK | SK | Atributos principales |
 | --- | --- | --- | --- |
-| Negocio | `STORE#<storeId>` | `META` | nombre, `bankAccountId` de pey, fecha de alta |
+| Negocio | `STORE#<storeId>` | `META` | nombre, `bankAccountId` de pey (solo si el negocio registró su cuenta con `POST /bank-account`; hoy no se usa), fecha de alta |
 | Cliente | `STORE#<storeId>` | `CUST#<customerId>` | nombre, celular de 10 dígitos, consentimiento y su fecha, saldo (`balanceCents`) apartado por cobros vigentes (`reservedCents`) y en duda (`disputedCents`, `disputedCount`), en centavos. `oldestOpenDebtAt` (fecha de su nota abierta más vieja; no existe si no debe) y `lastPaidAt` (su último pago registrado). De su enlace de Mi cuenta: `linkVersion`, `linkEnabled`, `linkSharedAt` y `linkLastSeenDay`. `customerChargeId`: el cobro pendiente que el cliente creó desde Mi cuenta, si tiene uno |
 | Corrida de día de pago | `STORE#<storeId>` | `PAYRUN#<fecha>#<customerId>` | intentos automáticos de esa fecha (máximo 2), último cobro y resultado (`SENT`, `FAILED`); caduca a los 90 días |
 | Configuración | `STORE#<storeId>` | `SETTINGS` | `publicAccountEnabled`, `minPartialCents`, `linkIdleDays`, `paydayHour`, `paydayRetryHour`, `paydayPushValiditySeconds`. Lo que no está guardado sale de la configuración de la instalación |

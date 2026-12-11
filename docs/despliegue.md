@@ -25,7 +25,7 @@ La demostración agrega a `FiadoDemoApi` una función más (el restablecimiento 
 
 Además, `cdk bootstrap` crea una sola vez por cuenta y región el stack `CDKToolkit`: un bucket de S3, un repositorio de ECR vacío, un parámetro de Systems Manager y roles de IAM. CloudFormation y KMS (llaves administradas por AWS) se usan sin costo.
 
-Los secretos no están en ningún stack: son cuatro parámetros cifrados por variante en Parameter Store de Systems Manager, que se crean a mano (paso 3).
+Los secretos no están en ningún stack: son parámetros cifrados en Parameter Store de Systems Manager, que se crean a mano (paso 3): tres por variante y un cuarto opcional, el `bankAccountId`.
 
 Nada cobra por existir. No hay VPC ni NAT, ni Secrets Manager, ni concurrencia aprovisionada, ni concurrencia reservada salvo que se pida, y los registros de todas las funciones se guardan 7 días.
 
@@ -50,7 +50,7 @@ Supuestos: unos 300 llamados a la API al día (9,000 al mes), región `us-east-2
 
 | Servicio | Uso al mes | Costo estimado | Fuente |
 | --- | --- | --- | --- |
-| Parameter Store | 4 parámetros estándar | 0.00 (los parámetros estándar no tienen cargo; se cifran con la llave administrada por AWS, sin costo) | [Precios](https://aws.amazon.com/systems-manager/pricing/) |
+| Parameter Store | 3 o 4 parámetros estándar | 0.00 (los parámetros estándar no tienen cargo; se cifran con la llave administrada por AWS, sin costo) | [Precios](https://aws.amazon.com/systems-manager/pricing/) |
 | Lambda | Unas 12,000 ejecuciones: 9,000 de la API más 2,880 del día de pago | 0.00 (incluye 1 millón de ejecuciones y 400,000 GB-segundo al mes; sin eso serían unos 0.05) | [Precios](https://aws.amazon.com/lambda/pricing/) |
 | API Gateway (HTTP API) | 9,000 llamados | 0.01 (1.00 por millón) | [Precios](https://aws.amazon.com/api-gateway/pricing/) |
 | DynamoDB | Unas 50,000 lecturas y escrituras, menos de 1 GB | 0.03 (0.625 por millón de escrituras, 0.125 por millón de lecturas, 0.25 por GB y 0.20 por GB de recuperación) | [Precios](https://aws.amazon.com/dynamodb/pricing/) |
@@ -71,7 +71,7 @@ Dos notas sobre la estimación, que es nuestra y no una cotización de AWS:
 
 ### Por qué Parameter Store y no Secrets Manager
 
-Secrets Manager cobra 0.40 dólares por secreto al mes aunque nadie use la aplicación: 3.20 entre las dos variantes ([precios](https://aws.amazon.com/secrets-manager/pricing/)). Los parámetros estándar de Parameter Store no tienen cargo. A cambio, CloudFormation no crea parámetros cifrados, así que los cuatro se crean a mano, incluida la llave de enlaces.
+Secrets Manager cobra 0.40 dólares por secreto al mes aunque nadie use la aplicación: 3.20 entre las dos variantes ([precios](https://aws.amazon.com/secrets-manager/pricing/)). Los parámetros estándar de Parameter Store no tienen cargo. A cambio, CloudFormation no crea parámetros cifrados, así que todos se crean a mano, incluida la llave de enlaces.
 
 ## Antes de empezar
 
@@ -82,7 +82,7 @@ En el equipo desde el que se despliega:
 - La CLI de CDK no se instala aparte: `npm ci` en `infra/` trae la 2.1149 o posterior y se usa con `npx cdk`.
 - Docker no hace falta para desplegar. Las funciones son Python sobre ARM64 y CDK arma su capa de dependencias con el `pip` del equipo, que descarga paquetes ya compilados para Linux ARM64 (`manylinux2014_aarch64`) desde cualquier sistema, también Windows en x86. Si una dependencia no publica ese paquete, `pip` falla en vez de compilar. Docker solo entra como respaldo cuando el equipo no tiene Python, y ahí sí haría falta la emulación de ARM64.
 - El repositorio clonado y al día con `main`.
-- De pey, a la mano pero fuera del repositorio: la API key de la cuenta de prueba y el `bankAccountId` que recibe los cobros.
+- De pey, a la mano pero fuera del repositorio: la API key de la cuenta de prueba, con su cuenta bancaria vinculada y activa en el portal. El `bankAccountId` no hace falta (paso 3).
 
 ## 1. Crear la cuenta de AWS y entrar desde la terminal
 
@@ -208,13 +208,11 @@ Los secretos son parámetros cifrados (`SecureString`) de Parameter Store. No pe
 
 Cada variante tiene los suyos: la normal bajo `/fiado/main/` y la demostración bajo `/fiado/tienda-de-demostracion/`. Si la tienda normal se despliega con otro `storeId`, la ruta es `/fiado/<storeId>/`.
 
-1. La API key de pey y la cuenta que recibe los cobros, para la tienda normal. El valor se escribe o se pega cuando la terminal lo pide, sin que se vea y sin que quede en el historial: ahí solo queda el nombre de la variable. En PowerShell, una vez por parámetro:
+1. La API key de pey, para la tienda normal. El valor se escribe o se pega cuando la terminal lo pide, sin que se vea y sin que quede en el historial: ahí solo queda el nombre de la variable. En PowerShell:
 
    ```powershell
    $s = Read-Host "API key de pey" -AsSecureString; $v = [System.Net.NetworkCredential]::new("", $s).Password
    aws ssm put-parameter --type SecureString --name /fiado/main/pey-api-key --value $v
-   $s = Read-Host "bankAccountId" -AsSecureString; $v = [System.Net.NetworkCredential]::new("", $s).Password
-   aws ssm put-parameter --type SecureString --name /fiado/main/pey-bank-account-id --value $v
    Remove-Variable s, v
    ```
 
@@ -222,8 +220,9 @@ Cada variante tiene los suyos: la normal bajo `/fiado/main/` y la demostración 
 
    ```bash
    read -rs -p "API key de pey: " V && aws ssm put-parameter --type SecureString --name /fiado/main/pey-api-key --value "$V"; unset V
-   read -rs -p "bankAccountId: " V && aws ssm put-parameter --type SecureString --name /fiado/main/pey-bank-account-id --value "$V"; unset V
    ```
+
+   La cuenta que recibe los cobros no se configura aquí: es la cuenta CoDi vinculada a la API key en el portal de pey. Ver «La cuenta que recibe los cobros», abajo.
 
 2. La llave con la que se firman los enlaces de Mi cuenta. Es un valor al azar que nadie necesita ver. En PowerShell:
 
@@ -239,7 +238,7 @@ Cada variante tiene los suyos: la normal bajo `/fiado/main/` y la demostración 
 
    Cambiarla después anula todos los enlaces de Mi cuenta y de comprobantes ya compartidos.
 
-3. Repite los pasos 1 y 2 para la demostración, cambiando `/fiado/main/` por `/fiado/tienda-de-demostracion/`. Usa una llave de enlaces distinta.
+3. Repite los pasos 1 y 2 para la demostración (la cuenta que recibe los cobros se resuelve igual), cambiando `/fiado/main/` por `/fiado/tienda-de-demostracion/`. Usa una llave de enlaces distinta.
 
 4. Comprueba los nombres. Esto no muestra ningún valor:
 
@@ -251,7 +250,27 @@ Otra forma de no dejar rastro en la terminal es crear los parámetros desde la c
 
 Para cambiar un valor, el mismo comando con `--overwrite`. Las funciones leen el parámetro al ejecutarse y lo guardan cinco minutos en memoria: no hace falta volver a desplegar.
 
-El secreto del webhook es el cuarto parámetro y se crea en el paso 5, porque pey lo muestra una sola vez al registrar la dirección. Mientras no exista, el webhook responde 503 y lo demás funciona.
+### La cuenta que recibe los cobros
+
+El parámetro `pey-bank-account-id` es opcional y lo normal es no crearlo. Sin él, Fiado no manda `bankAccountId` y pey deposita en la cuenta CoDi vinculada a la API key, que es la que se ve activa en el portal. Así lo define pey para `POST /codi/qr` y `POST /codi/pn`: «When omitted, the payment goes to the CoDi payment account linked to your API key» ([especificación OpenAPI](https://docs.pey.mx/openapi.json), versión 2026-10-20).
+
+El identificador de la cuenta que muestra el portal de pey no sirve aquí. La API solo reconoce las cuentas registradas con esa misma API key por `POST /bank-account`; con cualquier otro identificador, crear un cobro responde 404 `BANK_ACCOUNT_NOT_FOUND` (visto en la primera prueba real, el 11 de diciembre de 2026).
+
+El parámetro solo se llena con un `id` devuelto por `POST /bank-account` de la API, y cuando esa cuenta ya tiene `codiStatus: ACTIVE`:
+
+```bash
+read -rs -p "bankAccountId: " V && aws ssm put-parameter --type SecureString --name /fiado/main/pey-bank-account-id --value "$V"; unset V
+```
+
+Si ya lo creaste con el identificador del portal, bórralo. La función tarda hasta cinco minutos en dejar de usar el valor anterior:
+
+```bash
+aws ssm delete-parameter --name /fiado/main/pey-bank-account-id
+```
+
+Un parámetro que no existe, vacío o con el valor `PENDIENTE` cuenta como no configurado. Un error de permisos o de red al leerlo sí es una falla: el cobro no se crea. Cada función deja en su registro, una vez por arranque, cuál usa: `cuenta vinculada a la API key` o `bankAccountId configurado`, sin el identificador.
+
+El secreto del webhook es otro parámetro y se crea en el paso 5, porque pey lo muestra una sola vez al registrar la dirección. Mientras no exista, el webhook responde 503 y lo demás funciona.
 
 ## 4. Desplegar la variante normal
 
