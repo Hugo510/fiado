@@ -12,6 +12,7 @@ import { contentSecurityPolicy, PERMISSIONS_POLICY } from "../lib/web-stack";
 function buildTestApp(context: Record<string, string> = {}) {
   const webAssetPath = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-web-"));
   fs.writeFileSync(path.join(webAssetPath, "index.html"), "<!doctype html><title>Fiado</title>");
+  fs.mkdirSync(path.join(webAssetPath, "_next", "static"), { recursive: true });
   const servicesSourcePath = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-services-"));
   fs.writeFileSync(path.join(servicesSourcePath, "placeholder.py"), "");
 
@@ -506,6 +507,7 @@ test("Web: el config.json local de desarrollo no se sube al bucket", () => {
   const webOut = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-web-config-"));
   fs.writeFileSync(path.join(webOut, "index.html"), "<!doctype html>");
   fs.writeFileSync(path.join(webOut, "config.json"), '{"apiUrl":"http://localhost:8787"}');
+  fs.mkdirSync(path.join(webOut, "_next", "static"), { recursive: true });
   const app = new App({ outdir: fs.mkdtempSync(path.join(os.tmpdir(), "fiado-cdk-")) });
   app.node.setContext("aws:cdk:bundling-stacks", []);
   const layer = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-layer-"));
@@ -764,14 +766,84 @@ test("Web: lo que no existe sale con la página 404 del sitio, sin tocar la rees
   }
 });
 
-test("Web: el sitio se sube con Cache-Control para que el navegador pregunte si cambió", () => {
+test("Web: los archivos con hash se guardan un año y lo demás siempre pregunta si cambió", () => {
   for (const context of VARIANTS) {
     const web = Template.fromStack(buildTestApp(context).web);
+    web.resourceCountIs("Custom::CDKBucketDeployment", 2);
+    // /_next/static/: inmutable, en su propia carpeta y sin invalidar la distribución.
     web.hasResourceProperties("Custom::CDKBucketDeployment", {
+      DestinationBucketKeyPrefix: "_next/static",
+      SystemMetadata: { "cache-control": "public, max-age=31536000, immutable" },
+      Prune: true,
+      DistributionId: Match.absent(),
+    });
+    // Lo demás: no-cache, invalida todo y al limpiar no borra los archivos con hash.
+    web.hasResourceProperties("Custom::CDKBucketDeployment", {
+      DestinationBucketKeyPrefix: Match.absent(),
       SystemMetadata: { "cache-control": "no-cache" },
+      Prune: true,
+      Exclude: ["_next/static/*"],
       DistributionPaths: ["/*"],
     });
+    // Los archivos con hash suben antes que las páginas que los usan.
+    const deployments = web.findResources("Custom::CDKBucketDeployment");
+    const [staticId] = Object.entries(deployments).find(
+      ([, resource]) => resource.Properties.DestinationBucketKeyPrefix === "_next/static",
+    )!;
+    const [, site] = Object.entries(deployments).find(
+      ([, resource]) => resource.Properties.DestinationBucketKeyPrefix === undefined,
+    )!;
+    assert.ok([site.DependsOn].flat().includes(staticId));
   }
+  assert.throws(() => {
+    const webAssetPath = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-web-incompleto-"));
+    fs.writeFileSync(path.join(webAssetPath, "index.html"), "<!doctype html>");
+    buildFiadoApp(new App(), { webAssetPath });
+  }, /incompleto/);
+});
+
+test("Web: cada archivo del sitio se sube una sola vez, en la parte que le toca", () => {
+  const webOut = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-web-partes-"));
+  const write = (name: string) => {
+    const file = path.join(webOut, ...name.split("/"));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, name);
+  };
+  for (const name of [
+    "index.html",
+    "404.html",
+    "sw.js",
+    "cliente/index.html",
+    "_next/static/chunks/a1b2.js",
+    "_next/static/media/logo.c3d4.svg",
+  ]) {
+    write(name);
+  }
+  const app = new App({ outdir: fs.mkdtempSync(path.join(os.tmpdir(), "fiado-cdk-")) });
+  app.node.setContext("aws:cdk:bundling-stacks", []);
+  const layer = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-layer-"));
+  fs.writeFileSync(path.join(layer, "requirements.txt"), "");
+  buildFiadoApp(app, { webAssetPath: webOut, servicesSourcePath: layer, layerRequirementsPath: layer });
+
+  const assembly = app.synth();
+  const staged = fs
+    .readdirSync(assembly.directory)
+    .filter((name) => name.startsWith("asset."))
+    .map((name) => path.join(assembly.directory, name))
+    .filter((dir) => fs.statSync(dir).isDirectory());
+  const has = (dir: string, name: string) => fs.existsSync(path.join(dir, ...name.split("/")));
+
+  const site = staged.filter((dir) => has(dir, "index.html"));
+  assert.equal(site.length, 1);
+  for (const name of ["404.html", "sw.js", "cliente/index.html"]) assert.ok(has(site[0], name), name);
+  assert.equal(has(site[0], "_next/static/chunks/a1b2.js"), false);
+  assert.equal(has(site[0], "_next/static/media/logo.c3d4.svg"), false);
+
+  // La otra parte es la carpeta _next/static tal cual: va al bucket bajo ese prefijo.
+  const hashed = staged.filter((dir) => has(dir, "chunks/a1b2.js"));
+  assert.equal(hashed.length, 1);
+  assert.ok(has(hashed[0], "media/logo.c3d4.svg"));
+  assert.equal(has(hashed[0], "index.html"), false);
 });
 
 /** Arma el texto de una cabecera sustituyendo las referencias de CloudFormation por marcas. */

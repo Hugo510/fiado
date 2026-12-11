@@ -57,6 +57,9 @@ export function contentSecurityPolicy(apiOrigin: string, cognitoOrigin: string):
   ].join("; ");
 }
 
+/** Carpeta de la exportación con los archivos que llevan hash en el nombre. */
+const STATIC_PREFIX = "_next/static";
+
 // Next.js exporta cada ruta como <ruta>/index.html y S3 no resuelve carpetas.
 const REWRITE_TO_INDEX = `
 function handler(event) {
@@ -81,6 +84,13 @@ export class WebStack extends Stack {
     if (!fs.existsSync(path.join(props.webAssetPath, "index.html"))) {
       throw new Error(
         `No existe el sitio compilado en ${props.webAssetPath}. ` +
+          "Ejecuta `npm run build` en web/ antes de sintetizar.",
+      );
+    }
+    const staticAssetPath = path.join(props.webAssetPath, ...STATIC_PREFIX.split("/"));
+    if (!fs.existsSync(staticAssetPath)) {
+      throw new Error(
+        `No existe ${staticAssetPath}: el sitio compilado está incompleto. ` +
           "Ejecuta `npm run build` en web/ antes de sintetizar.",
       );
     }
@@ -153,12 +163,34 @@ export class WebStack extends Stack {
       })),
     });
 
-    // La configuración se genera en el despliegue; el sitio la lee de /config.json.
-    new s3deploy.BucketDeployment(this, "DeploySite", {
+    // El sitio se sube en dos partes porque cada una lleva su Cache-Control.
+    //
+    // 1. /_next/static/: el nombre de cada archivo trae el hash de su contenido,
+    //    así que nunca cambia y el navegador puede guardarlo un año sin preguntar.
+    //    No se invalida: un despliegue nuevo estrena nombres nuevos.
+    const deployStatic = new s3deploy.BucketDeployment(this, "DeployStatic", {
+      destinationBucket: bucket,
+      destinationKeyPrefix: STATIC_PREFIX,
+      sources: [s3deploy.Source.asset(staticAssetPath)],
+      cacheControl: [
+        s3deploy.CacheControl.setPublic(),
+        s3deploy.CacheControl.maxAge(Duration.days(365)),
+        s3deploy.CacheControl.immutable(),
+      ],
+      logGroup: weekLogGroup(this, "DeployStaticLogs"),
+    });
+
+    // 2. Todo lo demás (páginas, service worker, manifiesto, íconos, config.json):
+    //    el navegador pregunta siempre si cambió (respuesta 304 si no), de modo que
+    //    un despliegue nuevo se ve de inmediato.
+    const deploySite = new s3deploy.BucketDeployment(this, "DeploySite", {
       destinationBucket: bucket,
       sources: [
         // El config.json local de desarrollo nunca se sube; el de abajo lo sustituye.
-        s3deploy.Source.asset(props.webAssetPath, { exclude: ["config.json", "config.demo.json"] }),
+        s3deploy.Source.asset(props.webAssetPath, {
+          exclude: ["config.json", "config.demo.json", `${STATIC_PREFIX}/**`],
+        }),
+        // La configuración se genera en el despliegue; el sitio la lee de /config.json.
         s3deploy.Source.jsonData("config.json", {
           apiUrl: props.apiUrl,
           region: this.region,
@@ -166,16 +198,16 @@ export class WebStack extends Stack {
           userPoolClientId: props.userPoolClient.userPoolClientId,
         }),
       ],
-      // Sin esta cabecera el navegador decide por su cuenta cuánto guarda cada
-      // archivo y puede mostrar la interfaz anterior tras un despliegue. Con ella
-      // pregunta siempre si cambió (respuesta 304 si no). Los archivos con hash
-      // los sigue sirviendo al instante el service worker desde su caché.
+      // Al limpiar lo que ya no existe, esta parte no borra lo que subió la otra.
+      exclude: [`${STATIC_PREFIX}/*`],
       cacheControl: [s3deploy.CacheControl.noCache()],
       distribution: this.distribution,
       distributionPaths: ["/*"],
       // La función que sube el sitio también deja registros.
       logGroup: weekLogGroup(this, "DeploySiteLogs"),
     });
+    // Primero los archivos con hash: las páginas nuevas nunca apuntan a algo que falta.
+    deploySite.node.addDependency(deployStatic);
 
     new CfnOutput(this, "SiteUrl", {
       value: `https://${this.distribution.distributionDomainName}`,

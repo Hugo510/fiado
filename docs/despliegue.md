@@ -321,7 +321,7 @@ La política de contenido (CSP) solo deja que el sitio hable consigo mismo, con 
 
 Como todo contexto, se repite en cada despliegue.
 
-Lo que no existe responde con la página 404 del sitio (`404.html`) y estado 404. El sitio se sube con `Cache-Control: no-cache`: el navegador pregunta siempre si un archivo cambió, de modo que un despliegue nuevo se ve de inmediato.
+Lo que no existe responde con la página 404 del sitio (`404.html`) y estado 404. El sitio se sube en dos partes. Los archivos de `/_next/static/` llevan el hash de su contenido en el nombre y van con `Cache-Control: public, max-age=31536000, immutable`. Todo lo demás (páginas, service worker, manifiesto, íconos, `config.json`) va con `no-cache`: el navegador pregunta siempre si cambió, de modo que un despliegue nuevo se ve de inmediato.
 
 ## 5. Registrar el webhook en pey
 
