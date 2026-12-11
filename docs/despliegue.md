@@ -77,7 +77,7 @@ Secrets Manager cobra 0.40 dólares por secreto al mes aunque nadie use la aplic
 
 En el equipo desde el que se despliega:
 
-- Node.js 22 y Python 3.13 con `pip`.
+- Node.js 22 y Python 3.12 o posterior con `pip`. La versión local no tiene que ser la de las funciones (3.13): `pip` baja los paquetes para esa versión. En Windows no importa que `python3` sea el alias de la Microsoft Store; se usa `python` o `py`.
 - AWS CLI 2.32.0 o posterior, que es la primera con `aws login`. Se comprueba con `aws --version` y `aws login help`.
 - La CLI de CDK no se instala aparte: `npm ci` en `infra/` trae la 2.1149 o posterior y se usa con `npx cdk`.
 - Docker no hace falta para desplegar. Las funciones son Python sobre ARM64 y CDK arma su capa de dependencias con el `pip` del equipo, que descarga paquetes ya compilados para Linux ARM64 (`manylinux2014_aarch64`) desde cualquier sistema, también Windows en x86. Si una dependencia no publica ese paquete, `pip` falla en vez de compilar. Docker solo entra como respaldo cuando el equipo no tiene Python, y ahí sí haría falta la emulación de ARM64.
