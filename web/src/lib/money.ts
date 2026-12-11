@@ -18,12 +18,13 @@ export function splitCents(cents: number): { whole: string; fraction: string } {
 
 /**
  * Convierte lo que escribe la persona ("45", "45.5", "1,250.50") a centavos.
+ * Un punto sin centavos todavía ("15.") vale el entero: son 15 pesos.
  * Trabaja con texto para no arrastrar el error de los decimales binarios.
  * Devuelve `null` si no es un monto válido mayor a cero.
  */
 export function parsePesos(input: string): number | null {
   const clean = input.replace(/[$\s,]/g, "");
-  const match = /^(\d{1,7})(?:\.(\d{1,2}))?$/.exec(clean);
+  const match = /^(\d{1,7})(?:\.(\d{0,2}))?$/.exec(clean);
   if (!match) return null;
   const cents = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
   return cents > 0 ? cents : null;

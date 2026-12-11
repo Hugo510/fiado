@@ -38,6 +38,15 @@ test("un centavo y diez centavos se escriben con la tecla de centavos", () => {
   assert.equal(parsePesos(type(["1", "5", ".", "5"])), 1550);
 });
 
+test("tocar centavos sin escribirlos todavía no borra los pesos: 15. vale $15.00", () => {
+  assert.equal(type(["1", "5", "."]), "15.");
+  assert.equal(parsePesos(type(["1", "5", "."])), 1500);
+  assert.equal(parsePesos("1,250."), 125000);
+  // Sin pesos sigue sin ser un monto.
+  assert.equal(parsePesos(type(["."])), null);
+  assert.equal(parsePesos("."), null);
+});
+
 test("antes del punto el cursor está en los pesos y los centavos son sugerencia", () => {
   assert.deepEqual(amountEntry(""), {
     whole: "0",
