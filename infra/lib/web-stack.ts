@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CfnOutput, Stack, type StackProps } from "aws-cdk-lib";
+import { CfnOutput, Duration, Stack, type StackProps } from "aws-cdk-lib";
 import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
 import * as origins from "aws-cdk-lib/aws-cloudfront-origins";
 import type * as cognito from "aws-cdk-lib/aws-cognito";
@@ -15,6 +15,46 @@ export interface WebStackProps extends StackProps {
   readonly userPoolClient: cognito.IUserPoolClient;
   /** Carpeta con el sitio exportado por Next.js (web/out). */
   readonly webAssetPath: string;
+  /** Cómo viaja la política de contenido (CSP). Por defecto, solo informa. */
+  readonly contentSecurityPolicy?: ContentSecurityPolicyMode;
+}
+
+/**
+ * `report-only` manda la política en Content-Security-Policy-Report-Only: el
+ * navegador avisa en la consola de lo que bloquearía, sin bloquear nada.
+ * `enforce` la aplica. `off` no la manda.
+ */
+export type ContentSecurityPolicyMode = "enforce" | "report-only" | "off";
+export const DEFAULT_CONTENT_SECURITY_POLICY: ContentSecurityPolicyMode = "report-only";
+
+/** Lo que el sitio no usa queda negado; lo que no aparece conserva el permiso del navegador. */
+// El sitio no lee códigos QR: los dibuja. Por eso la cámara también va negada.
+export const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
+
+/**
+ * La política de contenido del sitio. Las únicas direcciones ajenas son las dos
+ * a las que el sitio habla: la API y Cognito de esta instalación.
+ *
+ * La exportación estática de Next.js trae sus datos en <script> en línea,
+ * distintos en cada página, y `next/image` pone estilos en línea: por eso
+ * script-src y style-src llevan 'unsafe-inline'. Los códigos QR son SVG en el
+ * propio documento: no hacen falta blob: ni imágenes de otro origen.
+ */
+export function contentSecurityPolicy(apiOrigin: string, cognitoOrigin: string): string {
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    `connect-src 'self' ${apiOrigin} ${cognitoOrigin}`,
+    "manifest-src 'self'",
+    "worker-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
 }
 
 // Next.js exporta cada ruta como <ruta>/index.html y S3 no resuelve carpetas.
@@ -57,6 +97,40 @@ export class WebStack extends Stack {
       comment: "Resuelve rutas de la exportación estática a su index.html",
     });
 
+    const cspMode = props.contentSecurityPolicy ?? DEFAULT_CONTENT_SECURITY_POLICY;
+    const csp = contentSecurityPolicy(
+      props.apiUrl,
+      // El mismo punto de acceso que arma la librería de Cognito del sitio.
+      `https://cognito-idp.${this.region}.${this.urlSuffix}`,
+    );
+    const headersPolicy = new cloudfront.ResponseHeadersPolicy(this, "SecurityHeaders", {
+      comment: "Fiado: cabeceras de seguridad del sitio",
+      securityHeadersBehavior: {
+        strictTransportSecurity: {
+          accessControlMaxAge: Duration.days(365),
+          includeSubdomains: true,
+          override: true,
+        },
+        contentTypeOptions: { override: true },
+        frameOptions: { frameOption: cloudfront.HeadersFrameOption.DENY, override: true },
+        referrerPolicy: {
+          referrerPolicy: cloudfront.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+          override: true,
+        },
+        ...(cspMode === "enforce"
+          ? { contentSecurityPolicy: { contentSecurityPolicy: csp, override: true } }
+          : {}),
+      },
+      customHeadersBehavior: {
+        customHeaders: [
+          { header: "Permissions-Policy", value: PERMISSIONS_POLICY, override: true },
+          ...(cspMode === "report-only"
+            ? [{ header: "Content-Security-Policy-Report-Only", value: csp, override: true }]
+            : []),
+        ],
+      },
+    });
+
     this.distribution = new cloudfront.Distribution(this, "Distribution", {
       comment: "Fiado: sitio web",
       defaultRootObject: "index.html",
@@ -64,14 +138,19 @@ export class WebStack extends Stack {
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(bucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        responseHeadersPolicy: headersPolicy,
         functionAssociations: [
           { function: rewriteFn, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST },
         ],
       },
-      // Sin permiso de listar, S3 responde 403 a lo que no existe.
-      errorResponses: [
-        { httpStatus: 403, responseHttpStatus: 404, responsePagePath: "/404.html" },
-      ],
+      // Lo que no existe sale con la página 404 del sitio y estado 404. Sin permiso
+      // de listar, S3 responde 403 a lo que falta; el 404 cubre el caso contrario.
+      // La reescritura corre antes, sobre la petición: no toca esta página.
+      errorResponses: [403, 404].map((httpStatus) => ({
+        httpStatus,
+        responseHttpStatus: 404,
+        responsePagePath: "/404.html",
+      })),
     });
 
     // La configuración se genera en el despliegue; el sitio la lee de /config.json.
@@ -87,6 +166,11 @@ export class WebStack extends Stack {
           userPoolClientId: props.userPoolClient.userPoolClientId,
         }),
       ],
+      // Sin esta cabecera el navegador decide por su cuenta cuánto guarda cada
+      // archivo y puede mostrar la interfaz anterior tras un despliegue. Con ella
+      // pregunta siempre si cambió (respuesta 304 si no). Los archivos con hash
+      // los sigue sirviendo al instante el service worker desde su caché.
+      cacheControl: [s3deploy.CacheControl.noCache()],
       distribution: this.distribution,
       distributionPaths: ["/*"],
       // La función que sube el sitio también deja registros.

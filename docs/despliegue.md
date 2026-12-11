@@ -310,6 +310,19 @@ Los pasos 1 a 3 que siguen son lo mismo a mano. Si usaste el comando, pasa al 4.
 
 El contexto no se guarda entre despliegues: cada `cdk deploy` posterior debe repetir los mismos `-c`. Si falta `webUrl`, CORS vuelve a quedar abierto. Los contextos opcionales (`peyApiKeyId`, `storeTimezone`, `minPartialCents`, `peyWebhookSecretFormat`, `publicConcurrency`) están descritos en el [README](../README.md#puesta-en-marcha-con-pey).
 
+### Cabeceras de seguridad y política de contenido
+
+CloudFront agrega a todas las respuestas del sitio `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin` y una `Permissions-Policy` que niega cámara, micrófono, ubicación, pagos y USB (el sitio dibuja los códigos QR, no los lee). Es una política de cabeceras de respuesta de CloudFront: sin costo fijo, sin Lambda@Edge y en la región del despliegue.
+
+La política de contenido (CSP) solo deja que el sitio hable consigo mismo, con la API de esta instalación y con el punto de acceso de Cognito de la región; las dos direcciones salen de los stacks. Por defecto viaja en `Content-Security-Policy-Report-Only`: el navegador avisa en la consola de lo que bloquearía, sin bloquear nada. El contexto `contentSecurityPolicy` lo cambia:
+
+- `-c contentSecurityPolicy=enforce`: la política se aplica. Antes de usarlo, entra con una cuenta real, haz un cobro y revisa que la consola del navegador no muestre avisos de `Content-Security-Policy-Report-Only`.
+- `-c contentSecurityPolicy=off`: no se manda.
+
+Como todo contexto, se repite en cada despliegue.
+
+Lo que no existe responde con la página 404 del sitio (`404.html`) y estado 404. El sitio se sube con `Cache-Control: no-cache`: el navegador pregunta siempre si un archivo cambió, de modo que un despliegue nuevo se ve de inmediato.
+
 ## 5. Registrar el webhook en pey
 
 El orden importa: cada API key de pey admite un solo webhook y su secreto aparece una sola vez.

@@ -7,6 +7,7 @@ import { App } from "aws-cdk-lib";
 import { Annotations, Match, Template } from "aws-cdk-lib/assertions";
 import { DEFAULT_PUBLIC_CONCURRENCY, PUBLIC_ROUTES } from "../lib/api-stack";
 import { buildFiadoApp } from "../lib/build-app";
+import { contentSecurityPolicy, PERMISSIONS_POLICY } from "../lib/web-stack";
 
 function buildTestApp(context: Record<string, string> = {}) {
   const webAssetPath = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-web-"));
@@ -725,6 +726,143 @@ test("Región: todo vive en la región del despliegue, sin Lambda@Edge ni certif
       }
     }
   }
+});
+
+test("Web: lo que no existe sale con la página 404 del sitio, sin tocar la reescritura", () => {
+  for (const context of VARIANTS) {
+    const web = Template.fromStack(buildTestApp(context).web);
+    web.hasResourceProperties("AWS::CloudFront::Distribution", {
+      DistributionConfig: Match.objectLike({
+        // S3 privado responde 403 a lo que falta; las dos salen como 404 con la misma página.
+        CustomErrorResponses: [403, 404].map((ErrorCode) => ({
+          ErrorCode,
+          ResponseCode: 404,
+          ResponsePagePath: "/404.html",
+        })),
+        DefaultCacheBehavior: Match.objectLike({
+          FunctionAssociations: [
+            Match.objectLike({ EventType: "viewer-request", FunctionARN: Match.anyValue() }),
+          ],
+        }),
+      }),
+    });
+    // La reescritura sigue siendo la única función, y deja en paz los archivos con extensión.
+    web.resourceCountIs("AWS::CloudFront::Function", 1);
+    const [fn] = Object.values(web.findResources("AWS::CloudFront::Function"));
+    const handler = new Function(`${fn.Properties.FunctionCode}; return handler;`)() as (event: {
+      request: { uri: string };
+    }) => { uri: string };
+    const rewrite = (uri: string) => handler({ request: { uri } }).uri;
+    assert.equal(rewrite("/"), "/index.html");
+    assert.equal(rewrite("/cliente/"), "/cliente/index.html");
+    assert.equal(rewrite("/cliente"), "/cliente/index.html");
+    assert.equal(rewrite("/no-existe"), "/no-existe/index.html");
+    assert.equal(rewrite("/404.html"), "/404.html");
+    assert.equal(rewrite("/sw.js"), "/sw.js");
+    assert.equal(rewrite("/manifest.webmanifest"), "/manifest.webmanifest");
+    assert.equal(rewrite("/_next/static/chunks/a.b.js"), "/_next/static/chunks/a.b.js");
+  }
+});
+
+test("Web: el sitio se sube con Cache-Control para que el navegador pregunte si cambió", () => {
+  for (const context of VARIANTS) {
+    const web = Template.fromStack(buildTestApp(context).web);
+    web.hasResourceProperties("Custom::CDKBucketDeployment", {
+      SystemMetadata: { "cache-control": "no-cache" },
+      DistributionPaths: ["/*"],
+    });
+  }
+});
+
+/** Arma el texto de una cabecera sustituyendo las referencias de CloudFormation por marcas. */
+function flatten(value: unknown): string {
+  if (typeof value === "string") return value;
+  const node = value as Record<string, any>;
+  if (node["Fn::Join"]) return node["Fn::Join"][1].map(flatten).join(node["Fn::Join"][0]);
+  if (node["Fn::ImportValue"]) return "<api>";
+  if (node.Ref) return `<${node.Ref}>`;
+  throw new Error(`Referencia inesperada: ${JSON.stringify(value)}`);
+}
+
+function headersPolicy(context: Record<string, string> = {}) {
+  const web = Template.fromStack(buildTestApp(context).web);
+  web.resourceCountIs("AWS::CloudFront::ResponseHeadersPolicy", 1);
+  const [[logicalId, policy]] = Object.entries(
+    web.findResources("AWS::CloudFront::ResponseHeadersPolicy"),
+  );
+  // La distribución usa esa política en su único comportamiento.
+  web.hasResourceProperties("AWS::CloudFront::Distribution", {
+    DistributionConfig: Match.objectLike({
+      DefaultCacheBehavior: Match.objectLike({ ResponseHeadersPolicyId: { Ref: logicalId } }),
+      CacheBehaviors: Match.absent(),
+    }),
+  });
+  const config = policy.Properties.ResponseHeadersPolicyConfig;
+  const custom = new Map<string, string>(
+    (config.CustomHeadersConfig?.Items ?? []).map(
+      (item: { Header: string; Value: unknown; Override: boolean }) => {
+        assert.equal(item.Override, true, item.Header);
+        return [item.Header, flatten(item.Value)];
+      },
+    ),
+  );
+  return { security: config.SecurityHeadersConfig, custom };
+}
+
+const EXPECTED_CSP = contentSecurityPolicy(
+  "<api>",
+  "https://cognito-idp.<AWS::Region>.<AWS::URLSuffix>",
+);
+
+test("Web: cabeceras de seguridad en todas las respuestas del sitio", () => {
+  for (const context of VARIANTS) {
+    const { security, custom } = headersPolicy(context);
+    assert.deepEqual(security.StrictTransportSecurity, {
+      AccessControlMaxAgeSec: 31_536_000,
+      IncludeSubdomains: true,
+      Override: true,
+    });
+    assert.deepEqual(security.ContentTypeOptions, { Override: true });
+    assert.deepEqual(security.FrameOptions, { FrameOption: "DENY", Override: true });
+    assert.deepEqual(security.ReferrerPolicy, {
+      ReferrerPolicy: "strict-origin-when-cross-origin",
+      Override: true,
+    });
+    assert.equal(custom.get("Permissions-Policy"), PERMISSIONS_POLICY);
+    assert.match(PERMISSIONS_POLICY, /camera=\(\)/);
+  }
+});
+
+test("Web: la política de contenido solo deja hablar con la API y con Cognito de la instalación", () => {
+  // Ninguna dirección escrita a mano: salen de los stacks de API e Identidad.
+  assert.equal(
+    EXPECTED_CSP,
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+      "img-src 'self' data:; font-src 'self'; " +
+      "connect-src 'self' <api> https://cognito-idp.<AWS::Region>.<AWS::URLSuffix>; " +
+      "manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; " +
+      "form-action 'self'; frame-ancestors 'none'",
+  );
+  assert.doesNotMatch(EXPECTED_CSP, /\*|unsafe-eval|https?:(?!\/\/cognito-idp)/);
+
+  for (const variant of VARIANTS) {
+    // Por defecto la política solo informa: no bloquea nada.
+    const byDefault = headersPolicy(variant);
+    assert.equal(byDefault.security.ContentSecurityPolicy, undefined);
+    assert.equal(byDefault.custom.get("Content-Security-Policy-Report-Only"), EXPECTED_CSP);
+
+    const enforced = headersPolicy({ ...variant, contentSecurityPolicy: "enforce" });
+    assert.equal(flatten(enforced.security.ContentSecurityPolicy.ContentSecurityPolicy), EXPECTED_CSP);
+    assert.equal(enforced.security.ContentSecurityPolicy.Override, true);
+    assert.equal(enforced.custom.has("Content-Security-Policy-Report-Only"), false);
+
+    const off = headersPolicy({ ...variant, contentSecurityPolicy: "off" });
+    assert.equal(off.security.ContentSecurityPolicy, undefined);
+    assert.equal(off.custom.has("Content-Security-Policy-Report-Only"), false);
+    // Las demás cabeceras no dependen de la política de contenido.
+    assert.equal(off.custom.get("Permissions-Policy"), PERMISSIONS_POLICY);
+  }
+  assert.throws(() => buildTestApp({ contentSecurityPolicy: "si" }), /contentSecurityPolicy/);
 });
 
 test("Costo: cada función tiene su grupo de registros, con 7 días y borrado con el stack", () => {
