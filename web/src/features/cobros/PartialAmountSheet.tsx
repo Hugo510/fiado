@@ -4,9 +4,10 @@ import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { BotonPrincipal } from "@/components/ui/botones";
 import { Money } from "@/components/ui/Money";
 import { Sheet } from "@/components/ui/Sheet";
+import { CifraCaptura } from "@/components/ui/CifraCaptura";
 import { TecladoMontos } from "@/components/ui/TecladoMontos";
 import { useSession } from "@/features/sesion/SessionProvider";
-import { amountKeyFromKeyboard, displayAmount, pressAmountKey, type AmountKey } from "@/lib/amount";
+import { amountKeyFromKeyboard, pressAmountKey, type AmountKey } from "@/lib/amount";
 import { formatCents, parsePesos } from "@/lib/money";
 import { DEFAULT_MIN_PARTIAL_CENTS, partialAmountProblem } from "@/lib/partial";
 import type { Customer } from "@/lib/types";
@@ -30,16 +31,13 @@ export function PartialAmountSheet({ open, customer, onClose, onAmount }: Props)
   const problem = partialAmountProblem(cents, available, minimum);
   const explanation =
     problem === "EMPTY"
-      ? "Marca cuánto paga con el teclado."
+      ? "Marca cuánto paga. Para centavos, toca «centavos»."
       : problem === "ABOVE_AVAILABLE"
         ? `Es más de lo que se le puede cobrar ahora: ${formatCents(available)}.`
         : problem === "BELOW_MINIMUM"
           ? `El abono mínimo es de ${formatCents(minimum)}.`
           : null;
-  const shown = displayAmount(buffer);
   const first = customer.name.split(" ")[0];
-  // La cifra se achica cuando crece el monto, para que nunca se corte.
-  const amountSize = shown.whole.length <= 3 ? 21 : shown.whole.length <= 5 ? 16 : 13;
 
   const close = () => {
     setBuffer("");
@@ -70,16 +68,7 @@ export function PartialAmountSheet({ open, customer, onClose, onAmount }: Props)
       >
         <div className="@container flex flex-1 flex-col items-center justify-center gap-2 py-3 text-center apaisado:py-1">
           <p className="text-etiqueta text-tinta-suave">¿Cuánto paga hoy?</p>
-          <p
-            aria-live="polite"
-            aria-label={`Abono: ${shown.whole}.${shown.fraction} pesos`}
-            className="flex items-baseline text-cifra-xl apaisado:[--tope-cifra:3.5rem]"
-            style={{ fontSize: `min(var(--tope-cifra, 5.25rem), ${amountSize}cqw)` }}
-          >
-            <span className="mr-1 text-[0.55em] tracking-normal text-paprika">$</span>
-            {shown.whole}
-            <span className="text-[0.5em] tracking-normal text-tinta-suave">.{shown.fraction}</span>
-          </p>
+          <CifraCaptura buffer={buffer} label="Abono" />
           <p className="inline-flex min-h-8 flex-wrap items-center justify-center gap-1 rounded-total bg-amarillo-tenue px-3 text-etiqueta text-tinta">
             {cents !== null && cents <= available ? (
               <>
@@ -95,7 +84,7 @@ export function PartialAmountSheet({ open, customer, onClose, onAmount }: Props)
         </div>
 
         <div className="pt-3 apaisado:col-start-2 apaisado:row-span-2 apaisado:row-start-1 apaisado:pt-0">
-          <TecladoMontos onKey={press} />
+          <TecladoMontos onKey={press} inCents={buffer.includes(".")} />
         </div>
 
         <div className="grid gap-2 pt-4 apaisado:col-start-1 apaisado:pt-2">
