@@ -5,8 +5,6 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from fiado.demo.seed import DemoSeed
-
 ZONE = ZoneInfo("America/Mexico_City")
 
 
@@ -23,7 +21,12 @@ def _moment(hour: int, minute: int, second: int = 0) -> int:
         (_moment(0, 0, 30), _moment(0, 0)),
     ],
 )
-def test_hace_una_hora_sin_salirse_de_hoy(now: int, expected: int) -> None:
+def test_hace_una_hora_sin_salirse_de_hoy(
+    monkeypatch: pytest.MonkeyPatch, now: int, expected: int
+) -> None:
+    monkeypatch.setenv("DEMO_MODE", "1")  # el paquete de demostración solo carga así
+    from fiado.demo.seed import DemoSeed
+
     seed = DemoSeed(at=lambda _: pytest.fail("no siembra"), clock=lambda: now, zone=ZONE)
 
     assert seed._earlier_today(now) == expected
