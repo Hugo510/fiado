@@ -25,7 +25,7 @@ function Account() {
 
   return (
     <>
-      <h1 className="pb-3 text-titular">Cuenta</h1>
+      <h1 className="pb-3 text-titular">Ajustes</h1>
 
       <div className="grid animate-rise gap-3">
         <section className="grid gap-1 rounded-radio border-(length:--borde-ancho) border-borde p-3">

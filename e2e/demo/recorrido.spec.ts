@@ -186,7 +186,7 @@ test("la dueña restablece la demostración; el empleado no puede", async ({ pag
   await page.getByRole("button", { name: /Anotar \$999\.00 de prueba a Beto/i }).click();
   await expect(page.getByText("5 de 6 clientes deben")).toBeVisible();
 
-  await page.getByRole("link", { name: "Cuenta" }).click();
+  await page.getByRole("link", { name: "Ajustes" }).click();
   await page.getByRole("button", { name: "Restablecer la demostración" }).click();
   const confirm = page.getByRole("dialog", { name: "¿Restablecer la demostración?" });
   await expect(confirm).toContainText("No se puede deshacer.");
@@ -201,8 +201,8 @@ test("la dueña restablece la demostración; el empleado no puede", async ({ pag
   const other = await browser.newContext();
   const employee = await other.newPage();
   await enter(employee, "empleado");
-  await employee.getByRole("link", { name: "Cuenta" }).click();
-  await expect(employee.getByRole("heading", { name: "Cuenta" })).toBeVisible();
+  await employee.getByRole("link", { name: "Ajustes" }).click();
+  await expect(employee.getByRole("heading", { name: "Ajustes", exact: true })).toBeVisible();
   await expect(employee.getByRole("button", { name: "Restablecer la demostración" })).toHaveCount(0);
   await other.close();
 });

@@ -220,7 +220,7 @@ test("la dueña apaga Mi cuenta para todo el negocio y cambia el abono mínimo",
 
   // El empleado no ve los ajustes del negocio.
   await mostrador.page.goto("/cuenta/");
-  await expect(mostrador.page.getByRole("heading", { name: "Cuenta" })).toBeVisible();
+  await expect(mostrador.page.getByRole("heading", { name: "Ajustes", exact: true })).toBeVisible();
   await expect(mostrador.page.getByText("Ajustes del negocio")).toHaveCount(0);
 
   await celular.close();

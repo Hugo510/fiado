@@ -1,6 +1,6 @@
 "use client";
 
-import { ChartColumn, ReceiptText, UserRound, UsersRound } from "lucide-react";
+import { ChartColumn, ReceiptText, Settings, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Logo } from "@/components/Logo";
@@ -11,7 +11,8 @@ const TABS = [
   { href: "/", label: "Clientes", icon: UsersRound, ownerOnly: false },
   { href: "/tablero/", label: "En la calle", icon: ChartColumn, ownerOnly: true },
   { href: "/corte/", label: "Corte", icon: ReceiptText, ownerOnly: true },
-  { href: "/cuenta/", label: "Cuenta", icon: UserRound, ownerOnly: false },
+  // «Cuenta» se queda para la del cliente: esta pestaña son los ajustes.
+  { href: "/cuenta/", label: "Ajustes", icon: Settings, ownerOnly: false },
 ] as const;
 
 interface Props {

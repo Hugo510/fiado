@@ -3,7 +3,7 @@
 import { CalendarDays, ChevronRight, Plus, Smartphone } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { Avatar } from "@/components/ui/Avatar";
 import { BotonPrincipal, BotonSecundario, CLASE_ENLACE, TRAZO } from "@/components/ui/botones";
@@ -36,6 +36,8 @@ interface CustomerDebts {
   readonly debts: Debt[];
   /** Sus cobros en curso: lo que apartan no puede entrar en otro cobro. */
   readonly pendingCharges: Charge[];
+  /** De esos cobros, los que ya recibieron un pago que está por revisar. */
+  readonly heldChargeIds?: readonly string[];
 }
 
 const CHANNEL_WAIT: Record<Charge["channel"], string> = {
@@ -47,14 +49,16 @@ const CHANNEL_WAIT: Record<Charge["channel"], string> = {
 /** Cuenta de un cliente: lo que debe, anotar un fiado y cobrar. */
 export function CustomerScreen() {
   const id = useSearchParams().get("id");
+  // La pantalla se titula con el nombre de pila: «Cuenta» ya nombra otras cosas.
+  const [firstName, setFirstName] = useState<string | null>(null);
   return (
-    <AppShell back="/" backLabel="Volver a la libreta" title="Cuenta">
-      {id ? <CustomerAccount id={id} /> : <LoadError error={new Error("Falta el cliente.")} onRetry={() => history.back()} />}
+    <AppShell back="/" backLabel="Volver a la libreta" title={firstName ?? "Cliente"}>
+      {id ? <CustomerAccount id={id} onName={setFirstName} /> : <LoadError error={new Error("Falta el cliente.")} onRetry={() => history.back()} />}
     </AppShell>
   );
 }
 
-function CustomerAccount({ id }: { id: string }) {
+function CustomerAccount({ id, onName }: { id: string; onName: (firstName: string) => void }) {
   const { api, isOwner } = useSession();
   const { revision } = useMostrador();
   const router = useRouter();
@@ -64,6 +68,10 @@ function CustomerAccount({ id }: { id: string }) {
     () => api<CustomerDebts>(`/api/customers/${encodeURIComponent(id)}/debts`),
     revision,
   );
+  const fullName = account.data?.customer.name;
+  useEffect(() => {
+    if (fullName) onName(fullName.split(" ")[0]);
+  }, [fullName, onName]);
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const [noting, setNoting] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -89,6 +97,7 @@ function CustomerAccount({ id }: { id: string }) {
     return <LoadError error={account.error} onRetry={() => void account.reload()} />;
   }
   const { customer, pendingCharges } = account.data;
+  const held = new Set(account.data.heldChargeIds ?? []);
   const available = customer.availableCents;
   const firstName = customer.name.split(" ")[0];
   // Si el cliente quitó la duda mientras la hoja estaba abierta, la hoja se cierra sola.
@@ -161,14 +170,25 @@ function CustomerAccount({ id }: { id: string }) {
             {pendingCharges.map((charge) => (
               <li key={charge.id}>
                 <Link
-                  href={`/cobro/?id=${encodeURIComponent(charge.id)}`}
+                  // El dinero ya llegó pero no cuadró: el caso lo resuelve el dueño en «Por revisar».
+                  href={
+                    held.has(charge.id) && isOwner
+                      ? "/excepciones/"
+                      : `/cobro/?id=${encodeURIComponent(charge.id)}`
+                  }
                   className={cx(CLASE_FILA, "flex-wrap pl-3")}
                 >
                   <span className="grid min-w-32 flex-1 justify-items-start gap-1">
                     <span className="text-nombre break-words">
                       {charge.kind === "PARTIAL" ? "Abono" : "Cobro de su cuenta"}
                     </span>
-                    <PastillaEstado tono="espera">{CHANNEL_WAIT[charge.channel]}</PastillaEstado>
+                    <PastillaEstado tono="espera">
+                      {held.has(charge.id)
+                        ? isOwner
+                          ? "Llegó un pago por revisar"
+                          : "Llegó un pago por revisar: avísale al dueño"
+                        : CHANNEL_WAIT[charge.channel]}
+                    </PastillaEstado>
                   </span>
                   <Money cents={charge.amountCents} />
                   <ChevronRight className="size-5 shrink-0 text-tinta" strokeWidth={TRAZO} aria-hidden />
