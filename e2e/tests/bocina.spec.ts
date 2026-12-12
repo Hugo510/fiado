@@ -97,7 +97,7 @@ test("la bocina dice cada pago una sola vez, en orden, y no lee los viejos al re
   await expect(page.getByRole("button", { name: "Activar la bocina" })).toHaveCount(0);
 
   // Un cambio de pantalla dentro de la aplicación no pierde la activación; recargar sí.
-  await page.getByRole("navigation", { name: "Secciones" }).getByRole("link", { name: "Cuenta" }).click();
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("link", { name: "Ajustes" }).click();
   const ajustes = page.getByRole("region", { name: "Bocina de cobros" });
   await expect(ajustes.getByText("Bocina encendida: cada pago suena aquí")).toBeVisible();
   await expect(page.getByText(/Si la bocina no lo dijo/)).toHaveCount(0);
@@ -182,7 +182,7 @@ test("sin voz en español suena la campanita, y un pago por revisar no se lee", 
   const page = await context.newPage();
   await signIn(page, "dueña");
   await page.getByRole("button", { name: "Activar la bocina" }).click();
-  await page.getByRole("navigation", { name: "Secciones" }).getByRole("link", { name: "Cuenta" }).click();
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("link", { name: "Ajustes" }).click();
   await expect(page.getByText("Este teléfono no tiene voz en español: sonará la campanita.")).toBeVisible();
   const before = (await tones(page)).length;
 
@@ -199,10 +199,16 @@ test("sin voz en español suena la campanita, y un pago por revisar no se lee", 
   expect(await said(page)).toEqual([]);
   await aviso.click();
   await expect(page.getByRole("heading", { name: "Por revisar" })).toBeVisible();
+  // El caso dice de cuánto era el cobro y lleva a la cuenta, donde el cobro ya no está «esperando».
+  await expect(page.getByText("el cobro era de $50.00")).toBeVisible();
+  await page.getByRole("link", { name: `Ver la cuenta de ${lupita.firstName}` }).click();
+  await expect(page.getByRole("heading", { name: lupita.firstName, exact: true })).toBeVisible();
+  await page.getByRole("link", { name: /Llegó un pago por revisar/ }).click();
+  await expect(page.getByRole("heading", { name: "Por revisar" })).toBeVisible();
 
   // En silencio no suena nada, y la pantalla lo dice.
   await page.getByRole("link", { name: "Volver al corte" }).click();
-  await page.getByRole("navigation", { name: "Secciones" }).getByRole("link", { name: "Cuenta" }).click();
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("link", { name: "Ajustes" }).click();
   const ajustes = page.getByRole("region", { name: "Bocina de cobros" });
   await ajustes.getByRole("button", { name: /Cuando llega un pago/ }).click();
   await page.getByRole("dialog", { name: "Cuando llega un pago" }).getByRole("radio", { name: "Silencio" }).click();

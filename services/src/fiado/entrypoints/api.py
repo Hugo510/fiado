@@ -169,7 +169,9 @@ def customer_debts(customer_id: str) -> Response:
     if expired:
         logger.info("charges_expired", extra={"count": expired})
     account = bootstrap.customers().debts_of(actor, customer_id)
-    account = replace(account, pending_charges=bootstrap.charges().pending_of(customer_id))
+    pending = bootstrap.charges().pending_of(customer_id)
+    held = bootstrap.exceptions().held_charge_ids([each.id for each in pending])
+    account = replace(account, pending_charges=pending, held_charge_ids=held)
     return _json(presenters.customer_debts(account, actor))
 
 

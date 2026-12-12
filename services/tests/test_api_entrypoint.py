@@ -143,6 +143,8 @@ def test_bandeja_de_excepciones_solo_del_dueno_y_resolver_con_nota(
         "transactionId": "01TXFICTICIA00000000000001",
         "chargeId": None,
         "customerName": None,
+        "customerId": None,
+        "expectedCents": None,
         "resolvedAt": None,
         "resolutionNote": None,
     }

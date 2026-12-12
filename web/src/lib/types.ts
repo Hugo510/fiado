@@ -407,6 +407,9 @@ export interface ExceptionCase {
   readonly transactionId: string | null;
   readonly chargeId: string | null;
   readonly customerName: string | null;
+  /** Del cobro al que apuntaba el pago: de quién era y de cuánto. Una API anterior no los manda. */
+  readonly customerId?: string | null;
+  readonly expectedCents?: number | null;
   readonly resolvedAt: number | null;
   readonly resolutionNote: string | null;
 }

@@ -20,6 +20,8 @@ class CustomerDebts:
     debts: Sequence[Debt]
     pending_charges: Sequence[Charge] = ()
     """Sus cobros en curso. Los agrega quien arma la respuesta."""
+    held_charge_ids: frozenset[str] = frozenset()
+    """De esos cobros, los que ya recibieron un pago que está por revisar."""
 
 
 class Customers:

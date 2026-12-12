@@ -11,6 +11,7 @@ import pytest
 
 from fiado.application.charges import Charges, ChargeSettings
 from fiado.application.customers import Customers
+from fiado.application.exceptions import Exceptions
 from fiado.application.ports import PaymentSource, PushCharge, QrCharge, SettlementConflict
 from fiado.application.record_payments import RecordPeyPayments
 from fiado.domain.charges import Allocation, ChargeStatus
@@ -275,6 +276,29 @@ def test_cobro_vencido_con_monto_distinto_es_amount_mismatch(shop: Shop) -> None
 
     [case] = shop.ledger.list_exceptions()
     assert case.reason == "AMOUNT_MISMATCH" and shop.state(customer) == (20_000, 0)
+
+
+def test_el_caso_dice_de_cuanto_era_el_cobro_y_la_cuenta_sabe_que_ya_llego_un_pago(
+    shop: Shop,
+) -> None:
+    customer, _ = shop.customer(8_000, 12_000)
+    charge = shop.partial(customer, 5_000)
+    other = shop.partial(customer, 3_000)
+    exceptions = Exceptions(ledger=shop.ledger, clock=lambda: shop.now)
+    assert exceptions.held_charge_ids([charge.id, other.id]) == frozenset()
+
+    shop.pay(charge, "01TXDISTINTAFICTICIA00002", amount=5_100)
+
+    [view] = exceptions.tray(OWNER).open
+    assert (view.record.amount_cents, view.expected_cents) == (5_100, 5_000)
+    assert (view.customer_id, view.customer_name) == (customer.id, customer.name)
+    # El cobro sigue pendiente, pero ya no está «esperando»: llegó un pago por revisar.
+    assert shop.ledger.get_charge(charge.id).status is ChargeStatus.PENDING
+    assert exceptions.held_charge_ids([charge.id, other.id]) == {charge.id}
+    assert exceptions.held_charge_ids([]) == frozenset()
+
+    exceptions.resolve(OWNER, view.record.id, note="Le devolví un peso en efectivo")
+    assert exceptions.held_charge_ids([charge.id, other.id]) == frozenset()
 
 
 def test_el_comprobante_se_encuentra_por_folio_por_cliente_y_por_dia(shop: Shop) -> None:

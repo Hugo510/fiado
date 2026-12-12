@@ -162,6 +162,7 @@ def customer_debts(item: CustomerDebts, actor: Actor) -> dict[str, Any]:
         "customer": customer(item.customer, actor),
         "debts": [debt(each) for each in item.debts],
         "pendingCharges": [charge(each) for each in item.pending_charges],
+        "heldChargeIds": sorted(item.held_charge_ids),
     }
 
 
@@ -416,6 +417,8 @@ def exception(item: ExceptionView) -> dict[str, Any]:
         "transactionId": record.transaction_id,
         "chargeId": record.charge_id,
         "customerName": item.customer_name,
+        "customerId": item.customer_id,
+        "expectedCents": item.expected_cents,
         "resolvedAt": record.resolved_at,
         "resolutionNote": record.resolution_note,
     }

@@ -15,11 +15,18 @@ NOTE_MIN_LENGTH = 3
 NOTE_MAX_LENGTH = 280
 
 
+_ChargeFacts = tuple[str | None, str | None, int | None]
+"""Del cobro de un caso: nombre e id de su cliente, y de cuánto era."""
+
+
 @dataclass(frozen=True, slots=True)
 class ExceptionView:
     record: ExceptionRecord
     customer_name: str | None = None
     """De quién era el cobro al que apuntaba el pago, si se sabe."""
+    customer_id: str | None = None
+    expected_cents: int | None = None
+    """De cuánto era ese cobro: junto al monto recibido dice qué no cuadró."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,8 +45,8 @@ class Exceptions:
     def tray(self, actor: Actor) -> ExceptionTray:
         actor.require_owner()
         records = self._ledger.list_exceptions()
-        names: dict[str, str | None] = {}
-        views = [self._view(record, names) for record in records]
+        charges: dict[str, _ChargeFacts] = {}
+        views = [self._view(record, charges) for record in records]
         return ExceptionTray(
             open=[view for view in views if view.record.is_open],
             resolved=sorted(
@@ -67,12 +74,32 @@ class Exceptions:
         resolved = self._ledger.get_exception(record.id) or record
         return self._view(resolved, {})
 
-    def _view(self, record: ExceptionRecord, names: dict[str, str | None]) -> ExceptionView:
+    def held_charge_ids(self, charge_ids: Sequence[str]) -> frozenset[str]:
+        """De estos cobros, los que ya recibieron un pago que sigue por revisar.
+
+        No dice nada del caso: solo deja avisar, en la cuenta del cliente, que
+        el cobro ya no está esperando. Sin cobros no lee nada.
+        """
+        wanted = set(charge_ids)
+        if not wanted:
+            return frozenset()
+        return frozenset(
+            record.charge_id
+            for record in self._ledger.list_exceptions()
+            if record.is_open and record.charge_id in wanted
+        )
+
+    def _view(self, record: ExceptionRecord, charges: dict[str, _ChargeFacts]) -> ExceptionView:
         charge_id = record.charge_id
         if not charge_id:
             return ExceptionView(record)
-        if charge_id not in names:
+        if charge_id not in charges:
             charge = self._ledger.get_charge(charge_id)
             customer = self._ledger.get_customer(charge.customer_id) if charge else None
-            names[charge_id] = customer.name if customer else None
-        return ExceptionView(record, names[charge_id])
+            charges[charge_id] = (
+                customer.name if customer else None,
+                customer.id if customer else None,
+                charge.amount_cents if charge else None,
+            )
+        name, customer_id, expected = charges[charge_id]
+        return ExceptionView(record, name, customer_id, expected)

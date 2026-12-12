@@ -1,14 +1,16 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { BotonSecundario } from "@/components/ui/botones";
+import { BotonSecundario, CLASE_ENLACE } from "@/components/ui/botones";
 import { EmptyState, ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
 import { Money } from "@/components/ui/Money";
 import { PastillaEstado } from "@/components/ui/PastillaEstado";
 import { useToast } from "@/components/ui/Toasts";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
+import { formatCents } from "@/lib/money";
 import { relativeDay } from "@/lib/time";
 import type { ExceptionCase, ExceptionTray } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
@@ -74,6 +76,14 @@ function Tray() {
                   className="grid gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3"
                 >
                   <CaseSummary item={item} />
+                  {item.customerId && item.customerName && (
+                    <Link
+                      href={`/cliente/?id=${encodeURIComponent(item.customerId)}`}
+                      className={`${CLASE_ENLACE} justify-self-start`}
+                    >
+                      Ver la cuenta de {item.customerName.split(" ")[0]}
+                    </Link>
+                  )}
                   {item.reason === "SETTLEMENT_CONFLICT" && (
                     <>
                       <BotonSecundario
@@ -154,6 +164,14 @@ export function CaseSummary({ item }: { item: ExceptionCase }) {
           )}
         </span>
       </div>
+      {/* Los dos montos juntos: qué llegó y de cuánto era el cobro. */}
+      {item.amountCents !== null &&
+        typeof item.expectedCents === "number" &&
+        item.expectedCents !== item.amountCents && (
+          <p className="text-etiqueta">
+            Pagó {formatCents(item.amountCents)}; el cobro era de {formatCents(item.expectedCents)}.
+          </p>
+        )}
       <p className="text-nota">{text.explanation}</p>
     </div>
   );
