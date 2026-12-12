@@ -93,6 +93,11 @@ def _error(status: int, code: str, message: str) -> Response:
 # --- Errores -----------------------------------------------------------------------
 
 
+def _charge_body(charge: dict[str, Any]) -> dict[str, Any]:
+    """Un cobro con la hora del servidor: la cuenta regresiva no depende del reloj del teléfono."""
+    return {"charge": charge, "serverTime": bootstrap.now()}
+
+
 @app.exception_handler(DomainError)
 def _domain_error(error: DomainError) -> Response:
     status = next((s for kind, s in _STATUS_BY_ERROR.items() if isinstance(error, kind)), 400)
@@ -261,19 +266,19 @@ def create_charge() -> Response:
             "by": actor.user_id,
         },
     )
-    return _json({"charge": presenters.charge(charge)}, 201)
+    return _json(_charge_body(presenters.charge(charge)), 201)
 
 
 @app.get("/api/charges/<charge_id>")
 def get_charge(charge_id: str) -> Response:
     current_actor()
-    return _json({"charge": presenters.charge(bootstrap.charges().get(charge_id))})
+    return _json(_charge_body(presenters.charge(bootstrap.charges().get(charge_id))))
 
 
 @app.post("/api/charges/<charge_id>/verify")
 def verify_charge(charge_id: str) -> Response:
     current_actor()
-    return _json({"charge": presenters.charge(bootstrap.charges().verify(charge_id))})
+    return _json(_charge_body(presenters.charge(bootstrap.charges().verify(charge_id))))
 
 
 @app.post("/api/charges/<charge_id>/cancel")
@@ -281,7 +286,7 @@ def cancel_charge(charge_id: str) -> Response:
     actor = current_actor()
     charge = bootstrap.charges().cancel(charge_id)
     logger.info("charge_cancelled", extra={"charge_id": charge.id, "by": actor.user_id})
-    return _json({"charge": presenters.charge(charge)})
+    return _json(_charge_body(presenters.charge(charge)))
 
 
 @app.get("/api/customers/<customer_id>/receipts")
@@ -378,7 +383,7 @@ def push_payday(customer_id: str) -> Response:
     actor = current_actor()
     charge = bootstrap.paydays().push_now(actor, customer_id)
     logger.info("payday_push_now", extra={"charge_id": charge.id, "by": actor.user_id})
-    return _json({"charge": presenters.charge(charge)}, 201)
+    return _json(_charge_body(presenters.charge(charge)), 201)
 
 
 @app.get("/api/paydays/today")

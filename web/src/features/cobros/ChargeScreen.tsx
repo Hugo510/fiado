@@ -21,7 +21,7 @@ import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { completeTourStep } from "@/lib/demo";
 import { formatCents } from "@/lib/money";
-import { countdown } from "@/lib/time";
+import { countdown, serverNow, syncClock } from "@/lib/time";
 import type { Charge, Customer } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 import { QrCode } from "./QrCode";
@@ -54,14 +54,18 @@ export function ChargeScreen() {
   );
 }
 
+/**
+ * La hora del servidor, releída cada segundo. Se lee al pintar y no se guarda:
+ * así el primer contador ya sale con el reloj recién sincronizado.
+ */
 function useNow(active: boolean): number {
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const [, setTick] = useState(0);
   useEffect(() => {
     if (!active) return;
-    const timer = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    const timer = window.setInterval(() => setTick((tick) => tick + 1), 1000);
     return () => window.clearInterval(timer);
   }, [active]);
-  return now;
+  return serverNow();
 }
 
 function ChargeView({
@@ -78,7 +82,10 @@ function ChargeView({
   const path = `/api/charges/${encodeURIComponent(id)}`;
   const charge = useResource(
     `charge:${id}`,
-    () => api<{ charge: Charge }>(path).then((body) => body.charge),
+    () => api<{ charge: Charge; serverTime?: number }>(path).then((body) => {
+      syncClock(body.serverTime);
+      return body.charge;
+    }),
     revision,
   );
   const [verifying, setVerifying] = useState(false);
@@ -178,7 +185,7 @@ function ChargeView({
       ? data.channel === "LINK" && remaining > 3600
         ? `${Math.floor(remaining / 3600)} h`
         : countdown(remaining)
-      : "Venciendo…";
+      : null;
   const store = me?.store.name;
 
   return (
@@ -225,7 +232,9 @@ function ChargeView({
       </TarjetaCodigo>
 
       <div className="flex flex-1 flex-col gap-5">
-        <AvisoEspera contador={left}>Esperando el pago</AvisoEspera>
+        <AvisoEspera contador={left ?? "Venciendo…"} etiqueta={left ? "Vence en" : undefined}>
+          Esperando el pago
+        </AvisoEspera>
 
         <span className="flex-1 apaisado:hidden" aria-hidden />
 

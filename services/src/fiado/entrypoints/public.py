@@ -50,6 +50,11 @@ def _json(payload: dict[str, Any], status: int = 200, **headers: str) -> Respons
     )
 
 
+def _charge_body(charge: dict[str, Any]) -> dict[str, Any]:
+    """Un cobro con la hora del servidor: la cuenta regresiva no depende del reloj del teléfono."""
+    return {"charge": charge, "serverTime": bootstrap.now()}
+
+
 @app.exception_handler(TooManyRequests)
 def _rate_limited(error: TooManyRequests) -> Response:
     logger.warning("public_rate_limited", extra={"route": app.current_event.route_key})
@@ -155,13 +160,13 @@ def create_charge() -> Response:
             "kind": found.charge.kind.value,
         },
     )
-    return _json({"charge": presenters.own_charge(found)}, 201)
+    return _json(_charge_body(presenters.own_charge(found)), 201)
 
 
 @app.get("/public/charges/<charge_id>")
 def get_charge(charge_id: str) -> Response:
     found = bootstrap.public_access().charge(_token(), charge_id)
-    return _json({"charge": presenters.own_charge(found)})
+    return _json(_charge_body(presenters.own_charge(found)))
 
 
 @app.post("/public/charges/<charge_id>/verify")
@@ -171,14 +176,14 @@ def verify_charge(charge_id: str) -> Response:
         "public_charge_verified",
         extra={"charge_id": found.charge.id, "status": found.charge.status.value},
     )
-    return _json({"charge": presenters.own_charge(found)})
+    return _json(_charge_body(presenters.own_charge(found)))
 
 
 @app.post("/public/charges/<charge_id>/cancel")
 def cancel_charge(charge_id: str) -> Response:
     found = bootstrap.public_access().cancel_charge(_token(), charge_id)
     logger.info("public_charge_cancelled", extra={"charge_id": found.charge.id})
-    return _json({"charge": presenters.own_charge(found)})
+    return _json(_charge_body(presenters.own_charge(found)))
 
 
 @app.post("/public/debts/<debt_id>/dispute")
