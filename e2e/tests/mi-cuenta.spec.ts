@@ -136,9 +136,9 @@ test("anular el enlace deja al cliente sin acceso al instante y el nuevo sí abr
 
   // El tendero anula el enlace desde la misma hoja.
   const sheet = mostrador.page.getByRole("dialog", { name: /La cuenta de .* en su celular/ });
-  await sheet.getByRole("button", { name: "Anular este enlace" }).click();
-  await sheet.getByRole("button", { name: "Sí, anular y crear otro" }).click();
-  await expect(mostrador.page.getByText("Enlace anulado. Este es el nuevo.")).toBeVisible();
+  await sheet.getByRole("button", { name: "Cambiar por un enlace nuevo" }).click();
+  await sheet.getByRole("button", { name: "Sí, cambiarlo por uno nuevo" }).click();
+  await expect(mostrador.page.getByText("Enlace cambiado. Este es el nuevo.")).toBeVisible();
   const nuevo = await copyLink(mostrador.page);
   expect(nuevo).not.toBe(viejo);
 
@@ -152,11 +152,11 @@ test("anular el enlace deja al cliente sin acceso al instante y el nuevo sí abr
   await expect(cliente.getByRole("heading", { name: `Hola, ${lupita.firstName}` })).toBeVisible();
 
   // Desactivarlo también lo cierra; al activarlo vuelve el mismo enlace.
-  await sheet.getByRole("button", { name: "Desactivar el enlace" }).click();
-  await expect(sheet.getByText(/está desactivado/)).toBeVisible();
+  await sheet.getByRole("button", { name: "Apagar su cuenta en el celular" }).click();
+  await expect(sheet.getByText(/está apagada/)).toBeVisible();
   await cliente.reload();
   await expect(cliente.getByRole("heading", { name: "Este enlace no sirve" })).toBeVisible();
-  await sheet.getByRole("button", { name: "Activar el enlace" }).click();
+  await sheet.getByRole("button", { name: "Encender su cuenta en el celular" }).click();
   await expect(sheet.getByRole("img", { name: /Código de la cuenta de/ })).toBeVisible();
   await cliente.reload();
   await expect(cliente.getByRole("heading", { name: `Hola, ${lupita.firstName}` })).toBeVisible();

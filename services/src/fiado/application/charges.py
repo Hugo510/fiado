@@ -103,7 +103,7 @@ class Charges:
             "https://"
         ):
             raise Conflict(
-                "El link de pago todavía no está disponible en esta instalación.",
+                "Por ahora no se pueden crear links de pago. Cobra con código o al celular.",
                 "CHANNEL_UNAVAILABLE",
             )
         if charge_channel is Channel.LINK and not self._settings.payment_link_enabled():

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { OfflineError } from "@/lib/api";
+import { ApiError, OfflineError } from "@/lib/api";
+import { goBack } from "@/lib/back";
 import { BotonSecundario } from "./botones";
 
 /** Mensaje apto para mostrarse a partir de cualquier error. */
@@ -24,6 +25,8 @@ export function ErrorNote({ error }: { error: unknown }) {
 /** Pantalla o sección que no pudo cargar, con la forma de reintentar. */
 export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const offline = error instanceof OfflineError;
+  // Lo que no existe no va a aparecer por reintentar: se ofrece volver.
+  const missing = error instanceof ApiError && error.status === 404;
   return (
     <div className="grid animate-fade gap-3 py-5">
       <p className="text-subtitulo">{offline ? "Sin conexión" : "No pudimos cargar esto"}</p>
@@ -31,7 +34,11 @@ export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => v
         {/* El título ya dice que no hay conexión: abajo va solo qué hacer. */}
         {offline ? "Vuelve a intentarlo cuando tengas internet." : errorMessage(error)}
       </p>
-      <BotonSecundario onClick={onRetry}>Reintentar</BotonSecundario>
+      {missing ? (
+        <BotonSecundario onClick={() => goBack("/")}>Volver</BotonSecundario>
+      ) : (
+        <BotonSecundario onClick={onRetry}>Reintentar</BotonSecundario>
+      )}
     </div>
   );
 }
@@ -47,10 +54,12 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
 
 export function ListSkeleton({ rows = 5 }: { rows?: number }) {
   return (
-    <div className="grid animate-pulse gap-2" aria-hidden>
+    <div role="status" className="grid animate-pulse gap-2">
+      <span className="sr-only">Cargando…</span>
       {Array.from({ length: rows }, (_, index) => (
         <div
           key={index}
+          aria-hidden
           className="h-fila rounded-radio border-(length:--borde-ancho) border-borde bg-fondo-hundido"
         />
       ))}

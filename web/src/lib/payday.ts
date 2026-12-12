@@ -12,13 +12,13 @@ export interface PaydayChoice {
 export type TodayStatus = "NO_AUTO" | "SCHEDULED" | "SENT" | "PAID" | "NOT_PAID" | "FAILED";
 
 export const WEEKDAYS: ReadonlyArray<readonly [number, string, string]> = [
-  [1, "L", "lunes"],
-  [2, "M", "martes"],
-  [3, "X", "miércoles"],
-  [4, "J", "jueves"],
-  [5, "V", "viernes"],
-  [6, "S", "sábado"],
-  [7, "D", "domingo"],
+  [1, "Lu", "lunes"],
+  [2, "Ma", "martes"],
+  [3, "Mi", "miércoles"],
+  [4, "Ju", "jueves"],
+  [5, "Vi", "viernes"],
+  [6, "Sá", "sábado"],
+  [7, "Do", "domingo"],
 ];
 
 /** Horas en que puede salir el cobro automático: fuera del horario de silencio. */

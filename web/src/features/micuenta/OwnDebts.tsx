@@ -167,7 +167,7 @@ export function OwnDebts({ token, debts, disputedCents, onChanged, onInvalidLink
                       onClick={() => setAsking(null)}
                       className={`${CLASE_ENLACE} justify-self-start`}
                     >
-                      Mejor no
+                      No, regresar
                     </button>
                   </div>
                 )}

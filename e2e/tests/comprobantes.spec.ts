@@ -120,3 +120,41 @@ test("un pago que llega después de cancelar el cobro baja la deuda y queda fuer
   await mostrador.context.close();
   await oficina.context.close();
 });
+
+test("el aviso de mostrador no tapa el comprobante del pago que se acaba de cobrar", async ({
+  browser,
+}) => {
+  const lupita = await seedCustomer([["Abarrotes", 15_000]]);
+  const { context, page } = await device(browser, "dueña");
+  // El aviso dice «Lupita Ficticia pagó $150.00»; la pantalla del cobro, «ya pagó».
+  const aviso = page.getByText(new RegExp(`${lupita.name} pagó`));
+
+  await openCustomer(page, lupita);
+  await page.getByRole("button", { name: /Cobrar todo/ }).click();
+  await page.getByRole("button", { name: /con código/ }).click();
+  await expect(page.getByRole("img", { name: /Código QR/ })).toBeVisible();
+  // El aviso llega con las novedades del mostrador y dura unos segundos: se
+  // espera a que este dispositivo lo reciba antes de cambiar de pantalla.
+  const chargeId = chargeIdOf(page);
+  const noticed = page.waitForResponse(
+    async (response) =>
+      response.url().includes("/api/events") && (await response.text()).includes(chargeId),
+  );
+  payWithSimulator(chargeId);
+  await noticed;
+  await expect(page.getByRole("heading", { name: "Pagado" })).toBeVisible();
+  await expect(aviso).toHaveCount(0);
+
+  // Del cobro a su comprobante: la pantalla ya dice que se pagó, el aviso sobra.
+  // La falla salía con el aviso ya recibido y en pantalla desde hace un momento.
+  await page.waitForTimeout(3_000);
+  await page.getByRole("link", { name: "Ver el comprobante" }).click();
+  await expect(page.getByRole("article", { name: /Comprobante F-/ })).toBeVisible();
+  await page.waitForTimeout(1_000);
+  await expect(aviso).toHaveCount(0);
+
+  // Mientras dura, en cualquier otra pantalla sí sale.
+  await page.getByRole("link", { name: /Ver la cuenta de/ }).click();
+  await expect(aviso).toBeVisible({ timeout: 2_000 });
+  await context.close();
+});

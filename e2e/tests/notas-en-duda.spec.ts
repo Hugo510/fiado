@@ -45,7 +45,7 @@ test("el cliente no reconoce una nota, la tienda recibe el aviso y decide que s√
 
   // El cliente pregunta primero y puede arrepentirse sin que pase nada.
   await cliente.getByRole("button", { name: "No la reconozco: nota Pan y leche" }).click();
-  await cliente.getByRole("button", { name: "Mejor no" }).click();
+  await cliente.getByRole("button", { name: "No, regresar" }).click();
   expect((await account(lupita.id)).customer.availableCents).toBe(13_500);
 
   await dispute(cliente, "Pan y leche", "No fui yo");

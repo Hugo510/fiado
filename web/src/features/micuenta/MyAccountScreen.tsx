@@ -272,7 +272,7 @@ function Account({ token }: { token: string }) {
       />
 
       <footer className="grid gap-1 text-nota text-tinta-suave">
-        <p>Solo quien tiene tu enlace ve esta página. Si lo compartiste por error, pide en la tienda que lo anulen.</p>
+        <p>Solo quien tiene tu enlace ve esta página. Si lo compartiste por error, pide en la tienda que te lo cambien por uno nuevo.</p>
         <p>
           <Link href="/privacidad/" className={CLASE_ENLACE}>
             Aviso de privacidad

@@ -19,7 +19,7 @@ interface Props {
 
 /**
  * «Compartir su cuenta»: el código para que el cliente lo escanee en el
- * mostrador y el enlace para mandárselo. También se anula o se desactiva aquí.
+ * mostrador y el enlace para mandárselo. Aquí también se cambia por uno nuevo o se apaga.
  */
 export function ShareAccountSheet({ open, customer, onClose }: Props) {
   const firstName = customer.name.split(" ")[0];
@@ -66,11 +66,11 @@ function ShareAccount({ customer, firstName }: { customer: Customer; firstName: 
   };
   const rotate = async () => {
     const done = await run("rotate", () => api(`${path}/rotate`, { method: "POST", body: {} }));
-    if (done) toast("Enlace anulado. Este es el nuevo.");
+    if (done) toast("Enlace cambiado. Este es el nuevo.");
   };
   const setEnabled = async (enabled: boolean) => {
     const done = await run("state", () => api(path, { method: "PUT", body: { enabled } }));
-    if (done) toast(enabled ? "Enlace activado" : "Enlace desactivado");
+    if (done) toast(enabled ? "Su cuenta en el celular quedó encendida" : "Su cuenta en el celular quedó apagada");
   };
 
   return (
@@ -91,7 +91,7 @@ function ShareAccount({ customer, firstName }: { customer: Customer; firstName: 
         />
       ) : (
         <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
-          El enlace de {firstName} está desactivado: no abre su cuenta hasta que lo actives.
+          La cuenta de {firstName} en su celular está apagada: su enlace no abre hasta que la enciendas.
         </p>
       )}
       {link.enabled && me?.store.demo && (
@@ -113,31 +113,43 @@ function ShareAccount({ customer, firstName }: { customer: Customer; firstName: 
 
       {confirming ? (
         <div className="grid gap-2 rounded-radio border-(length:--borde-ancho) border-borde p-3">
-          <p className="text-nombre">¿Anular el enlace de {firstName}?</p>
+          <p className="text-nombre">¿Cambiar el enlace de {firstName}?</p>
           <p className="text-nota text-tinta-suave">
             El enlace que ya tiene dejará de servir en este momento. Tendrás que compartirle el
             nuevo.
           </p>
           <BotonSecundario busy={busy === "rotate"} onClick={() => void rotate()}>
-            Sí, anular y crear otro
+            Sí, cambiarlo por uno nuevo
           </BotonSecundario>
           <button type="button" className={CLASE_ENLACE} onClick={() => setConfirming(false)}>
-            No anular
+            No cambiarlo
           </button>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-x-5">
-          <button type="button" className={CLASE_ENLACE} onClick={() => setConfirming(true)}>
-            Anular este enlace
-          </button>
-          <button
-            type="button"
-            className={CLASE_ENLACE}
-            disabled={busy === "state"}
-            onClick={() => void setEnabled(!link.enabled)}
-          >
-            {link.enabled ? "Desactivar el enlace" : "Activar el enlace"}
-          </button>
+        <div className="grid gap-3">
+          <div className="grid justify-items-start">
+            <button type="button" className={CLASE_ENLACE} onClick={() => setConfirming(true)}>
+              Cambiar por un enlace nuevo
+            </button>
+            <p className="text-nota text-tinta-suave">
+              Si lo compartió o lo perdió: el que ya tiene deja de servir.
+            </p>
+          </div>
+          <div className="grid justify-items-start">
+            <button
+              type="button"
+              className={CLASE_ENLACE}
+              disabled={busy === "state"}
+              onClick={() => void setEnabled(!link.enabled)}
+            >
+              {link.enabled ? "Apagar su cuenta en el celular" : "Encender su cuenta en el celular"}
+            </button>
+            <p className="text-nota text-tinta-suave">
+              {link.enabled
+                ? "Su enlace deja de abrir hasta que la enciendas otra vez."
+                : "Su enlace vuelve a abrir su cuenta."}
+            </p>
+          </div>
         </div>
       )}
     </div>

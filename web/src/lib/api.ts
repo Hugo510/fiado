@@ -1,5 +1,6 @@
 import { loadConfig } from "./config";
 import { isOnline } from "./online";
+import { serverMessage } from "./serverMessage";
 
 /** No hay conexión. Fiado no guarda fiados ni cobros para enviarlos después. */
 export class OfflineError extends Error {
@@ -62,7 +63,7 @@ export async function apiFetch<T>(path: string, request: ApiRequest = {}): Promi
     throw new ApiError(
       response.status,
       error.code ?? error.status ?? "ERROR",
-      error.message ?? "La operación no se pudo completar.",
+      serverMessage(response.status, error),
       (data ?? {}) as Record<string, unknown>,
     );
   }

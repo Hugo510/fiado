@@ -133,10 +133,14 @@ function Editor({
               key={number}
               selected={weekday === number}
               onClick={() => setWeekday(number)}
-              aria-label={name}
-              className="min-w-10 flex-1 px-0"
+              className="min-w-10 flex-1 px-0!"
             >
-              <span aria-hidden>{letter}</span>
+              {/* Se ve «Lu» y se lee «Lunes». El resto va en línea y sin tamaño
+                  para que el nombre sea una sola palabra. */}
+              <span>
+                {letter}
+                <span className="text-[0px]">{name.slice(letter.length)}</span>
+              </span>
             </Filtro>
           ))}
         </div>

@@ -254,7 +254,7 @@ function TodayActions({
     run("share", async () => {
       const { link } = await api<{ link: AccountLink }>(`${path}/link`);
       if (!link.enabled || !link.publicAccountEnabled) {
-        throw new Error(`El enlace de ${first} está desactivado. Actívalo desde su cuenta.`);
+        throw new Error(`La cuenta de ${first} en su celular está apagada. Enciéndela desde su cuenta.`);
       }
       const url = accountUrl(window.location.origin, link.token);
       const text =
