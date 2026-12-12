@@ -12,7 +12,8 @@ interface Props {
 
 /**
  * El bloque paprika de la Libreta y de Mi cuenta. Las formas de fondo son decoración de la
- * marca y quedan recortadas por la tarjeta.
+ * marca y quedan recortadas por la tarjeta. El sol va en la esquina, arriba del renglón
+ * de la cifra: los centavos blancos no se leen sobre el amarillo.
  */
 export function TarjetaPorCobrar({ etiqueta, children, resumen, nombre }: Props) {
   return (
@@ -20,7 +21,7 @@ export function TarjetaPorCobrar({ etiqueta, children, resumen, nombre }: Props)
       aria-label={nombre ?? etiqueta}
       className="relative overflow-hidden rounded-radio-lg bg-paprika px-5 pt-4 pb-5 text-sobre-paprika relieve relieve-lg relieve-paprika"
     >
-      <svg viewBox="0 0 170 170" aria-hidden className="absolute -top-10 -right-8 size-44">
+      <svg viewBox="0 0 170 170" aria-hidden className="absolute -top-14 -right-10 size-36">
         <circle cx="85" cy="85" r="85" className="fill-paprika-claro" />
         <circle cx="85" cy="85" r="46" className="fill-amarillo" />
       </svg>

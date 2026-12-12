@@ -144,7 +144,7 @@ function Account({ token }: { token: string }) {
                 : "Estás al corriente"
           }
         >
-          <Money size="grande" cents={customer.balanceCents} />
+          <Money ajustar size="grande" cents={customer.balanceCents} />
         </TarjetaPorCobrar>
       </div>
       <p className="text-nota text-tinta-suave">

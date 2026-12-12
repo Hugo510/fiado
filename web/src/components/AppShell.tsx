@@ -19,7 +19,10 @@ interface AppShellProps {
   readonly back?: string;
   /** A dónde vuelve, dicho con palabras: «Volver a la libreta». */
   readonly backLabel?: string;
-  /** Botón flotante de la pantalla: queda sobre la lista, abajo a la derecha. */
+  /**
+   * La acción de la pantalla. En vertical es una barra fija a todo el ancho sobre
+   * las pestañas; con menú lateral flota abajo a la derecha.
+   */
   readonly floating?: ReactNode;
   /** La pantalla reparte su contenido en dos columnas en escritorio. */
   readonly wide?: boolean;
@@ -80,11 +83,15 @@ export function AppShell({
         ) : (
           <>
             <Logo className="h-7 shrink-0" />
-            {me?.store.name && (
-              <p className="inline-flex min-h-8 min-w-0 items-center rounded-total border-(length:--borde-ancho) border-borde px-3 text-nota font-extrabold text-tinta-suave">
-                <span className="truncate">{me.store.name}</span>
-              </p>
-            )}
+            <div className="flex min-w-0 items-center gap-2">
+              {me?.store.name && (
+                <p className="inline-flex min-h-8 min-w-0 items-center rounded-total border-(length:--borde-ancho) border-borde px-3 text-nota font-extrabold text-tinta-suave">
+                  <span className="truncate">{me.store.name}</span>
+                </p>
+              )}
+              {/* El navegador pide un toque antes de dejar sonar: aquí se pide sin empujar la lista. */}
+              <ActivarBocina compacto />
+            </div>
           </>
         )}
       </header>
@@ -96,15 +103,22 @@ export function AppShell({
           back ? "pb-5" : floating ? "pb-44 lateral:pb-28" : "pb-28 lateral:pb-5",
         )}
       >
-        {/* El navegador pide un toque antes de dejar sonar: en las pantallas principales se pide aquí. */}
-        {!back && <ActivarBocina className="mb-3" />}
+        {/* En escritorio no hay cabecera: la bocina se pide arriba del contenido. */}
+        {!back && (
+          <div className="hidden escritorio:block">
+            <ActivarBocina className="mb-3" />
+          </div>
+        )}
         {children}
       </main>
 
       {floating && !back && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--alto-barra)+env(safe-area-inset-bottom)+var(--espacio-5))] z-30 lateral:bottom-5 lateral:left-(--ancho-lateral) apaisado:right-[env(safe-area-inset-right)]">
+        <div
+          data-barra-accion
+          className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--alto-barra)+env(safe-area-inset-bottom))] z-30 border-t-(length:--borde-ancho) border-borde bg-fondo py-2 lateral:bottom-5 lateral:left-(--ancho-lateral) lateral:border-t-0 lateral:bg-transparent lateral:py-0 apaisado:right-[env(safe-area-inset-right)]"
+        >
           <div className={cx(ancho, "flex justify-end px-5")}>
-            <div className="pointer-events-auto">{floating}</div>
+            <div className="pointer-events-auto w-full lateral:w-auto">{floating}</div>
           </div>
         </div>
       )}

@@ -232,9 +232,9 @@ export function MostradorProvider({ children }: { children: ReactNode }) {
         className={cx(
           // Abajo, sobre la barra de pestañas: nunca tapa el encabezado ni el total.
           "pointer-events-none fixed inset-x-0 z-50 grid justify-items-center gap-2 px-5",
-          "lateral:left-(--ancho-lateral) lateral:bottom-5",
+          "lateral:left-(--ancho-lateral) lateral:bottom-[calc(var(--espacio-5)+var(--alto-accion))]",
           withTabs
-            ? "bottom-[calc(var(--alto-barra)+env(safe-area-inset-bottom)+var(--espacio-3))]"
+            ? "bottom-[calc(var(--alto-barra)+var(--alto-accion)+env(safe-area-inset-bottom)+var(--espacio-3))]"
             : "bottom-[calc(env(safe-area-inset-bottom)+var(--espacio-5))]",
         )}
       >

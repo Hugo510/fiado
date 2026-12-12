@@ -47,14 +47,11 @@ function Contenido({ busy, icon, children }: Pick<BotonProps, "busy" | "icon" | 
 interface PrincipalProps extends BotonProps {
   /** `verde` confirma que algo quedó guardado. */
   readonly tono?: "paprika" | "verde";
-  /** El botón flotante de la Libreta mide 54 px y no ocupa todo el ancho. */
-  readonly flotante?: boolean;
 }
 
 /** La acción de la pantalla: una sola a la vista. Dice lo que hace, con el monto. */
 export function BotonPrincipal({
   tono = "paprika",
-  flotante = false,
   busy = false,
   icon,
   className,
@@ -72,7 +69,6 @@ export function BotonPrincipal({
         CLASE_PRINCIPAL,
         APAGADO,
         tono === "verde" && "bg-verde relieve-verde",
-        flotante && "min-h-flotante w-auto",
         className,
       )}
       {...rest}

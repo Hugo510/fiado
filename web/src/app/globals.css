@@ -19,6 +19,8 @@
   --ancho-lateral: 16rem;
   /* Alto de la franja fija de la tienda de demostración. Fuera de ella, cero. */
   --alto-franja: 0px;
+  /* Alto de la barra de acción fija («Anotar fiado»); 0 si la pantalla no la tiene. */
+  --alto-accion: 0px;
   --lado-avatar: 40px;
   /* «Canto de botones principales y teclas (4 a 5 px)»: teclas y secundarios usan 4. */
   --canto-tecla: calc(var(--canto) - 1px);
@@ -100,6 +102,15 @@
   --text-cifra-grande--line-height: 1.065;
   --text-cifra-grande--font-weight: 900;
   --text-cifra-grande--letter-spacing: -2px;
+  /* Totales de seis cifras o más: bajan de tamaño antes de pisar el sol o recortarse. */
+  --text-cifra-media: min(2.75rem, 12vw);
+  --text-cifra-media--line-height: 1.1;
+  --text-cifra-media--font-weight: 900;
+  --text-cifra-media--letter-spacing: -1px;
+  --text-cifra-chica: min(2rem, 9vw);
+  --text-cifra-chica--line-height: 1.15;
+  --text-cifra-chica--font-weight: 900;
+  --text-cifra-chica--letter-spacing: -0.5px;
   --text-cifra-xl: min(5.25rem, 21vw);
   --text-cifra-xl--line-height: 1.048;
   --text-cifra-xl--font-weight: 900;
@@ -358,5 +369,17 @@ html[data-demo] {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* La acción fija ocupa lugar sobre las pestañas: el aviso de mostrador se apila
+   encima. Con menú lateral el botón flota abajo a la derecha, y también lo libra. */
+:root:has([data-barra-accion]) {
+  --alto-accion: calc(var(--alto-boton) + 1.25rem);
+}
+@media (min-width: 1024px) and (min-height: 600px),
+  (orientation: landscape) and (max-height: 540px) and (min-width: 640px) {
+  :root:has([data-barra-accion]) {
+    --alto-accion: calc(var(--alto-flotante) + 0.75rem);
   }
 }

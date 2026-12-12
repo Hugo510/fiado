@@ -24,7 +24,8 @@ export function FilaCliente({ name, note, owes, balanceCents }: Props) {
     <>
       <Avatar name={name} />
       <span className="grid min-w-0 flex-1">
-        <span className="break-words text-nombre">{name}</span>
+        {/* El nombre completo se ve en su cuenta. */}
+        <span className="line-clamp-2 break-words text-nombre">{name}</span>
         {note && <span className="text-nota text-tinta-suave">{note}</span>}
       </span>
       {owes ? (

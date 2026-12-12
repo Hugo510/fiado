@@ -41,7 +41,7 @@ export function CustomersScreen() {
       wide
       floating={
         <BotonPrincipal
-          flotante
+          className="lateral:min-h-flotante lateral:w-auto"
           onClick={() => setNoting(true)}
           icon={<Plus className="size-5 shrink-0" strokeWidth={3.6} aria-hidden />}
         >
@@ -120,8 +120,7 @@ function Customers({
     );
   }, [all, query, filter, quick?.name]);
 
-  // Acción secundaria: va al final de la lista, a la izquierda, donde el botón
-  // flotante no la tapa.
+  // Acción secundaria: va al final de la lista, a la izquierda.
   const addCustomer = (
     <button type="button" onClick={() => setAdding(true)} className={CLASE_ENLACE}>
       <Plus className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />
@@ -146,6 +145,7 @@ function Customers({
             >
               {all ? (
                 <Money
+                  ajustar
                   size="grande"
                   cents={owing.reduce((sum, customer) => sum + customer.balanceCents, 0)}
                 />

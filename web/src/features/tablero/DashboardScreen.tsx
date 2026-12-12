@@ -102,7 +102,7 @@ function Total({ data }: { data: Dashboard }) {
         etiqueta="Te deben"
         resumen={plural(data.owingCustomers, "cliente", "clientes")}
       >
-        <Money size="grande" cents={data.totalCents} />
+        <Money ajustar size="grande" cents={data.totalCents} />
       </TarjetaPorCobrar>
       {disputes.count > 0 && (
         <p className="mt-2 flex flex-wrap items-center gap-x-3 rounded-radio-sm bg-amarillo-tenue px-3 py-1 text-etiqueta text-tinta">
@@ -163,7 +163,7 @@ function TopDebtors({ data }: { data: Dashboard }) {
               <Link href={`/cliente/?id=${encodeURIComponent(customer.id)}`} className={CLASE_FILA}>
                 <Avatar name={customer.name} />
                 <span className="grid min-w-0 flex-1">
-                  <span className="text-nombre break-words">{customer.name}</span>
+                  <span className="line-clamp-2 text-nombre break-words">{customer.name}</span>
                   <span className="text-nota text-tinta-suave">
                     {ageLabel(ageDays)} · {lastPaidLabel(lastPaidAt, now)}
                   </span>

@@ -74,15 +74,19 @@ export function TodaySection() {
       </div>
       <ul className="grid gap-2">
         {entries.map((each) => (
-          <li key={each.customer.id} className="grid gap-2">
+          // Una sola tarjeta por cliente: su fila y, dentro, el cobro de un toque.
+          <li
+            key={each.customer.id}
+            className="grid rounded-radio border-(length:--borde-ancho) border-borde bg-fondo relieve relieve-sm"
+          >
             <button
               type="button"
-              className={`${CLASE_FILA} flex-wrap`}
+              className="flex min-h-fila w-full flex-wrap items-center gap-3 rounded-radio py-2 pr-3 pl-2 text-left"
               onClick={() => setChosen(each.customer.id)}
             >
               <Avatar name={each.customer.name} />
               <span className="grid min-w-32 flex-1 justify-items-start gap-1">
-                <span className="text-nombre break-words">{each.customer.name}</span>
+                <span className="line-clamp-2 text-nombre break-words">{each.customer.name}</span>
                 <PastillaEstado tono={TONE[each.status]}>{todayStatusLabel(each)}</PastillaEstado>
                 {each.customer.disputedCount > 0 && (
                   <span className="text-nota text-tinta-suave">
@@ -95,7 +99,9 @@ export function TodaySection() {
             </button>
             {/* Sin cobro automático: se le manda ahora, de un toque, sin entrar a su cuenta. */}
             {each.status === "NO_AUTO" && !each.charge && each.customer.availableCents > 0 && (
-              <QuickPush entry={each} onSent={() => void today.reload()} />
+              <div className="px-2 pb-2">
+                <QuickPush entry={each} onSent={() => void today.reload()} />
+              </div>
             )}
           </li>
         ))}
@@ -146,10 +152,9 @@ function QuickPush({ entry, onSent }: { entry: TodayEntry; onSent: () => void })
     <>
       <BotonSecundario
         onClick={() => setConfirming(true)}
-        aria-label={`Mandar el cobro de ${formatCents(customer.availableCents)} ahora a ${customer.name}`}
         icon={<Smartphone className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
       >
-        Mandar el cobro de {formatCents(customer.availableCents)} ahora
+        Mandarle el cobro a {first}: {formatCents(customer.availableCents)}
       </BotonSecundario>
       {/* De un toque se abre la confirmación del número; el cobro sale hasta el «sí». */}
       <Sheet open={confirming} onClose={cancel} title={`Cobrar a ${first}`} fill>
