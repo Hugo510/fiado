@@ -141,8 +141,12 @@ test("15 y la tecla de centavos, sin escribirlos, anota y cobra $15.00", async (
   await expect(teclado.getByRole("button", { name: "Escribir centavos" })).toHaveAttribute("aria-pressed", "true");
   await expect(nota.getByText("Monto: 15 pesos, escribe los centavos")).toBeAttached();
   await expect(nota.getByText("Quedará debiendo")).toContainText("$75.00");
+  // El concepto es opcional y «Otro» está a la vista: sin elegir nada también se anota.
+  await expect(nota.getByRole("button", { name: "Otro", exact: true })).toBeInViewport();
   await nota.getByRole("button", { name: "Pan", exact: true }).click();
-  await nota.getByRole("button", { name: "Anotar $15.00 de Pan" }).click();
+  await expect(nota.getByRole("button", { name: "Anotar $15.00 de Pan" })).toBeEnabled();
+  await nota.getByRole("button", { name: "Pan", exact: true }).click();
+  await nota.getByRole("button", { name: "Anotar $15.00", exact: true }).click();
   await expect(nota).toBeHidden();
   await expect.poll(async () => (await account(customer.id)).customer.balanceCents).toBe(7_500);
 

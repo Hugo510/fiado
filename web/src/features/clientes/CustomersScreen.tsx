@@ -24,7 +24,7 @@ import { normalizeText, parseQuickDebt } from "@/lib/quick";
 import type { Customer, Debt } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 import { NewCustomerSheet } from "./NewCustomerSheet";
-import { NewDebtSheet } from "./NewDebtSheet";
+import { DEFAULT_CONCEPT, NewDebtSheet } from "./NewDebtSheet";
 
 type Filter = "all" | "owing" | "clear";
 const FILTERS: ReadonlyArray<readonly [Filter, string]> = [
@@ -93,7 +93,7 @@ function Customers({
         method: "POST",
         body: {
           customerId: customer.id,
-          concept: quick.concept,
+          concept: quick.concept || DEFAULT_CONCEPT,
           amountCents: quickCents,
         },
       });
@@ -172,11 +172,7 @@ function Customers({
 
         {quick && quickCents !== null && all && (
           <div className="grid animate-fade gap-2" aria-live="polite">
-            {quick.concept === "" ? (
-              <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
-                Falta decir qué se lleva. Por ejemplo: «{quick.name} {quick.amountText} pan».
-              </p>
-            ) : visible.length === 0 ? (
+            {visible.length === 0 ? (
               <p className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
                 Nadie en la libreta se llama «{quick.name}». Revisa el nombre.
               </p>
@@ -188,7 +184,8 @@ function Customers({
                   disabled={quickBusy !== null}
                   onClick={() => void noteQuick(customer)}
                 >
-                  Anotar {formatCents(quickCents)} de {quick.concept} a {customer.name}
+                  Anotar {formatCents(quickCents)}
+                  {quick.concept && ` de ${quick.concept}`} a {customer.name}
                 </BotonSecundario>
               ))
             )}

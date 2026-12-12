@@ -45,16 +45,25 @@ test("el cliente paga una parte desde su celular y el mostrador se entera", asyn
   await cliente.getByRole("radio", { name: /Todo/ }).focus();
   await cliente.keyboard.press("ArrowDown");
   await expect(cliente.getByRole("radio", { name: /Otra cantidad/ })).toBeChecked();
-  const cantidad = cliente.getByLabel("Cantidad en pesos");
-  await expect(cantidad).toBeFocused();
+  // El cliente usa el mismo teclado de montos que la tienda; con teclado físico se escribe igual.
+  await expect(cliente.getByRole("group", { name: "Teclado de montos" })).toBeVisible();
   await cliente.keyboard.type("5");
   await expect(cliente.locator("main").getByRole("alert")).toContainText("El abono mínimo es de $10.00");
   await expect(cliente.getByRole("button", { name: "Pagar", exact: true })).toBeDisabled();
   await cliente.keyboard.type("00");
   await expect(cliente.locator("main").getByRole("alert")).toContainText("Es más de lo que puedes pagar ahora");
-  await cantidad.fill("100");
+  await cliente.keyboard.press("Backspace");
+  await expect(cliente.getByText("Te quedarían")).toContainText("$190.00");
+  await cliente.keyboard.press("Backspace");
+  await cliente.keyboard.press("Backspace");
+  // Y con toques: 1, 0, 0.
+  const teclado = cliente.getByRole("group", { name: "Teclado de montos" });
+  await teclado.getByRole("button", { name: "1", exact: true }).click();
+  await teclado.getByRole("button", { name: "0", exact: true }).click();
+  await teclado.getByRole("button", { name: "0", exact: true }).click();
   await expect(cliente.getByText("Te quedarían")).toContainText("$140.00");
   await expect(cliente.getByRole("radio", { name: /solicitud a tu celular/ })).toBeChecked();
+  await cliente.getByRole("radio", { name: /solicitud a tu celular/ }).focus();
   await cliente.keyboard.press("Enter");
 
   await expect(cliente.getByRole("status").filter({ hasText: "Esperando tu pago" })).toBeVisible();
@@ -143,7 +152,7 @@ test("un solo pago propio a la vez: otra pestaña lo ve y puede cambiarlo", asyn
 
   // La otra pestaña, que no sabía del cobro, pide algo distinto.
   await otra.getByRole("radio", { name: /Otra cantidad/ }).check();
-  await otra.getByLabel("Cantidad en pesos").fill("50");
+  await otra.keyboard.type("50");
   await otra.getByRole("button", { name: "Pagar $50.00" }).click();
   await expect(otra.locator("main").getByRole("alert")).toContainText("Ya tienes un pago en curso por $200.00");
   expect((await account(lupita.id)).customer.reservedCents).toBe(20_000);

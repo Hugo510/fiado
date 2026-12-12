@@ -2,18 +2,27 @@
 
 import { completeTourStep } from "@/lib/demo";
 import { QrCode as QrIcon, Smartphone } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { AvisoEspera } from "@/components/ui/AvisoEspera";
 import { BotonPrincipal, BotonSecundario, CLASE_ENLACE, TRAZO } from "@/components/ui/botones";
 import { CONTROL_ESCONDIDO, MarcaCasilla } from "@/components/ui/Casilla";
 import { ErrorNote, ListSkeleton, LoadError } from "@/components/ui/Feedback";
-import { Field } from "@/components/ui/Field";
+import { CifraCaptura } from "@/components/ui/CifraCaptura";
 import { Money } from "@/components/ui/Money";
 import { Palomita } from "@/components/ui/Palomita";
 import { TarjetaCodigo } from "@/components/ui/TarjetaCodigo";
+import { TecladoMontos } from "@/components/ui/TecladoMontos";
 import { QrCode } from "@/features/cobros/QrCode";
 import { ApiError, OfflineError, apiFetch } from "@/lib/api";
-import { formatCents, parsePesos, sanitizePesosInput } from "@/lib/money";
+import { amountKeyFromKeyboard, pressAmountKey, type AmountKey } from "@/lib/amount";
+import { formatCents, parsePesos } from "@/lib/money";
 import { partialAmountProblem } from "@/lib/partial";
 import {
   chargeRequest,
@@ -161,8 +170,13 @@ function Choose({
 }) {
   const { customer, minPartialCents } = account;
   const available = customer.availableCents;
+  // Lo tecleado en «Otra cantidad», con el mismo teclado de montos de la tienda.
   const [text, setText] = useState(
-    amount.all || amount.cents === null ? "" : (amount.cents / 100).toFixed(2),
+    amount.all || amount.cents === null
+      ? ""
+      : amount.cents % 100 === 0
+        ? String(amount.cents / 100)
+        : (amount.cents / 100).toFixed(2),
   );
   const [busy, setBusy] = useState<PayChannel | "cancel" | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -246,8 +260,23 @@ function Choose({
     void create(channel);
   };
 
+  const press = (key: AmountKey) => {
+    const next = pressAmountKey(text, key);
+    setText(next);
+    onAmount({ all: false, cents: parsePesos(next) });
+    changed();
+  };
+  // Con teclado físico se escribe igual, desde cualquier opción del formulario.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (amount.all || event.metaKey || event.ctrlKey || event.altKey) return;
+    const key = amountKeyFromKeyboard(event.key);
+    if (!key) return;
+    event.preventDefault();
+    press(key);
+  };
+
   return (
-    <form onSubmit={submit} noValidate className="grid animate-rise gap-5 pb-5">
+    <form onSubmit={submit} onKeyDown={onKeyDown} noValidate className="grid animate-rise gap-5 pb-5">
       <h1 className="pt-3 text-titular">Pagar</h1>
 
       <fieldset className="grid gap-2">
@@ -278,22 +307,20 @@ function Choose({
           note={`Desde ${formatCents(Math.min(minPartialCents, available))} hasta ${formatCents(available)}.`}
         />
         {!amount.all && (
-          <Field
-            label="Cantidad en pesos"
-            inputMode="decimal"
-            autoComplete="off"
-            enterKeyHint="done"
-            placeholder="0.00"
-            autoFocus
-            value={text}
-            error={amountError}
-            onChange={(event) => {
-              const clean = sanitizePesosInput(event.target.value);
-              setText(clean);
-              onAmount({ all: false, cents: parsePesos(clean) });
-              changed();
-            }}
-          />
+          <div className="grid gap-3 rounded-radio border-(length:--borde-ancho) border-borde p-3">
+            <div className="@container flex justify-center [--tope-cifra:3.5rem]">
+              <CifraCaptura buffer={text} label="Cantidad" />
+            </div>
+            {amountError && (
+              <p
+                role="alert"
+                className="rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta"
+              >
+                {amountError}
+              </p>
+            )}
+            <TecladoMontos onKey={press} inCents={text.includes(".")} />
+          </div>
         )}
         {cents !== null && (
           <p className="inline-flex min-h-8 flex-wrap items-center gap-1 justify-self-start rounded-total bg-amarillo-tenue px-3 text-etiqueta text-tinta">

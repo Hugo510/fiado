@@ -43,7 +43,7 @@ export function Money({
       <span
         className={cx(
           "tracking-normal",
-          grande ? "text-[0.5em]" : "text-[0.65em]",
+          grande ? "text-[0.5em]" : "text-[max(0.65em,0.8125rem)]",
           acento && "text-tinta-suave",
         )}
       >

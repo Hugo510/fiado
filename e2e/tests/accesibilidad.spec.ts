@@ -154,10 +154,11 @@ test("las pantallas del cliente no tienen fallas automáticas de accesibilidad",
   await cliente.getByRole("button", { name: "Pagar desde mi celular" }).click();
   await expect(cliente.getByRole("heading", { name: "Pagar" })).toBeVisible();
   await cliente.getByRole("radio", { name: /Otra cantidad/ }).check();
-  await cliente.getByLabel("Cantidad en pesos").fill("5");
+  await cliente.keyboard.type("5");
   await expect(cliente.locator("main").getByRole("alert")).toContainText("El abono mínimo");
   await expectAccessible(cliente, "Pagar, con error");
-  await cliente.getByLabel("Cantidad en pesos").fill("100");
+  await cliente.keyboard.press("Backspace");
+  await cliente.keyboard.type("100");
   await cliente.keyboard.press("Enter");
   await expect(cliente.getByRole("status").filter({ hasText: "Esperando tu pago" })).toBeVisible();
   await expectAccessible(cliente, "Pagar, esperando");

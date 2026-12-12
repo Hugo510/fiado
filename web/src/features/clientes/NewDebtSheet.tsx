@@ -22,6 +22,8 @@ import { normalizeText } from "@/lib/quick";
 import type { Customer, Debt } from "@/lib/types";
 
 const QUICK_CONCEPTS = ["Pan", "Abarrotes", "Refrescos", "Tortillas", "Lácteos", "Botanas"];
+/** Lo que dice la nota cuando no se elige qué se lleva: en mostrador lo urgente es el monto. */
+export const DEFAULT_CONCEPT = "Fiado";
 /** Lo que dura el «Anotado en la libreta» antes de cerrar la hoja. */
 const SAVED_MS = 700;
 
@@ -59,7 +61,7 @@ export function NewDebtSheet({
   const target = customer ?? picked;
   const cents = parsePesos(buffer);
   const what = concept.trim();
-  const ready = target !== null && cents !== null && what.length > 0;
+  const ready = target !== null && cents !== null;
 
   const reset = () => {
     setPicked(null);
@@ -97,7 +99,7 @@ export function NewDebtSheet({
     try {
       const { debt } = await api<{ debt: Debt }>("/api/debts", {
         method: "POST",
-        body: { customerId: target.id, concept: what, amountCents: cents },
+        body: { customerId: target.id, concept: what || DEFAULT_CONCEPT, amountCents: cents },
       });
       setSaved(true);
       completeTourStep("anotar");
@@ -193,16 +195,23 @@ export function NewDebtSheet({
             <button
               type="button"
               onClick={() => setPicked(null)}
-              aria-label={`Cambiar de cliente. Ahora: ${target.name}`}
               className={cx(chipClass, "relieve relieve-sm")}
             >
+              {/* El nombre accesible empieza con lo que hace y sigue con lo que se ve. */}
+              <span className="sr-only">Cambiar de cliente:</span>
               {chip}
             </button>
           )}
 
           <div className="@container flex flex-1 flex-col items-center justify-center gap-2 py-3 apaisado:py-1">
             <CifraCaptura buffer={buffer} label="Monto" />
-            <p className="inline-flex min-h-8 items-center gap-1 rounded-total bg-amarillo-tenue px-3 text-etiqueta text-tinta">
+            {/* Sin monto no hay nada que sumar: la pastilla aparece con la primera cifra. */}
+            <p
+              className={cx(
+                "inline-flex min-h-8 items-center gap-1 rounded-total bg-amarillo-tenue px-3 text-etiqueta text-tinta",
+                !cents && "invisible",
+              )}
+            >
               Quedará debiendo <Money cents={balance + (cents ?? 0)} className="text-etiqueta" />
             </p>
           </div>
@@ -212,15 +221,17 @@ export function NewDebtSheet({
           <div
             role="group"
             aria-label="¿Qué se lleva?"
-            className="-mx-5 flex gap-2 overflow-x-auto px-5 pt-1 pb-2 amplio:mx-0 amplio:flex-wrap amplio:justify-center amplio:px-0 apaisado:mx-0 apaisado:px-0"
+            className="flex flex-wrap justify-center gap-2 pt-1 pb-2"
           >
             {QUICK_CONCEPTS.map((quick) => (
               <Filtro
                 key={quick}
                 selected={!other && concept === quick}
+                className="px-2.5!"
                 onClick={() => {
                   setOther(false);
-                  setConcept(quick);
+                  // Tocar otra vez el elegido lo quita: el concepto es opcional.
+                  setConcept(!other && concept === quick ? "" : quick);
                 }}
               >
                 {quick}
@@ -228,8 +239,9 @@ export function NewDebtSheet({
             ))}
             <Filtro
               selected={other}
+              className="px-2.5!"
               onClick={() => {
-                setOther(true);
+                setOther(!other);
                 setConcept("");
               }}
             >
@@ -245,6 +257,7 @@ export function NewDebtSheet({
                 maxLength={80}
                 autoComplete="off"
                 placeholder="Por ejemplo, despensa de la semana"
+                hint={`Si lo dejas vacío, la nota dirá «${DEFAULT_CONCEPT}».`}
                 enterKeyHint="done"
               />
             </div>
@@ -260,11 +273,7 @@ export function NewDebtSheet({
           <ErrorNote error={error} />
           {!ready && !saved && (
             <p className="text-center text-nota text-tinta-suave">
-              {cents === null
-                ? "Marca el monto. Para centavos, toca «centavos»."
-                : other
-                  ? "Escribe qué se lleva para poder anotarlo."
-                  : "Elige qué se lleva para poder anotarlo."}
+              Marca el monto. Para centavos, toca «centavos».
             </p>
           )}
           <BotonPrincipal
