@@ -187,23 +187,30 @@ function ChargeView({
         : countdown(remaining)
       : null;
   const store = me?.store.name;
+  const codigo = data.channel === "QR" && Boolean(data.qrString);
 
   return (
     <div
       className={`${CLASE_TICKET} gap-5 apaisado:grid apaisado:grid-cols-2 apaisado:items-center`}
     >
       <TarjetaCodigo etiqueta={data.kind === "PARTIAL" ? "Abono a pagar" : "Total a pagar"}>
-        <Money size="grande" acento cents={data.amountCents} />
+        {/* Acostado, con código: el monto va a un lado para dejarle todo el alto al código. */}
+        <Money
+          size="grande"
+          acento
+          cents={data.amountCents}
+          className={codigo ? "apaisado:hidden" : undefined}
+        />
 
         {data.channel === "QR" && data.qrString && (
           <>
-            <div className="mt-3 w-full max-w-57 apaisado:max-w-40 rounded-radio border-(length:--borde-ancho) border-borde bg-fondo p-2">
+            <div className="mt-3 w-full max-w-57 rounded-radio border-(length:--borde-ancho) border-borde bg-fondo p-2 apaisado:mt-0 apaisado:max-w-[max(10rem,calc(100dvh-12rem))]">
               <QrCode value={data.qrString} label="Código QR para pagar con CoDi" />
             </div>
             <p className="pt-3 text-center text-nombre font-black">
               Escanéalo con la app de tu banco
             </p>
-            <p className="text-center text-nota text-tinta-suave">
+            <p className="text-center text-nota text-tinta-suave apaisado:hidden">
               Cobro CoDi{store ? ` a ${store}` : ""}
             </p>
           </>
@@ -231,7 +238,15 @@ function ChargeView({
         )}
       </TarjetaCodigo>
 
-      <div className="flex flex-1 flex-col gap-5">
+      <div className="flex flex-1 flex-col gap-5 apaisado:gap-3">
+        {codigo && (
+          <p className="hidden text-center apaisado:block">
+            <Money size="grande" acento ajustar cents={data.amountCents} />
+            <span className="block text-nota text-tinta-suave">
+              Cobro CoDi{store ? ` a ${store}` : ""}
+            </span>
+          </p>
+        )}
         <AvisoEspera contador={left ?? "Venciendo…"} etiqueta={left ? "Vence en" : undefined}>
           Esperando el pago
         </AvisoEspera>

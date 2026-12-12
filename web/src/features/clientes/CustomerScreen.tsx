@@ -358,9 +358,10 @@ function CustomerAccount({ id }: { id: string }) {
 
       {available > 0 && (
         <>
-          <div className="h-44" aria-hidden />
-          <div className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t-(length:--borde-ancho) border-borde bg-fondo pt-3 lateral:left-(--ancho-lateral)">
-            <div className="ancho-contenido grid gap-2 px-5">
+          {/* Acostado, los dos botones van en un renglón para no tapar las notas. */}
+          <div className="h-44 apaisado:h-24" aria-hidden />
+          <div className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t-(length:--borde-ancho) border-borde bg-fondo pt-3 apaisado:pt-2 lateral:left-(--ancho-lateral)">
+            <div className="ancho-contenido grid gap-2 px-5 apaisado:grid-cols-2 apaisado:items-start apaisado:pb-2">
               <BotonPrincipal disabled={selected.length === 0} onClick={() => setCharging(true)}>
                 {selected.length === 0
                   ? "Elige qué cobrar"
@@ -368,7 +369,9 @@ function CustomerAccount({ id }: { id: string }) {
                     ? `Cobrar todo: ${formatCents(selectedCents)}`
                     : `Cobrar solo ${formatCents(selectedCents)}`}
               </BotonPrincipal>
-              <BotonSecundario onClick={() => setAskingPart(true)}>Solo una parte</BotonSecundario>
+              <BotonSecundario className="apaisado:min-h-boton" onClick={() => setAskingPart(true)}>
+                Solo una parte
+              </BotonSecundario>
             </div>
           </div>
         </>

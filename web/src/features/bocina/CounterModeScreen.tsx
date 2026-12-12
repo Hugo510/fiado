@@ -60,8 +60,9 @@ function CounterMode() {
   const [last, ...previous] = counterList(today.data?.events ?? [], feed);
 
   return (
-    <main className="mx-auto flex min-h-pantalla w-full max-w-2xl flex-col gap-4 px-5 pt-safe pb-[calc(env(safe-area-inset-bottom)+var(--espacio-5))]">
-      <header className="flex min-h-toque items-center justify-between gap-3 pt-2">
+    // Acostado junto a la caja: la bocina en un renglón y dos columnas, el último pago y los anteriores.
+    <main className="mx-auto flex min-h-pantalla w-full max-w-2xl flex-col gap-4 px-5 pt-safe pb-[calc(env(safe-area-inset-bottom)+var(--espacio-5))] apaisado:grid apaisado:max-w-none apaisado:grid-cols-2 apaisado:content-start apaisado:gap-x-6 apaisado:gap-y-2 apaisado:px-[max(var(--espacio-5),env(safe-area-inset-left))]">
+      <header className="flex min-h-toque items-center justify-between gap-3 pt-2 apaisado:col-span-2">
         <Logo className="h-7 shrink-0" />
         <h1 className="sr-only">Modo mostrador</h1>
         <Link href="/" aria-label="Salir del modo mostrador" className={CLASE_CUADRADO}>
@@ -69,11 +70,11 @@ function CounterMode() {
         </Link>
       </header>
 
-      <div className="grid gap-2">
+      <div className="grid gap-2 apaisado:col-span-2 apaisado:flex apaisado:items-center">
         <p
           role="status"
           className={cx(
-            "flex min-h-toque items-center gap-3 rounded-radio px-3 py-2 text-etiqueta",
+            "flex min-h-toque items-center gap-3 rounded-radio px-3 py-2 text-etiqueta apaisado:min-h-10 apaisado:flex-1 apaisado:py-1",
             bocina.active
               ? "bg-verde-tenue text-tinta"
               : "border-(length:--borde-ancho) border-tinta bg-amarillo-tenue text-tinta",
@@ -91,10 +92,13 @@ function CounterMode() {
             )}
           </span>
         </p>
-        <ActivarBocina />
+        <ActivarBocina className="apaisado:min-h-10 apaisado:w-auto" />
       </div>
 
-      <section aria-labelledby="ultimo-pago" className="grid flex-1 content-center gap-2 py-4 text-center">
+      <section
+        aria-labelledby="ultimo-pago"
+        className="grid flex-1 content-center gap-2 py-4 text-center apaisado:content-start apaisado:gap-1 apaisado:py-1"
+      >
         <h2 id="ultimo-pago" className="text-etiqueta text-tinta-suave">
           Último pago
         </h2>
@@ -103,7 +107,7 @@ function CounterMode() {
             <span
               aria-hidden
               className={cx(
-                "grid size-14 place-items-center rounded-total",
+                "grid size-14 place-items-center rounded-total apaisado:size-10",
                 last.type === HELD_EVENT_TYPE ? "bg-amarillo-tenue text-tinta" : "bg-verde text-sobre-paprika",
               )}
             >
@@ -128,7 +132,7 @@ function CounterMode() {
         )}
       </section>
 
-      <section aria-labelledby="anteriores" className="grid gap-2">
+      <section aria-labelledby="anteriores" className="grid gap-2 apaisado:content-start">
         <h2 id="anteriores" className="text-etiqueta text-tinta">
           Los anteriores
         </h2>
@@ -152,7 +156,7 @@ function CounterMode() {
         )}
       </section>
 
-      <p className="text-center text-nota text-tinta-suave">
+      <p className="text-center text-nota text-tinta-suave apaisado:col-span-2">
         {wakeLock === "held"
           ? "La pantalla se queda encendida mientras esta vista esté abierta."
           : wakeLock === "unsupported"
