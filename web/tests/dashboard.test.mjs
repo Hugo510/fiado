@@ -56,13 +56,13 @@ test("singular y plural", () => {
 });
 
 test("el día de la semana sale de la fecha, sin depender de la zona del dispositivo", () => {
-  assert.equal(weekdayLetter("2026-12-11"), "V");
+  assert.equal(weekdayLetter("2026-12-11"), "Vi");
   assert.equal(weekdayName("2026-12-11"), "viernes");
   assert.deepEqual(
     ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-12", "2026-12-13"].map(
       weekdayLetter,
     ),
-    ["L", "M", "X", "J", "S", "D"],
+    ["Lu", "Ma", "Mi", "Ju", "Sá", "Do"],
   );
 });
 

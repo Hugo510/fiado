@@ -45,7 +45,10 @@ def _pay_part(api: Api, emit, customer_id: str, cents: int) -> dict:  # noqa: F8
         "/api/charges", {"customerId": customer_id, "amountCents": cents, "channel": "QR"}
     )[1]["charge"]
     assert emit("normal", charge) == ["RECORDED"]
-    receipt_id = api.get(f"/api/charges/{charge['id']}")[1]["charge"]["receiptId"]
+    paid = api.get(f"/api/charges/{charge['id']}")[1]
+    # La cuenta regresiva de la web usa la hora del servidor, no la del teléfono.
+    assert isinstance(paid["serverTime"], int) and paid["serverTime"] >= charge["createdAt"]
+    receipt_id = paid["charge"]["receiptId"]
     return api.get(f"/api/receipts/{receipt_id}")[1]["receipt"]
 
 

@@ -257,6 +257,26 @@ def test_la_semana_trae_siete_dias_con_lo_fiado_y_lo_cobrado(town: Town) -> None
     assert today.id in town.ledger.debts
 
 
+def test_una_nota_leida_en_la_semana_con_fecha_de_fuera_no_tumba_el_tablero(
+    town: Town, monkeypatch
+) -> None:
+    """La lectura va por el identificador de la nota y su fecha sale de otra lectura
+    del reloj: si no coinciden, la nota se ignora en la semana y el tablero responde."""
+    lupita = _customer(town, "Lupita Ficticia", "5555550101")
+    outside = _note(town, lupita, 9_999, days_ago=7)
+    inside = _note(town, lupita, 1_500)
+    monkeypatch.setattr(
+        town.ledger, "list_debts_created_between", lambda start, end: [outside, inside]
+    )
+
+    board = _board(town)
+
+    assert board.week_noted_cents == 1_500
+    assert board.week[-1].noted_cents == 1_500
+    assert sum(person.noted_count for person in board.people) == 1
+    assert board.total_cents == 11_499, "el saldo sí cuenta la nota vieja"
+
+
 def test_lo_cobrado_se_reparte_por_origen(town: Town) -> None:
     lupita = _customer(town, "Lupita Ficticia", "5555550101")
     counter, own, payday = (

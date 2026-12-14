@@ -169,6 +169,9 @@ class Dashboards:
             (today - timedelta(days=back)).isoformat(): [0, 0]
             for back in range(WEEK_DAYS - 1, -1, -1)
         }
+        # La lectura es por el segundo del identificador; la fecha de la nota sale de
+        # otra lectura del reloj. Si una queda fuera de la semana, no cuenta.
+        noted = [debt for debt in noted if self._day(debt.created_at).isoformat() in days]
         for debt in noted:
             days[self._day(debt.created_at).isoformat()][0] += debt.amount_cents
         by_origin = {origin.value: 0 for origin in ChargeOrigin}

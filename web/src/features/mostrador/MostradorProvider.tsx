@@ -81,8 +81,11 @@ function alreadyOnScreen(notice: CounterEvent, pathname: string): boolean {
   if (typeof window === "undefined") return false;
   const id = new URLSearchParams(window.location.search).get("id");
   if (!id) return false;
-  if (pathname.startsWith("/cobro")) return id === notice.chargeId;
-  if (pathname.startsWith("/comprobante")) return id === notice.receiptId;
+  // Al pasar del cobro a su comprobante, la ruta cambia antes que la dirección:
+  // por un momento el id sigue siendo el del cobro. Vale cualquiera de los dos.
+  if (pathname.startsWith("/cobro") || pathname.startsWith("/comprobante")) {
+    return id === notice.chargeId || id === notice.receiptId;
+  }
   return false;
 }
 

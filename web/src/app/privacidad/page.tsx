@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { PublicPage } from "@/components/PublicPage";
-import { CLASE_ENLACE } from "@/components/ui/botones";
+import { BotonVolver } from "@/components/ui/BotonVolver";
 
 export const metadata: Metadata = { title: "Aviso de privacidad · Fiado" };
 
@@ -20,11 +19,11 @@ const SECTIONS: ReadonlyArray<readonly [string, string]> = [
   ],
   [
     "Quién puede verlos",
-    "El dueño del negocio ve tu nombre, tu celular y tu saldo. Los empleados ven tu nombre, si debes o estás al corriente, y solo los últimos cuatro dígitos de tu celular.",
+    "El dueño del negocio ve tu nombre, tu celular y tu saldo. Los empleados ven tu nombre, tu saldo y solo los últimos cuatro dígitos de tu celular; no ven lo que suman las cuentas de todos los clientes.",
   ],
   [
     "Tu cuenta en tu celular",
-    "La tienda puede compartirte un enlace para ver tu cuenta: tu nombre de pila, los últimos cuatro dígitos de tu celular, tu saldo, tus notas abiertas y tus pagos. No muestra a otros clientes ni quién de la tienda anotó cada cosa. El enlace da acceso a quien lo tenga: no lo reenvíes. Si lo compartiste por error, pide en la tienda que lo anulen y deja de servir en ese momento. También caduca solo si pasan 180 días sin usarse.",
+    "La tienda puede compartirte un enlace para ver tu cuenta: tu nombre de pila, los últimos cuatro dígitos de tu celular, tu saldo, tus notas abiertas y tus pagos. No muestra a otros clientes ni quién de la tienda anotó cada cosa. El enlace da acceso a quien lo tenga: no lo reenvíes. Si lo compartiste por error, pide en la tienda que te lo cambien por uno nuevo: el anterior deja de servir en ese momento. También caduca solo si pasan 180 días sin usarse.",
   ],
   [
     "Tu día de pago",
@@ -62,9 +61,7 @@ export default function PrivacyPage() {
           ))}
         </dl>
         <p className="pt-5">
-          <Link href="/" className={CLASE_ENLACE}>
-            Volver a la libreta
-          </Link>
+          <BotonVolver fallback="/entrar/" />
         </p>
       </article>
     </PublicPage>

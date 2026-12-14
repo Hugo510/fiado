@@ -67,3 +67,21 @@ export function countdown(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
   return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
 }
+
+let clockOffset = 0;
+
+/**
+ * Guarda la diferencia entre la hora del servidor y la del dispositivo, en
+ * segundos. La vigencia de un cobro la decide el servidor: con el reloj del
+ * teléfono adelantado, la cuenta regresiva diría «venciendo» desde el inicio.
+ */
+export function syncClock(serverTime: number | undefined, localMs: number = Date.now()): void {
+  if (typeof serverTime === "number" && Number.isFinite(serverTime)) {
+    clockOffset = serverTime - Math.floor(localMs / 1000);
+  }
+}
+
+/** La hora actual según el servidor, en segundos. Sin sincronizar, la del dispositivo. */
+export function serverNow(localMs: number = Date.now()): number {
+  return Math.floor(localMs / 1000) + clockOffset;
+}

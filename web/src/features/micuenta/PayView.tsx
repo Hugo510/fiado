@@ -22,7 +22,7 @@ import {
   type PayAmount,
   type PayChannel,
 } from "@/lib/pay";
-import { countdown } from "@/lib/time";
+import { countdown, serverNow, syncClock } from "@/lib/time";
 import type { OwnCharge, OwnReceipt, PublicAccount } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
@@ -404,14 +404,18 @@ function payError(error: unknown): unknown {
 
 // --- Esperar, pagado, venció ----------------------------------------------------------
 
+/**
+ * La hora del servidor, releída cada segundo. Se lee al pintar y no se guarda:
+ * así el primer contador ya sale con el reloj recién sincronizado.
+ */
 function useNow(active: boolean): number {
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const [, setTick] = useState(0);
   useEffect(() => {
     if (!active) return;
-    const timer = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    const timer = window.setInterval(() => setTick((tick) => tick + 1), 1000);
     return () => window.clearInterval(timer);
   }, [active]);
-  return now;
+  return serverNow();
 }
 
 function ChargeProgress({
@@ -436,7 +440,10 @@ function ChargeProgress({
 }) {
   const path = `/public/charges/${encodeURIComponent(id)}`;
   const charge = useResource(`mi-cobro:${id}`, () =>
-    apiFetch<{ charge: OwnCharge }>(path, { token }).then((body) => body.charge),
+    apiFetch<{ charge: OwnCharge; serverTime?: number }>(path, { token }).then((body) => {
+      syncClock(body.serverTime);
+      return body.charge;
+    }),
   );
   const [checking, setChecking] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -457,7 +464,7 @@ function ChargeProgress({
     let timer: number | undefined;
     let stopped = false;
     const schedule = () => {
-      const delay = pollDelayMs(createdAt, validUntil, Math.floor(Date.now() / 1000));
+      const delay = pollDelayMs(createdAt, validUntil, serverNow());
       if (stopped || delay === null) return;
       timer = window.setTimeout(async () => {
         if (document.visibilityState === "visible") await reload();
@@ -574,7 +581,10 @@ function ChargeProgress({
         )}
       </TarjetaCodigo>
 
-      <AvisoEspera contador={remaining > 0 ? countdown(remaining) : "Venciendo…"}>
+      <AvisoEspera
+        contador={remaining > 0 ? countdown(remaining) : "Venciendo…"}
+        etiqueta={remaining > 0 ? "Vence en" : undefined}
+      >
         Esperando tu pago
       </AvisoEspera>
 

@@ -32,7 +32,7 @@ export function lastPaidLabel(lastPaidAt: number | null | undefined, now: number
   return `pagó hace ${Math.floor(days / 30)} meses`;
 }
 
-const WEEKDAY_LETTER = ["D", "L", "M", "X", "J", "V", "S"];
+const WEEKDAY_LETTER = ["Do", "Lu", "Ma", "Mi", "Ju", "Vi", "Sá"];
 const WEEKDAY_NAME = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 
 function weekdayIndex(isoDate: string): number {

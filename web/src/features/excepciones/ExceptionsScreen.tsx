@@ -88,7 +88,7 @@ function Tray() {
                   )}
                   <BotonSecundario
                     onClick={() => setResolving(item)}
-                    aria-label={`Resolver: ${reasonText(item.reason).title}, ${relativeDay(item.createdAt)}`}
+                    aria-label={`Resolver este caso: ${reasonText(item.reason).title}, ${relativeDay(item.createdAt)}`}
                   >
                     Resolver este caso
                   </BotonSecundario>
