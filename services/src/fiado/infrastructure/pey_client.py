@@ -24,6 +24,7 @@ from fiado.application.ports import (
     QrCharge,
     TransactionPage,
 )
+from fiado.domain.charges import bank_safe_concept
 from fiado.domain.money import cents_to_pesos
 
 PEY_BASE_URL = "https://api.pey.mx"
@@ -118,7 +119,8 @@ class PeyClient:
         # Un QR sin vigencia no expira y puede pagarse varias veces: siempre lleva una.
         require_expiration(expiration_seconds)
         require_positive(amount_cents)
-        require_qr_concept(concept)
+        # Hay bancos que rechazan el cobro si el concepto lleva acentos o signos.
+        concept = bank_safe_concept(concept)
         payload: dict[str, Any] = {
             "amount": _pesos(amount_cents),
             "concept": concept,
@@ -148,6 +150,7 @@ class PeyClient:
         require_expiration(expiration_seconds)
         require_positive(amount_cents)
         require_phone_number(phone_number)
+        concept = bank_safe_concept(concept)
         payload: dict[str, Any] = {
             "amount": _pesos(amount_cents),
             "phoneNumber": phone_number,
@@ -283,6 +286,13 @@ def require_positive(amount_cents: int) -> None:
 def require_qr_concept(concept: str) -> None:
     if len(concept) > MAX_QR_CONCEPT_LENGTH:
         raise ValueError(f"El concepto del QR admite hasta {MAX_QR_CONCEPT_LENGTH} caracteres")
+    require_bank_safe_concept(concept)
+
+
+def require_bank_safe_concept(concept: str) -> None:
+    """El simulador se porta como el banco más estricto: sin acentos ni signos."""
+    if concept != bank_safe_concept(concept):
+        raise ValueError("El concepto debe ir sin acentos ni signos: algunos bancos lo rechazan")
 
 
 def require_phone_number(phone_number: str) -> None:

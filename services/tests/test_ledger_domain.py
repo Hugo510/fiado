@@ -331,7 +331,7 @@ def test_el_concepto_para_pey_cabe_en_40_caracteres_y_no_lleva_datos_del_cliente
 
     two = [_debt("a"), _debt("b")]
     assert len(pey_concept(_charge([long]), [long])) <= 40
-    assert pey_concept(_charge(two), two) == "Fiado (2 notas)"
+    assert pey_concept(_charge(two), two) == "Fiado 2 notas"
     assert pey_concept(_charge(two, split=split_oldest_first(two, 5_000)), two) == "Abono a fiado"
 
 

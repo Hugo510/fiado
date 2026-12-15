@@ -5,6 +5,8 @@ aparta deja de estar disponible para otros cobros hasta que se paga, vence o
 se cancela.
 """
 
+import string
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -19,6 +21,9 @@ MAX_ALLOCATIONS = 20
 PAYMENT_GRACE_SECONDS = 120
 """Margen tras `valid_until` para un pago autorizado justo antes de vencer."""
 MAX_PEY_CONCEPT_LENGTH = 40
+"""Máximo que pey documenta para el concepto de un QR; se usa igual en la solicitud al celular."""
+DEFAULT_PEY_CONCEPT = "Fiado"
+_BANK_SAFE = frozenset(string.ascii_letters + string.digits + " .,-")
 DEFAULT_MIN_PARTIAL_CENTS = 1_000
 """Abono mínimo ($10.00). Pagar todo lo disponible no tiene mínimo."""
 MAX_PUSH_CENTS = 100_000_000
@@ -280,12 +285,33 @@ def new_charge(
 
 
 def pey_concept(charge: Charge, debts: Sequence[Debt]) -> str:
-    """Concepto que ve el cliente en su banco. No lleva su nombre ni su celular."""
+    """Concepto que ve el cliente en su banco. No lleva su nombre ni su celular.
+
+    Sale ya en ASCII: en la app la nota conserva sus acentos.
+    """
     if charge.kind is ChargeKind.PARTIAL and not _covers_whole_notes(charge, debts):
         return "Abono a fiado"
     if len(debts) == 1:
-        return debts[0].concept[:MAX_PEY_CONCEPT_LENGTH].strip()
-    return f"Fiado ({len(debts)} notas)"
+        return bank_safe_concept(debts[0].concept)
+    return bank_safe_concept(f"Fiado {len(debts)} notas")
+
+
+def bank_safe_concept(concept: str) -> str:
+    """El concepto como se manda a pey: sin acentos ni signos, y hasta 40 caracteres.
+
+    Hay bancos que rechazan el cobro CoDi si el concepto lleva acento. Se quitan
+    las marcas (á -> a, ñ -> n), se descarta lo que no sea letra, número, espacio,
+    punto, coma o guion, y se recorta al máximo que documenta pey. Si no queda
+    nada, dice «Fiado».
+    """
+    plain = "".join(
+        letter
+        for letter in unicodedata.normalize("NFKD", concept)
+        if not unicodedata.combining(letter)
+    )
+    kept = "".join(letter if letter in _BANK_SAFE else " " for letter in plain)
+    clean = " ".join(kept.split())[:MAX_PEY_CONCEPT_LENGTH].strip()
+    return clean or DEFAULT_PEY_CONCEPT
 
 
 def _covers_whole_notes(charge: Charge, debts: Sequence[Debt]) -> bool:

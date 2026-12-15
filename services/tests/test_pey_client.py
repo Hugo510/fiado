@@ -109,7 +109,6 @@ def test_crea_link_de_pago_con_el_cobro_como_referencia() -> None:
     "call",
     [
         lambda c: _create_qr(c, expiration_seconds=0),
-        lambda c: _create_qr(c, concept="x" * 41),
         lambda c: _create_qr(c, amount_cents=0),
         lambda c: _create_qr(c, amount_cents=1.5),
         lambda c: c.create_push(
@@ -248,3 +247,34 @@ def test_otros_errores_no_se_reintentan_y_registran_type_y_request_id(
 def test_respuesta_exitosa_incompleta_es_un_error() -> None:
     with pytest.raises(PeyError):
         _create_qr(_client(FakeTransport((201, {"id": "IDCFICTICIO0003"}))))
+
+
+@pytest.mark.parametrize(
+    ("typed", "sent"),
+    [("Jabón", "Jabon"), ("Peña", "Pena"), ("Hernández", "Hernandez")],
+)
+def test_el_concepto_viaja_a_pey_sin_acentos_en_el_qr_y_en_la_solicitud(
+    typed: str, sent: str
+) -> None:
+    qr = FakeTransport((201, {"id": "IDCFICTICIO0004", "qrString": "{...}"}))
+    push = FakeTransport((200, {"transactionId": "01TXFICTICIA2", "codiId": "0" * 20}))
+
+    _create_qr(_client(qr), concept=typed)
+    _client(push).create_push(
+        amount_cents=2000,
+        phone_number="5500000000",
+        concept=typed,
+        expiration_seconds=600,
+        metadata=METADATA,
+    )
+
+    assert qr.calls[0][3]["concept"] == sent
+    assert push.calls[0][3]["concept"] == sent
+
+
+def test_un_concepto_largo_se_recorta_a_40_en_vez_de_fallar() -> None:
+    transport = FakeTransport((201, {"id": "IDCFICTICIO0005", "qrString": "{...}"}))
+
+    _create_qr(_client(transport), concept="x" * 41)
+
+    assert transport.calls[0][3]["concept"] == "x" * 40

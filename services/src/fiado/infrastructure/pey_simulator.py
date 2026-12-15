@@ -24,6 +24,7 @@ from fiado.domain.money import cents_to_pesos
 from fiado.infrastructure.pey_client import (
     RATE_LIMITED,
     PeyError,
+    require_bank_safe_concept,
     require_expiration,
     require_https,
     require_phone_number,
@@ -129,6 +130,7 @@ class SimulatedPeyGateway:
         require_expiration(expiration_seconds)
         require_positive(amount_cents)
         require_phone_number(phone_number)
+        require_bank_safe_concept(concept)
         self._fail_if_armed(CALL_LIMIT, PUSH_REJECTED)
         transaction_id = _new_id("SIMTX")
         self._add_charge(
