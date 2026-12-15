@@ -681,7 +681,8 @@ npm run humo:jurado
   que sigue no corre.
 - `humo:jurado` cobra con código, como la dueña del jurado, los dos pagos que
   la siembra deja pendientes: la nota de Paty y un abono de Beto
-  (`JURADO_ABONO_BETO`, en pesos; no puede ser menor al abono mínimo del
+  (`JURADO_ABONO_BETO`, en pesos; con `JURADO_MINIMO_TEMPORAL=1` la dueña baja el abono mínimo a ese
+  abono, crea el cobro y lo regresa antes de esperar el pago; sin esa variable no puede ser menor al abono mínimo del
   negocio). Quien ya tiene su comprobante se salta.
 - Ningún cobro sale al celular de nadie: la prueba corta en el navegador
   cualquier petición de cobro con solicitud al celular.
