@@ -652,6 +652,49 @@ AWS_PROFILE=fiado npm run seed:jurado -- --user-pool-id <id del grupo de usuario
   pago la deja en sus registros como `payday_seed_phone_blocked`. En la app el
   botón sigue ahí: explica que es un cliente de ejemplo y ofrece «Agregar
   cliente». El cobro con código y el link no cambian.
+- Si boto3 falla con `MissingDependencyException … pip install "botocore[crt]"`
+  (pasa con las credenciales de `aws login`), corre el mismo comando con
+  credenciales temporales en el entorno: en PowerShell,
+  `aws configure export-credentials --profile fiado --format powershell | Out-String | Invoke-Expression`
+  y después `npm run seed:jurado …` sin `AWS_PROFILE`.
+
+### Cuentas y prueba de humo en la tienda real
+
+Tres comandos para comprobar la tienda desplegada con dinero de verdad (pagos
+de un centavo que hace una persona con su banco). Ninguno borra nada y los tres
+se pueden repetir.
+
+```bash
+AWS_PROFILE=fiado npm run cuentas:prod -- --user-pool-id <id del grupo de usuarios>
+npm run humo:prod
+npm run humo:jurado
+```
+
+- `cuentas:prod` crea o actualiza tres cuentas ficticias con la CLI de AWS:
+  `prueba-humo@fiado.example` y `duena@jurado.fiado.example` (dueñas) y
+  `empleado@jurado.fiado.example` (empleado). Las contraseñas se generan al azar
+  y viven solo en `../fiado-secretos/cuentas.txt`, fuera del repositorio
+  (`FIADO_CUENTAS` cambia la ruta). Si el archivo ya existe, se reutilizan. El
+  comando nunca las imprime.
+- `humo:prod` abre el sitio real (`FIADO_PROD_URL` lo cambia) en un navegador
+  visible de 375 × 812 y recorre: inicio público y libreta, el cliente «Prueba
+  Humo» con una nota de $0.01, cobro con código, comprobante sin sesión, el
+  empleado, pago desde Mi cuenta, límite de crédito, y Corte, En la calle, Por
+  revisar, modo mostrador y la Voz de Fiado. Se detiene dos veces con el código
+  en grande y un aviso en la terminal («Escanea el QR y paga $0.01») y espera
+  hasta 5 minutos a que la pantalla diga «Pagado» sola. Si un pago no llega, lo
+  que sigue no corre.
+- `humo:jurado` cobra con código, como la dueña del jurado, los dos pagos que
+  la siembra deja pendientes: la nota de Paty y un abono de Beto
+  (`JURADO_ABONO_BETO`, en pesos; con `JURADO_MINIMO_TEMPORAL=1` la dueña baja el abono mínimo a ese
+  abono, crea el cobro y lo regresa antes de esperar el pago; sin esa variable no puede ser menor al abono mínimo del
+  negocio). Quien ya tiene su comprobante se salta.
+- Ningún cobro sale al celular de nadie: la prueba corta en el navegador
+  cualquier petición de cobro con solicitud al celular.
+- Cada corrida deja `e2e/humo/reporte.md` y `e2e/humo/capturas/` (no se suben
+  al repositorio): qué pasó en cada paso, cuánto tardó cada aviso de pey, las
+  capturas y los errores de consola. Para correr un solo paso:
+  `npm run humo:prod -- -g " c\. "`.
 
 ### Alta de tiendas nuevas con su propia CLABE
 
