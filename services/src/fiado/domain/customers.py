@@ -6,6 +6,10 @@ from fiado.domain.errors import ValidationError
 from fiado.domain.payday import Payday
 
 MAX_NAME_LENGTH = 60
+MAX_CREDIT_LIMIT_CENTS = 10_000_000
+"""Tope del límite de crédito ($100,000.00): más alto es un error de dedo."""
+NEAR_LIMIT_PERCENT = 80
+"""Arriba de este porcentaje del límite, la tienda ve un aviso."""
 PHONE_DIGITS = 10
 
 
@@ -52,6 +56,21 @@ class Customer:
     auto_push_consent_at: int | None = None
     auto_push_consent_by: str | None = None
     """Quién registró el consentimiento: `customer:<id>` o el usuario que lo confirmó."""
+    credit_limit_cents: int | None = None
+    """Hasta cuánto se le fía. Sin valor, no tiene límite. Solo lo fija la dueña."""
+
+    @property
+    def credit_available_cents(self) -> int | None:
+        """Cuánto más se le puede fiar. Sin límite, no hay tope."""
+        if self.credit_limit_cents is None:
+            return None
+        return max(0, self.credit_limit_cents - self.balance_cents)
+
+    @property
+    def near_credit_limit(self) -> bool:
+        """Su saldo va arriba del 80 % de su límite."""
+        limit = self.credit_limit_cents
+        return limit is not None and self.balance_cents * 100 > limit * NEAR_LIMIT_PERCENT
 
     @property
     def owes(self) -> bool:
@@ -104,3 +123,16 @@ def normalize_phone(phone: object) -> str:
     if len(digits) != PHONE_DIGITS or any(c not in " -()+0123456789" for c in phone.strip()):
         raise ValidationError("El celular debe tener 10 dígitos.", "INVALID_PHONE")
     return digits
+
+
+def require_credit_limit(limit: object) -> int | None:
+    """El límite que mandó la dueña: centavos enteros positivos, o `None` para quitarlo."""
+    if limit is None:
+        return None
+    valid = isinstance(limit, int) and not isinstance(limit, bool)
+    if not valid or not 100 <= limit <= MAX_CREDIT_LIMIT_CENTS:  # type: ignore[operator]
+        raise ValidationError(
+            "El límite va de $1.00 a $100,000.00, o déjalo vacío para quitarlo.",
+            "INVALID_CREDIT_LIMIT",
+        )
+    return limit  # type: ignore[return-value]

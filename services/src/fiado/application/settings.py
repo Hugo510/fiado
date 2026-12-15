@@ -22,6 +22,9 @@ class Settings:
     def payment_link_enabled(self) -> bool:
         return self.current().payment_link_enabled
 
+    def credit_limits_enabled(self) -> bool:
+        return self.current().credit_limits_enabled
+
     def view(self, actor: Actor) -> StoreSettings:
         actor.require_owner()
         return self.current()
@@ -35,6 +38,7 @@ class Settings:
         payday_hour: object = None,
         payday_retry_hour: object = None,
         payment_link_enabled: object = None,
+        credit_limits_enabled: object = None,
     ) -> StoreSettings:
         actor.require_owner()
         updated = self.current().changed(
@@ -43,6 +47,7 @@ class Settings:
             payday_hour=payday_hour,
             payday_retry_hour=payday_retry_hour,
             payment_link_enabled=payment_link_enabled,
+            credit_limits_enabled=credit_limits_enabled,
         )
         self._ledger.put_settings(updated)
         return updated

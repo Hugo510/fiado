@@ -5,6 +5,7 @@
   "GET /api/me": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/customers": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "POST /api/customers": { "handler": "fiado.entrypoints.api.handler", "auth": true },
+  "PUT /api/customers/{id}/credit-limit": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/customers/{id}/debts": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "POST /api/debts": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "POST /api/debts/{id}/cancel": { "handler": "fiado.entrypoints.api.handler", "auth": true },

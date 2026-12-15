@@ -34,6 +34,10 @@ class StoreSettings:
     """«Crear un link de pago» al cobrar. Apagado mientras no se sepa si pey deja
     quitar la tarjeta de su página de pago; lo enciende el dueño en Ajustes."""
 
+    credit_limits_enabled: bool = True
+    """Límite de crédito por cliente. Encendido no cambia nada hasta que la dueña
+    le pone límite a alguien; apagado, ningún límite se aplica ni se muestra."""
+
     @property
     def payday_hours(self) -> PaydayHours:
         return PaydayHours(self.payday_hour, self.payday_retry_hour)
@@ -46,9 +50,17 @@ class StoreSettings:
         payday_hour: object = None,
         payday_retry_hour: object = None,
         payment_link_enabled: object = None,
+        credit_limits_enabled: object = None,
     ) -> "StoreSettings":
         """Aplica lo que el dueño mandó. `None` deja el valor como está."""
         updated = self
+        if credit_limits_enabled is not None:
+            if not isinstance(credit_limits_enabled, bool):
+                raise ValidationError(
+                    "Indica si el límite de crédito queda encendido o apagado.",
+                    "INVALID_SETTINGS",
+                )
+            updated = replace(updated, credit_limits_enabled=credit_limits_enabled)
         if payment_link_enabled is not None:
             if not isinstance(payment_link_enabled, bool):
                 raise ValidationError(

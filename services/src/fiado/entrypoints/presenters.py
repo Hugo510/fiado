@@ -42,6 +42,10 @@ def customer(item: Customer, actor: Actor) -> dict[str, Any]:
         "disputedCents": item.disputed_cents,
         "disputedCount": item.disputed_count,
         "payday": payday(item),
+        # El empleado también ve cuánto le queda: es lo que le impide pasarse.
+        "creditLimitCents": item.credit_limit_cents,
+        "creditAvailableCents": item.credit_available_cents,
+        "nearCreditLimit": item.near_credit_limit,
     }
     if actor.is_owner:
         view |= {
@@ -264,6 +268,7 @@ def settings(item: StoreSettings) -> dict[str, Any]:
         "paydayRetryHour": item.payday_retry_hour,
         "paydayPushValiditySeconds": item.payday_push_validity_seconds,
         "paymentLinkEnabled": item.payment_link_enabled,
+        "creditLimitsEnabled": item.credit_limits_enabled,
     }
 
 
@@ -279,6 +284,8 @@ def public_account(item: PublicAccount, *, demo: bool = False) -> dict[str, Any]
             "availableCents": item.customer.available_cents,
             "disputedCents": item.customer.disputed_cents,
             "payday": payday(item.customer),
+            "creditLimitCents": item.customer.credit_limit_cents,
+            "creditAvailableCents": item.customer.credit_available_cents,
         },
         "debts": [public_debt(each) for each in item.debts],
         "pendingCharges": [

@@ -354,7 +354,12 @@ def payment_recorder() -> RecordPeyPayments:
 
 @cache
 def customers() -> Customers:
-    return Customers(ledger=ledger(), clock=_clock, new_id=_new_id)
+    return Customers(
+        ledger=ledger(),
+        clock=_clock,
+        new_id=_new_id,
+        credit_limits_enabled=settings().credit_limits_enabled,
+    )
 
 
 @cache

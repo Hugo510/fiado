@@ -7,7 +7,7 @@ sin decir por qué.
 """
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 from fiado.application.charges import Charges
@@ -105,6 +105,9 @@ class PublicAccess:
         if self._charges().expire_due_of(customer.id):
             customer = self._ledger.get_customer(customer.id) or customer
         page = self._ledger.list_customer_receipts(customer.id, limit=RECENT_RECEIPTS)
+        if not settings.credit_limits_enabled:
+            # Apagado en Ajustes: el cliente no ve un límite que no se aplica.
+            customer = replace(customer, credit_limit_cents=None)
         return PublicAccount(
             store_name=settings.store_name,
             customer=customer,

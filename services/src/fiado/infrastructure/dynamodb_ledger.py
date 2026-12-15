@@ -39,7 +39,7 @@ from fiado.domain.debts import (
     ForgiveReason,
     oldest_open_at,
 )
-from fiado.domain.errors import Conflict, NotFound
+from fiado.domain.errors import Conflict, CreditLimitExceeded, NotFound
 from fiado.domain.ids import id_floor
 from fiado.domain.payday import (
     PAYRUN_RETENTION_DAYS,
@@ -84,6 +84,8 @@ _BATCH_GET_SIZE = 100
 # condición que ya no se cumple u otra transacción tocando los mismos registros.
 _RETRYABLE_CODES = frozenset({"ConditionalCheckFailed", "TransactionConflict", "None"})
 OLDEST_ATTRIBUTE = "oldestOpenDebtAt"
+CREDIT_LIMIT_ATTRIBUTE = "creditLimitCents"
+_ADD_DEBT_ROUNDS = 4
 OUTSIDE_CLOSURE_PREFIX = "CLOSEOUT#"
 _NOT_EXISTS = "attribute_not_exists(PK)"
 _EXISTS = "attribute_exists(PK)"
@@ -402,6 +404,9 @@ class DynamoDbLedger:
             payment_link_enabled=bool(
                 item.get("paymentLinkEnabled", defaults.payment_link_enabled)
             ),
+            credit_limits_enabled=bool(
+                item.get("creditLimitsEnabled", defaults.credit_limits_enabled)
+            ),
         )
 
     def put_settings(self, settings: StoreSettings) -> None:
@@ -418,6 +423,7 @@ class DynamoDbLedger:
                 "paydayRetryHour": _n(settings.payday_retry_hour),
                 "paydayPushValiditySeconds": _n(settings.payday_push_validity_seconds),
                 "paymentLinkEnabled": {"BOOL": settings.payment_link_enabled},
+                "creditLimitsEnabled": {"BOOL": settings.credit_limits_enabled},
             },
         )
 
@@ -426,7 +432,7 @@ class DynamoDbLedger:
 
     # --- Deudas ------------------------------------------------------------------
 
-    def add_debt(self, debt: Debt) -> None:
+    def add_debt(self, debt: Debt, *, enforce_credit_limit: bool = True) -> None:
         item = {
             "PK": self._pk,
             "SK": _s(f"DEBT#{debt.id}"),
@@ -447,38 +453,66 @@ class DynamoDbLedger:
         }
         if debt.created_by_label:
             item["createdByLabel"] = _s(debt.created_by_label)
-        customer = self.get_customer(debt.customer_id)
-        if customer is None:
-            raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND")
-        # La nota nueva es la más vieja solo si el cliente no tenía otra abierta
-        # (o si el reloj va atrás, en pruebas). Se intenta primero lo que dice la
-        # lectura; si otra escritura lo cambió en ese instante, lo contrario.
-        oldest = customer.oldest_open_debt_at
-        becomes_oldest = oldest is None or debt.created_at < oldest
-        for attempt, as_oldest in enumerate((becomes_oldest, not becomes_oldest)):
-            try:
-                self._transact(
-                    {
-                        "Put": {
-                            "TableName": self._table,
-                            "Item": item,
-                            "ConditionExpression": _NOT_EXISTS,
-                        }
-                    },
-                    self._customer_update(
-                        debt.customer_id,
-                        balance=debt.amount_cents,
-                        **(
-                            {"oldest_if_older": debt.created_at}
-                            if as_oldest
-                            else {"oldest_not_after": debt.created_at}
+        # Cada vuelta lee al cliente y escribe con lo leído como condición. Si otra
+        # escritura lo cambió en ese instante, la siguiente vuelta lee de nuevo y
+        # decide con el saldo real: o cabe, o ya pasó el límite.
+        for _ in range(_ADD_DEBT_ROUNDS):
+            customer = self.get_customer(debt.customer_id)
+            if customer is None:
+                raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND")
+            limit = customer.credit_limit_cents if enforce_credit_limit else None
+            if limit is not None and customer.balance_cents + debt.amount_cents > limit:
+                raise CreditLimitExceeded(available_cents=customer.credit_available_cents or 0)
+            # La nota nueva es la más vieja solo si el cliente no tenía otra abierta
+            # (o si el reloj va atrás, en pruebas). Se intenta primero lo que dice la
+            # lectura; si otra escritura lo cambió en ese instante, lo contrario.
+            oldest = customer.oldest_open_debt_at
+            becomes_oldest = oldest is None or debt.created_at < oldest
+            for as_oldest in (becomes_oldest, not becomes_oldest):
+                try:
+                    self._transact(
+                        {
+                            "Put": {
+                                "TableName": self._table,
+                                "Item": item,
+                                "ConditionExpression": _NOT_EXISTS,
+                            }
+                        },
+                        self._customer_update(
+                            debt.customer_id,
+                            balance=debt.amount_cents,
+                            credit_limit=limit,
+                            no_credit_limit=enforce_credit_limit and limit is None,
+                            **(
+                                {"oldest_if_older": debt.created_at}
+                                if as_oldest
+                                else {"oldest_not_after": debt.created_at}
+                            ),
                         ),
-                    ),
+                    )
+                    return
+                except Conflict:
+                    continue
+        raise Conflict("El estado cambió. Vuelve a intentarlo.")
+
+    def set_credit_limit(self, customer_id: str, limit_cents: int | None) -> Customer:
+        if limit_cents is None:
+            try:
+                response = self._client.update_item(
+                    TableName=self._table,
+                    Key={"PK": self._pk, "SK": _s(f"CUST#{customer_id}")},
+                    UpdateExpression=f"REMOVE {CREDIT_LIMIT_ATTRIBUTE}",
+                    ConditionExpression=_EXISTS,
+                    ReturnValues="ALL_NEW",
                 )
-                return
-            except Conflict:
-                if attempt:
-                    raise  # otra escritura tocó al cliente en ese instante: se puede reintentar
+            except ClientError as error:
+                if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                    raise
+                raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND") from None
+            return _customer(_plain(response["Attributes"]))
+        return self._update_customer(
+            customer_id, f"SET {CREDIT_LIMIT_ATTRIBUTE} = :limit", {":limit": _n(limit_cents)}
+        )
 
     def get_debt(self, debt_id: str) -> Debt | None:
         item = self._get(f"DEBT#{debt_id}")
@@ -1168,6 +1202,8 @@ class DynamoDbLedger:
         clear_oldest: bool = False,
         oldest_if_older: int | None = None,
         oldest_not_after: int | None = None,
+        credit_limit: int | None = None,
+        no_credit_limit: bool = False,
     ) -> dict[str, Any]:
         """Suma al saldo y a lo apartado del cliente, en la misma transacción que sus notas.
 
@@ -1189,6 +1225,17 @@ class DynamoDbLedger:
             values[":own"] = _s(own_charge)
         elif release_own_charge:
             removes.append(CUSTOMER_CHARGE_ATTRIBUTE)
+        if credit_limit is not None:
+            # El límite sigue siendo el leído y el saldo, ya con esta nota, cabe en él.
+            condition += (
+                f" AND {CREDIT_LIMIT_ATTRIBUTE} = :creditLimit AND balanceCents <= :creditRoom"
+            )
+            values |= {
+                ":creditLimit": _n(credit_limit),
+                ":creditRoom": _n(credit_limit - balance),
+            }
+        elif no_credit_limit:
+            condition += f" AND attribute_not_exists({CREDIT_LIMIT_ATTRIBUTE})"
         if expect_balance is not None:
             condition += " AND balanceCents = :seenBalance"
             values[":seenBalance"] = _n(expect_balance)
@@ -1281,6 +1328,9 @@ def _customer(item: dict[str, Any]) -> Customer:
             int(item["autoPushConsentAt"]) if "autoPushConsentAt" in item else None
         ),
         auto_push_consent_by=item.get("autoPushConsentBy"),
+        credit_limit_cents=(
+            int(item[CREDIT_LIMIT_ATTRIBUTE]) if CREDIT_LIMIT_ATTRIBUTE in item else None
+        ),
     )
 
 

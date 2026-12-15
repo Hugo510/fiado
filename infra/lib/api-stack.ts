@@ -128,6 +128,7 @@ export const API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = 
   [apigwv2.HttpMethod.GET, "/api/me"],
   [apigwv2.HttpMethod.GET, "/api/customers"],
   [apigwv2.HttpMethod.POST, "/api/customers"],
+  [apigwv2.HttpMethod.PUT, "/api/customers/{id}/credit-limit"],
   [apigwv2.HttpMethod.GET, "/api/customers/{id}/debts"],
   [apigwv2.HttpMethod.POST, "/api/debts"],
   [apigwv2.HttpMethod.POST, "/api/debts/{id}/cancel"],

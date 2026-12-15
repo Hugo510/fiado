@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from fiado.application.ports import Ledger
 from fiado.domain.charges import Charge
-from fiado.domain.customers import Customer, new_customer
+from fiado.domain.customers import Customer, new_customer, require_credit_limit
 from fiado.domain.debts import Debt, DebtStatus, ForgiveReason, new_debt
 from fiado.domain.errors import NotFound
 from fiado.domain.roles import Actor
@@ -25,10 +25,18 @@ class CustomerDebts:
 
 
 class Customers:
-    def __init__(self, *, ledger: Ledger, clock: Callable[[], int], new_id: Callable[[], str]):
+    def __init__(
+        self,
+        *,
+        ledger: Ledger,
+        clock: Callable[[], int],
+        new_id: Callable[[], str],
+        credit_limits_enabled: Callable[[], bool] = lambda: True,
+    ):
         self._ledger = ledger
         self._clock = clock
         self._new_id = new_id
+        self._credit_limits_enabled = credit_limits_enabled
 
     def register(self, *, name: object, phone: object, consent: object) -> Customer:
         customer = new_customer(
@@ -54,8 +62,19 @@ class Customers:
             now=self._clock(),
             created_by_label=actor.label,
         )
-        self._ledger.add_debt(debt)
+        # La regla del límite la aplica la libreta, como condición de la misma escritura.
+        self._ledger.add_debt(debt, enforce_credit_limit=self._credit_limits_enabled())
         return debt
+
+    def set_credit_limit(self, actor: Actor, customer_id: str, limit_cents: object) -> Customer:
+        """Fija, cambia o quita (`None`) el límite de crédito. Solo la dueña.
+
+        Puede quedar abajo de lo que ya debe: no se le fía más hasta que pague.
+        """
+        actor.require_owner()
+        return self._ledger.set_credit_limit(
+            self._customer(customer_id).id, require_credit_limit(limit_cents)
+        )
 
     def debts_of(self, actor: Actor, customer_id: str) -> CustomerDebts:
         """El dueño ve todo el historial; el empleado, lo que se debe y lo recién pagado."""

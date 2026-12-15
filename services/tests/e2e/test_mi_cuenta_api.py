@@ -72,6 +72,8 @@ def test_el_cliente_abre_su_enlace_sin_sesion_y_ve_solo_lo_suyo(api: Api, emit, 
         "availableCents": 10_000,
         "disputedCents": 0,
         "payday": None,
+        "creditLimitCents": None,
+        "creditAvailableCents": None,
     }
     assert [(d["concept"], d["remainingCents"]) for d in account["debts"]] == [("Nota 2", 10_000)]
     assert [r["folio"] for r in account["receipts"]] == [receipt["folio"]]
@@ -185,6 +187,7 @@ def test_los_ajustes_los_cambia_el_dueno_y_surten_efecto_al_instante(api: Api) -
         "paydayRetryHour": 18,
         "paydayPushValiditySeconds": 600,
         "paymentLinkEnabled": False,
+        "creditLimitsEnabled": True,
     }
 
     # El link de pago nace apagado: lo enciende el dueño y la app se entera.

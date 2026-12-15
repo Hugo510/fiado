@@ -471,8 +471,16 @@ class Ledger(Protocol):
 
     def list_customers(self) -> Sequence[Customer]: ...
 
-    def add_debt(self, debt: Debt) -> None:
-        """Guarda la deuda y sube el saldo del cliente. `NotFound` si el cliente no existe."""
+    def add_debt(self, debt: Debt, *, enforce_credit_limit: bool = True) -> None:
+        """Guarda la deuda y sube el saldo del cliente. `NotFound` si el cliente no existe.
+
+        Si el cliente tiene límite de crédito y la nota dejaría su saldo arriba de él,
+        lanza `CreditLimitExceeded`. La regla es condición de la misma escritura: dos
+        notas simultáneas no pueden pasar juntas el límite.
+        """
+
+    def set_credit_limit(self, customer_id: str, limit_cents: int | None) -> Customer:
+        """Fija o quita (`None`) el límite de crédito del cliente."""
 
     def get_debt(self, debt_id: str) -> Debt | None: ...
 

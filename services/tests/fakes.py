@@ -43,7 +43,7 @@ from fiado.domain.charges import (
 )
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt, DisputeReason, ForgiveReason, oldest_open_at
-from fiado.domain.errors import Conflict, NotFound
+from fiado.domain.errors import Conflict, CreditLimitExceeded, NotFound
 from fiado.domain.invariants import balance_violations
 from fiado.domain.payday import Payday, PayRun, RunResult
 from fiado.domain.payments import PaymentNotification
@@ -286,12 +286,19 @@ class InMemoryLedger:
     def list_customers(self) -> Sequence[Customer]:
         return list(self.customers.values())
 
-    def add_debt(self, debt: Debt) -> None:
+    def add_debt(self, debt: Debt, *, enforce_credit_limit: bool = True) -> None:
         if debt.customer_id not in self.customers:
             raise NotFound("No encontramos a ese cliente.", "CUSTOMER_NOT_FOUND")
+        customer = self.customers[debt.customer_id]
+        limit = customer.credit_limit_cents if enforce_credit_limit else None
+        if limit is not None and customer.balance_cents + debt.amount_cents > limit:
+            raise CreditLimitExceeded(available_cents=customer.credit_available_cents or 0)
         self.debts[debt.id] = debt
         self._add(debt.customer_id, balance=debt.amount_cents)
         self._refresh_oldest(debt.customer_id)
+
+    def set_credit_limit(self, customer_id: str, limit_cents: int | None) -> Customer:
+        return self._change_customer(customer_id, credit_limit_cents=limit_cents)
 
     def get_debt(self, debt_id: str) -> Debt | None:
         return self.debts.get(debt_id)

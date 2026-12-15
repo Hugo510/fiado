@@ -107,6 +107,8 @@ def test_el_cliente_ve_solo_lo_suyo(shop: Shop) -> None:
         "availableCents": 7_500,
         "disputedCents": 0,
         "payday": None,
+        "creditLimitCents": None,
+        "creditAvailableCents": None,
     }
     assert [(d["concept"], d["amountCents"], d["remainingCents"]) for d in view["debts"]] == [
         ("Nota 2", 12_000, 10_000)

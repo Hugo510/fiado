@@ -150,6 +150,7 @@ def me() -> Response:
                 "name": bootstrap.store_name(),
                 "minPartialCents": settings.min_partial_cents,
                 "paymentLinkEnabled": settings.payment_link_enabled,
+                "creditLimitsEnabled": settings.credit_limits_enabled,
                 # La web no adivina si es la tienda de demostración: lo dice el servidor.
                 "demo": bootstrap.demo_mode(),
             },
@@ -173,6 +174,23 @@ def register_customer() -> Response:
     )
     logger.info("customer_registered", extra={"customer_id": customer.id, "by": actor.user_id})
     return _json({"customer": presenters.customer(customer, actor)}, 201)
+
+
+@app.put("/api/customers/<customer_id>/credit-limit")
+def set_credit_limit(customer_id: str) -> Response:
+    actor = current_actor()
+    customer = bootstrap.customers().set_credit_limit(
+        actor, customer_id, _body().get("creditLimitCents")
+    )
+    logger.info(
+        "credit_limit_changed",
+        extra={
+            "customer_id": customer.id,
+            "by": actor.user_id,
+            "has_limit": customer.credit_limit_cents is not None,
+        },
+    )
+    return _json({"customer": presenters.customer(customer, actor)})
 
 
 @app.get("/api/customers/<customer_id>/debts")
@@ -426,6 +444,7 @@ def put_settings() -> Response:
         payday_hour=body.get("paydayHour"),
         payday_retry_hour=body.get("paydayRetryHour"),
         payment_link_enabled=body.get("paymentLinkEnabled"),
+        credit_limits_enabled=body.get("creditLimitsEnabled"),
     )
     logger.info(
         "settings_changed",
@@ -435,6 +454,7 @@ def put_settings() -> Response:
             "payday_hour": updated.payday_hour,
             "payday_retry_hour": updated.payday_retry_hour,
             "payment_link_enabled": updated.payment_link_enabled,
+            "credit_limits_enabled": updated.credit_limits_enabled,
             "by": actor.user_id,
         },
     )

@@ -163,6 +163,7 @@ def test_las_rutas_del_fiado_piden_usuario_y_dicen_quien_es(api: Api) -> None:
                 "name": "Mi negocio",
                 "minPartialCents": 1_000,
                 "paymentLinkEnabled": False,
+                "creditLimitsEnabled": True,
                 "demo": False,
             },
         },
@@ -187,6 +188,9 @@ def test_el_empleado_ve_el_saldo_de_cada_cliente_pero_no_celulares_ni_el_corte(a
         "disputedCents": 0,
         "disputedCount": 0,
         "payday": None,
+        "creditLimitCents": None,
+        "creditAvailableCents": None,
+        "nearCreditLimit": False,
     }
     assert (as_owner["balanceCents"], as_owner["phone"]) == (15_050, "5555550101")
     employee_view = json.dumps(api.get(f"/api/customers/{customer_id}/debts", EMPLOYEE)[1])
