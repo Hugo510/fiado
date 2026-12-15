@@ -645,10 +645,13 @@ AWS_PROFILE=fiado npm run seed:jurado -- --user-pool-id <id del grupo de usuario
   aviso de pey. Deja a Paty con una nota de $1.00 y avisa que a Beto le falta un
   abono de $1.00; al pagarlos con CoDi salen comprobantes de verdad.
 - Chela queda con día de pago hoy y sale en «Hoy cobran», sin cobro automático:
-  la siembra nunca lo autoriza a un cliente ficticio. Además, el proceso del día
-  de pago no manda solicitudes a celulares del rango de la siembra
-  (`55000001xx`), aunque alguien se lo encienda a mano: lo deja en sus registros
-  como `payday_seed_phone_blocked`.
+  la siembra nunca lo autoriza a un cliente ficticio.
+- A un celular del rango de la siembra (`55000001xx`) nunca sale una solicitud
+  de cobro, por ningún camino: el servidor la rechaza con `EXAMPLE_PHONE` desde
+  el mostrador, «Mandar el cobro ahora» y Mi cuenta, y el proceso del día de
+  pago la deja en sus registros como `payday_seed_phone_blocked`. En la app el
+  botón sigue ahí: explica que es un cliente de ejemplo y ofrece «Agregar
+  cliente». El cobro con código y el link no cambian.
 
 ### Alta de tiendas nuevas con su propia CLABE
 

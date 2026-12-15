@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from fiado.domain.errors import ValidationError
+from fiado.domain.errors import Conflict, ValidationError
 from fiado.domain.payday import Payday
 
 MAX_NAME_LENGTH = 60
@@ -111,6 +111,27 @@ def new_customer(
         consent_at=now,
         created_at=now,
     )
+
+
+SEED_PHONE_PREFIX = "55000001"
+"""Los celulares ficticios de la siembra: 55 0000 0100 a 0199. No son de nadie."""
+
+
+def is_seed_phone(phone: str) -> bool:
+    """Un celular del rango de la siembra: ahí nunca sale una solicitud de cobro."""
+    return phone.startswith(SEED_PHONE_PREFIX)
+
+
+class ExamplePhonePush(Conflict):
+    """Candado: a un cliente de ejemplo no se le manda ninguna solicitud al celular."""
+
+    code = "EXAMPLE_PHONE"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Es un cliente de ejemplo con número ficticio. Para probar el cobro al "
+            "celular, agrégate como cliente con tu propio número."
+        )
 
 
 def normalize_phone(phone: object) -> str:

@@ -30,9 +30,8 @@ from fiado.application.customers import Customers
 from fiado.application.disputes import Disputes
 from fiado.application.paydays import Paydays
 from fiado.domain.charges import Charge
-from fiado.domain.customers import Customer
+from fiado.domain.customers import SEED_PHONE_PREFIX, Customer
 from fiado.domain.debts import Debt
-from fiado.domain.payday import SEED_PHONE_PREFIX
 from fiado.domain.roles import Actor
 
 DAY = 24 * 60 * 60

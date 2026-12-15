@@ -30,7 +30,7 @@ from fiado.domain.charges import (
     split_oldest_first,
     split_whole_debts,
 )
-from fiado.domain.customers import Customer
+from fiado.domain.customers import Customer, ExamplePhonePush, is_seed_phone
 from fiado.domain.debts import Debt
 from fiado.domain.errors import Conflict, NotFound, ValidationError
 from fiado.domain.payments import Channel
@@ -274,6 +274,10 @@ class Charges:
         #    Si otra escritura cambió las notas, se vuelve a leer y se reintenta.
         for attempt in range(MAX_RESERVE_ATTEMPTS):
             customer, debts, split = split_now()
+            if channel is Channel.PUSH and is_seed_phone(customer.phone):
+                # Candado de todos los caminos (mostrador, «Hoy cobran», Mi cuenta y el
+                # proceso del día de pago): antes de apartar nada y de llamar a pey.
+                raise ExamplePhonePush()
             if attempt == 0:
                 self._settings.before_new_charge(channel, customer)
             charge = new_charge(

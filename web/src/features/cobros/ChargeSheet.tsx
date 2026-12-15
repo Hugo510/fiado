@@ -11,6 +11,7 @@ import { useSession } from "@/features/sesion/SessionProvider";
 import { ApiError } from "@/lib/api";
 import { completeTourStep } from "@/lib/demo";
 import { ConfirmPhone } from "./ConfirmPhone";
+import { ExamplePhoneNotice, isExamplePhoneError } from "./ExamplePhoneNotice";
 import { formatCents } from "@/lib/money";
 import type { Channel, Charge, Customer } from "@/lib/types";
 
@@ -38,6 +39,8 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
   const [linkUnavailable, setLinkUnavailable] = useState(false);
   // Mandar al celular pide un segundo paso: confirmar a qué número sale.
   const [confirmingPhone, setConfirmingPhone] = useState(false);
+  // Cliente de ejemplo: en lugar de confirmar el número, se explica por qué no sale.
+  const [examplePhone, setExamplePhone] = useState(false);
   // La clave identifica este intento de cobro: se renueva al abrir la hoja.
   const key = useRef(newIdempotencyKey());
   useEffect(() => {
@@ -45,6 +48,7 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
   }, [open, debtIds, amountCents]);
   const close = () => {
     setConfirmingPhone(false);
+    setExamplePhone(false);
     setError(null);
     onClose();
   };
@@ -64,6 +68,12 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
       setConfirmingPhone(false);
       onCreated(created);
     } catch (failure) {
+      if (isExamplePhoneError(failure)) {
+        // El candado del servidor: mismo aviso que si la app lo hubiera sabido antes.
+        setConfirmingPhone(false);
+        setExamplePhone(true);
+        return;
+      }
       if (failure instanceof ApiError && failure.code === "CHANNEL_UNAVAILABLE") {
         setLinkUnavailable(true);
       }
@@ -76,7 +86,9 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
   const first = customer.name.split(" ")[0];
   return (
     <Sheet open={open} onClose={close} title={`Cobrar a ${first}`} fill>
-      {confirmingPhone ? (
+      {examplePhone ? (
+        <ExamplePhoneNotice onAdd={close} onBack={() => setExamplePhone(false)} />
+      ) : confirmingPhone ? (
         <ConfirmPhone
           customer={customer}
           amountCents={amountCents}
@@ -127,7 +139,8 @@ export function ChargeSheet({ open, customer, debtIds, amountCents, onClose, onC
               disabled={busy !== null}
               onClick={() => {
                 setError(null);
-                setConfirmingPhone(true);
+                if (customer.examplePhone) setExamplePhone(true);
+                else setConfirmingPhone(true);
               }}
               icon={<Smartphone className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
             >

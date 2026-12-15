@@ -17,7 +17,7 @@ from fiado.application.ports import Ledger, PaymentGatewayError
 from fiado.application.settings import Settings
 from fiado.application.summary import business_zone
 from fiado.domain.charges import Charge, ChargeStatus, customer_actor_id
-from fiado.domain.customers import Customer
+from fiado.domain.customers import Customer, is_seed_phone
 from fiado.domain.errors import Conflict, DomainError, NotFound, ValidationError
 from fiado.domain.payday import (
     SYSTEM_ACTOR,
@@ -25,7 +25,6 @@ from fiado.domain.payday import (
     RunResult,
     TodayStatus,
     auto_push_skip,
-    is_seed_phone,
     new_payday,
     today_status,
 )

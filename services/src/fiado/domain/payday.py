@@ -24,8 +24,6 @@ MIN_PUSH_VALIDITY_SECONDS = 360
 MAX_PUSH_VALIDITY_SECONDS = 24 * 60 * 60
 PAYRUN_RETENTION_DAYS = 90
 SYSTEM_ACTOR = "system:payday"
-SEED_PHONE_PREFIX = "55000001"
-"""Los celulares ficticios de la siembra: 55 0000 0100 a 0199. No son de nadie."""
 LAST_DAY = "LAST"
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 
@@ -103,11 +101,6 @@ def new_payday(frequency: object, day: object = None) -> Payday:
             "INVALID_PAYDAY",
         )
     return Payday(chosen, day)
-
-
-def is_seed_phone(phone: str) -> bool:
-    """Un celular del rango de la siembra: ahí nunca sale una solicitud automática."""
-    return phone.startswith(SEED_PHONE_PREFIX)
 
 
 def in_quiet_hours(at: time) -> bool:

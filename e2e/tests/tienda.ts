@@ -39,12 +39,13 @@ let sequence = 0;
  */
 export async function seedCustomer(
   notes: ReadonlyArray<readonly [concept: string, cents: number]>,
+  options: { readonly phone?: string } = {},
 ): Promise<Seeded> {
   sequence += 1;
   const tag = `${Date.now().toString(36)}${sequence}`.toUpperCase();
   const firstName = `Chela${tag}`;
   const name = `${firstName} Robles`;
-  const phone = `55${String(Date.now() + sequence).slice(-8)}`;
+  const phone = options.phone ?? `55${String(Date.now() + sequence).slice(-8)}`;
   const { customer } = await api<{ customer: { id: string } }>("dueña", "POST", "/api/customers", {
     name,
     phone,

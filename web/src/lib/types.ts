@@ -39,6 +39,8 @@ export interface Customer {
   readonly id: string;
   readonly name: string;
   readonly phoneMasked: string;
+  /** Cliente de ejemplo de la siembra (celular ficticio): no se le manda el cobro al celular. */
+  readonly examplePhone?: boolean;
   readonly owes: boolean;
   /** Lo que falta de sus notas. */
   readonly balanceCents: number;

@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from fiado.domain.payday import is_seed_phone
+from fiado.domain.customers import is_seed_phone
 from fiado.seeding.girasol import CHELA, CUSTOMERS, GirasolSeed, SeedMoment
 from tests.test_fiado_flow import EMPLOYEE, OWNER
 

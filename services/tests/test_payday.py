@@ -10,6 +10,7 @@ import pytest
 
 from fiado.application.paydays import Paydays
 from fiado.domain.charges import PAYMENT_GRACE_SECONDS, ChargeOrigin, ChargeStatus
+from fiado.domain.customers import ExamplePhonePush, is_seed_phone
 from fiado.domain.errors import Conflict, ValidationError
 from fiado.domain.payday import (
     Frequency,
@@ -22,7 +23,6 @@ from fiado.domain.payday import (
     auto_push_skip,
     decode_payday,
     in_quiet_hours,
-    is_seed_phone,
     new_payday,
     require_payday_hours,
 )
@@ -341,6 +341,48 @@ def test_candado_nunca_sale_a_un_celular_de_la_siembra(town: Town) -> None:
     town.at(date(2026, 12, 18), 9)
     assert town.paydays.run().advanced == 2
     assert town.paydays.run().seed_blocked == 0
+
+
+def test_candado_ningun_camino_manda_una_solicitud_a_un_celular_de_la_siembra(
+    town: Town,
+) -> None:
+    """Mostrador (por cantidad y por notas), «Mandar el cobro ahora» y Mi cuenta: a un
+    cliente de ejemplo no le sale la solicitud al celular. El código y el link, sí."""
+    chela = town.customer("Chela Robles", "5500000101", 20_000, 5_000)
+    town.fridays(chela, auto=False)
+    town.at(FRIDAY, 12)
+    charges = town.world.charges
+    [first, _] = town.ledger.list_open_debts(chela.id)
+    asked: list[str] = []
+    town.world.pey.create_push = lambda **_: asked.append("push")  # type: ignore[method-assign]
+
+    attempts = [
+        lambda: charges.create(EMPLOYEE, customer_id=chela.id, amount_cents=5_000, channel="PUSH"),
+        lambda: charges.create(OWNER, debt_ids=[first.id], channel="PUSH"),
+        lambda: town.paydays.push_now(OWNER, chela.id),
+        lambda: charges.create_for_customer(chela.id, channel="PUSH", everything=True),
+        lambda: charges.create_for_customer(chela.id, channel="PUSH", amount_cents=5_000),
+    ]
+    for attempt in attempts:
+        with pytest.raises(ExamplePhonePush) as error:
+            attempt()
+        assert error.value.code == "EXAMPLE_PHONE"
+        assert "cliente de ejemplo con número ficticio" in str(error.value)
+
+    # Ni se llamó a pey, ni quedó cobro, ni dinero apartado, ni corrida del día de pago.
+    assert asked == [] and town.ledger.charges == {}
+    assert town.ledger.customers[chela.id].reserved_cents == 0
+    assert town.ledger.pay_runs == {}
+
+    # El cobro con código y el link no cambian.
+    qr = charges.create(EMPLOYEE, customer_id=chela.id, amount_cents=5_000, channel="QR")
+    link = charges.create(OWNER, customer_id=chela.id, amount_cents=5_000, channel="LINK")
+    assert (qr.status, link.status) == (ChargeStatus.PENDING, ChargeStatus.PENDING)
+    # Y a un celular fuera del rango la solicitud sale como siempre.
+    del town.world.pey.create_push
+    lupita = town.customer("Lupita Ficticia", "5555550101", 8_000)
+    push = charges.create(EMPLOYEE, customer_id=lupita.id, amount_cents=8_000, channel="PUSH")
+    assert push.channel is Channel.PUSH and push.status is ChargeStatus.PENDING
 
 
 def test_nunca_en_horario_de_silencio(town: Town) -> None:

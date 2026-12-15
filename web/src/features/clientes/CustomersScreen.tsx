@@ -20,6 +20,7 @@ import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { PrimerosPasos } from "@/features/tiendas/PrimerosPasos";
 import { creditLimitsOn, creditOf, creditPillText } from "@/lib/credit";
+import { useAddCustomerRequest } from "@/lib/addCustomer";
 import { completeTourStep } from "@/lib/demo";
 import { formatCents, parsePesos } from "@/lib/money";
 import { normalizeText, parseQuickDebt } from "@/lib/quick";
@@ -75,6 +76,8 @@ function Customers({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [adding, setAdding] = useState(false);
+  // «Agregar cliente» pedido desde otra pantalla u hoja (el aviso del cliente de ejemplo).
+  useAddCustomerRequest(setAdding);
 
   const customers = useResource(
     "customers",
