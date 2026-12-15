@@ -179,7 +179,7 @@ en `web/src/app/globals.css`:
 | `/corte/` | Corte del día: cobrado (con su desglose por origen y cuántos fueron abonos), fiado, por cobrar, y «Buscar comprobante» por folio | Solo dueño |
 | `/excepciones/` | Bandeja "Por revisar": pagos que no saldaron ninguna nota. Se cierran con una nota | Solo dueño |
 | `/mostrador/` | Modo mostrador: pantalla sin navegación para dejar el teléfono junto a la caja. El último pago en grande, los cinco anteriores y el estado de la bocina; sin saldos, totales ni notas en duda. Mantiene la pantalla encendida si el navegador lo permite | Dueño y empleado |
-| `/cuenta/` | Sesión y bocina de cobros de este dispositivo (voz, campanita o silencio; decir el nombre o solo el monto; «Probar la bocina»). El dueño ve además los Ajustes del negocio: Mi cuenta encendida o apagada, el link de pago al cobrar (apagado por defecto), el abono mínimo y las horas del cobro automático del día de pago | Dueño y empleado |
+| `/cuenta/` | Sesión y bocina de cobros de este dispositivo (voz, campanita o silencio; «Voz de Fiado» pregrabada o «Voz del teléfono» cuando los audios están; decir el nombre o solo el monto; «Probar la bocina»). El dueño ve además los Ajustes del negocio: Mi cuenta encendida o apagada, el link de pago al cobrar (apagado por defecto), el abono mínimo y las horas del cobro automático del día de pago | Dueño y empleado |
 
 En la tienda de demostración todas las pantallas llevan arriba la franja
 «Tienda de demostración. Los datos son ficticios.», la libreta muestra el
@@ -759,6 +759,55 @@ pago, mensajes en su cola de fallos y casos sin resolver por más de un día.
 un correo o un teléfono después del despliegue, por ejemplo
 `aws sns subscribe --topic-arn <AlarmTopicArn> --protocol email --notification-endpoint <correo>`.
 Sin datos, las alarmas no suenan: una tienda sin movimiento no es una falla.
+
+### Voz de la bocina
+
+La bocina tiene dos voces. La «Voz del teléfono» es la del navegador
+(`speechSynthesis`). La «Voz de Fiado» son audios pregrabados con ElevenLabs:
+124 clips cortos (avisos, números del 1 al 99, centenas, «mil», «pesos»,
+«centavos»…) con los que la aplicación arma cada monto: «Recibiste ochenta y
+cinco pesos con cincuenta centavos». El catálogo y la función que convierte
+centavos en clips están en `web/src/lib/voz.ts`.
+
+El interruptor son los propios audios: si `web/public/voz/fiado/manifest.json`
+no existe o le falta un clip, la bocina usa la voz del teléfono como siempre y
+Ajustes no ofrece elegir. Para apagar la Voz de Fiado sin tocar código basta
+quitar esa carpeta del sitio; en un dispositivo, elegir «Voz del teléfono».
+
+Los audios se generan una sola vez, en la máquina de quien tiene la llave:
+
+```bash
+# PowerShell: $env:ELEVENLABS_API_KEY = "..."   ·   bash: export ELEVENLABS_API_KEY=...
+npm run voz -- --plan     # qué se grabaría y cuántos caracteres; no usa la red ni la llave
+npm run voz               # sin ELEVENLABS_VOICE_ID: lista voces en español y deja 3 muestras
+                          # en web/voz-muestras/ (git las ignora)
+# PowerShell: $env:ELEVENLABS_VOICE_ID = "<id>"  ·   bash: export ELEVENLABS_VOICE_ID=<id>
+npm run voz               # genera los clips que falten en web/public/voz/fiado/
+npm run voz -- --rehacer n-1,con   # vuelve a grabar solo esos clips
+```
+
+Es idempotente: no vuelve a generar lo que ya existe, y al final dice el peso
+total (meta: menos de 1.5 MB) y los créditos usados. La llave solo se lee de
+`ELEVENLABS_API_KEY`: no va en `.env.example`, en el repositorio ni en los
+registros. Los audios y el manifiesto sí se suben al repositorio.
+
+El nombre del cliente no se puede pregrabar: con la Voz de Fiado no se dice, y
+si el dispositivo tiene encendido «Decir el nombre del cliente» lo dice aparte
+la voz del teléfono («De Lupita»). Un pago por revisar suena con su tono y la
+Voz de Fiado dice «Pago por revisar», sin monto ni nombre. El service worker
+precarga el manifiesto y los audios al instalarse.
+
+## Declaración de componentes
+
+Servicios y piezas de terceros que usa Fiado:
+
+| Componente | Para qué | Qué datos recibe |
+| --- | --- | --- |
+| AWS (CDK, Lambda, API Gateway, DynamoDB, Cognito, S3, CloudFront) | Toda la infraestructura | Los datos del negocio, en la cuenta de AWS de la tienda |
+| pey | Cobros CoDi (QR, solicitud al celular y link de pago) y sus avisos | Monto, concepto y celular del cobro |
+| ElevenLabs | Voz de la bocina («Voz de Fiado») | Ninguno de clientes. Los audios se generaron una sola vez, desde una máquina de desarrollo, con las palabras del catálogo (números y avisos). La aplicación desplegada nunca llama a ElevenLabs |
+| Next.js, React, Tailwind CSS, lucide-react, qrcode | Aplicación web | Ninguno: corren en el navegador |
+| Nunito | Tipografía, servida desde el propio sitio | Ninguno |
 
 ## Convenciones
 
