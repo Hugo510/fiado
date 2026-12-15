@@ -25,7 +25,25 @@ const PAGO_LARGO_MS = 8 * 60_000;
 /** El abono de Beto, en pesos. No puede ser menor al abono mínimo del negocio. */
 const ABONO_BETO = process.env.JURADO_ABONO_BETO ?? "0.50";
 
+/**
+ * Con `JURADO_MINIMO_TEMPORAL=1`, si el abono no alcanza el abono mínimo del
+ * negocio, la dueña lo baja a ese abono en Ajustes, crea el cobro y lo regresa
+ * a como estaba antes de esperar el pago. Sin la variable, los ajustes no se tocan.
+ */
+const MINIMO_TEMPORAL = process.env.JURADO_MINIMO_TEMPORAL === "1";
+
 let duena: Sesion | null = null;
+
+/** La dueña cambia el abono mínimo del negocio en Ajustes. */
+async function fijarAbonoMinimo(page: Page, cents: number): Promise<void> {
+  await page.goto("/cuenta/");
+  const campo = page.getByLabel("Abono mínimo, en pesos");
+  await expect(campo).toBeVisible({ timeout: 30_000 });
+  if ((await campo.inputValue()) === (cents / 100).toFixed(2)) return;
+  await campo.fill((cents / 100).toFixed(2));
+  await page.getByRole("button", { name: `Guardar abono mínimo de ${pesos(cents)}` }).click();
+  await expect(page.getByText(`Abono mínimo: ${pesos(cents)}`)).toBeVisible({ timeout: 20_000 });
+}
 
 async function sesion(browser: Browser, bitacora: Bitacora): Promise<Page> {
   duena ??= await entrar(browser, CUENTA_DUENA);
@@ -97,16 +115,33 @@ test("4. Beto paga un abono", async ({ browser }) => {
       if (enCurso) {
         await page.goto(`/cobro/?id=${encodeURIComponent(enCurso.id)}`);
       } else {
-        await page.getByRole("button", { name: "Solo una parte" }).click();
-        const parte = page.getByRole("dialog", { name: "Cobrar una parte a Beto" });
-        await teclear(parte, ABONO_BETO);
-        const aviso = parte.getByRole("alert");
-        if ((await aviso.count()) > 0) {
-          await bitacora.captura(page, "abono-rechazado");
-          throw new Error(`La tienda no deja cobrar un abono de ${pesos(cents)}: ${await aviso.first().innerText()}`);
+        const minimo = Number(duena!.me.store.minPartialCents);
+        const bajar = MINIMO_TEMPORAL && cents < minimo;
+        try {
+          if (bajar) {
+            await fijarAbonoMinimo(page, cents);
+            bitacora.nota(`Abono mínimo del negocio bajado de ${pesos(minimo)} a ${pesos(cents)} para este cobro.`);
+            await abrirCliente(page, id);
+          }
+          await page.getByRole("button", { name: "Solo una parte" }).click();
+          const parte = page.getByRole("dialog", { name: "Cobrar una parte a Beto" });
+          await teclear(parte, ABONO_BETO);
+          const aviso = parte.getByRole("alert");
+          if ((await aviso.count()) > 0) {
+            await bitacora.captura(page, "abono-rechazado");
+            throw new Error(`La tienda no deja cobrar un abono de ${pesos(cents)}: ${await aviso.first().innerText()}`);
+          }
+          await parte.getByRole("button", { name: `Cobrar ${pesos(cents)}`, exact: true }).click();
+          await cobrarConCodigo(page);
+        } finally {
+          // El mínimo solo cuenta al crear el cobro: se regresa antes de esperar el pago.
+          if (bajar) {
+            const cobro = page.url();
+            await fijarAbonoMinimo(page, minimo);
+            bitacora.nota(`Abono mínimo del negocio de vuelta en ${pesos(minimo)}.`);
+            if (/\/cobro\/\?id=/.test(cobro)) await page.goto(cobro);
+          }
         }
-        await parte.getByRole("button", { name: `Cobrar ${pesos(cents)}`, exact: true }).click();
-        await cobrarConCodigo(page);
       }
       const monto = pesos(enCurso?.amountCents ?? cents);
       const segundos = await esperarPago(page, bitacora, monto, "Beto Saldana, abono");
