@@ -1,0 +1,633 @@
+{
+  "version": 1,
+  "voice": {
+    "id": "KaqDAydogRM91Fctgddi",
+    "name": "KaqDAydogRM91Fctgddi"
+  },
+  "model": "eleven_multilingual_v2",
+  "format": "mp3_22050_32",
+  "generatedAt": "2026-12-15T16:56:12.190Z",
+  "totalBytes": 404607,
+  "clips": {
+    "recibiste": {
+      "file": "recibiste.mp3",
+      "text": "Recibiste",
+      "bytes": 2943
+    },
+    "pago-recibido": {
+      "file": "pago-recibido.mp3",
+      "text": "Pago recibido.",
+      "bytes": 5346
+    },
+    "abono-recibido": {
+      "file": "abono-recibido.mp3",
+      "text": "Abono recibido.",
+      "bytes": 6077
+    },
+    "pago-de-demostracion": {
+      "file": "pago-de-demostracion.mp3",
+      "text": "Pago de demostración.",
+      "bytes": 6600
+    },
+    "nota-saldada": {
+      "file": "nota-saldada.mp3",
+      "text": "Nota saldada.",
+      "bytes": 5346
+    },
+    "se-pago-por-fuera": {
+      "file": "se-pago-por-fuera.mp3",
+      "text": "Se pagó por fuera.",
+      "bytes": 5659
+    },
+    "hoy-cobraste": {
+      "file": "hoy-cobraste.mp3",
+      "text": "Hoy cobraste",
+      "bytes": 3256
+    },
+    "cobro-enviado": {
+      "file": "cobro-enviado.mp3",
+      "text": "Cobro enviado.",
+      "bytes": 5137
+    },
+    "pago-por-revisar": {
+      "file": "pago-por-revisar.mp3",
+      "text": "Pago por revisar.",
+      "bytes": 6391
+    },
+    "n-1": {
+      "file": "n-1.mp3",
+      "text": "un",
+      "bytes": 1271
+    },
+    "n-2": {
+      "file": "n-2.mp3",
+      "text": "dos",
+      "bytes": 1584
+    },
+    "n-3": {
+      "file": "n-3.mp3",
+      "text": "tres",
+      "bytes": 1793
+    },
+    "n-4": {
+      "file": "n-4.mp3",
+      "text": "cuatro",
+      "bytes": 2107
+    },
+    "n-5": {
+      "file": "n-5.mp3",
+      "text": "cinco",
+      "bytes": 2002
+    },
+    "n-6": {
+      "file": "n-6.mp3",
+      "text": "seis",
+      "bytes": 1793
+    },
+    "n-7": {
+      "file": "n-7.mp3",
+      "text": "siete",
+      "bytes": 2002
+    },
+    "n-8": {
+      "file": "n-8.mp3",
+      "text": "ocho",
+      "bytes": 1793
+    },
+    "n-9": {
+      "file": "n-9.mp3",
+      "text": "nueve",
+      "bytes": 2002
+    },
+    "n-10": {
+      "file": "n-10.mp3",
+      "text": "diez",
+      "bytes": 1793
+    },
+    "n-11": {
+      "file": "n-11.mp3",
+      "text": "once",
+      "bytes": 1793
+    },
+    "n-12": {
+      "file": "n-12.mp3",
+      "text": "doce",
+      "bytes": 2002
+    },
+    "n-13": {
+      "file": "n-13.mp3",
+      "text": "trece",
+      "bytes": 2107
+    },
+    "n-14": {
+      "file": "n-14.mp3",
+      "text": "catorce",
+      "bytes": 2525
+    },
+    "n-15": {
+      "file": "n-15.mp3",
+      "text": "quince",
+      "bytes": 2107
+    },
+    "n-16": {
+      "file": "n-16.mp3",
+      "text": "dieciséis",
+      "bytes": 3047
+    },
+    "n-17": {
+      "file": "n-17.mp3",
+      "text": "diecisiete",
+      "bytes": 3256
+    },
+    "n-18": {
+      "file": "n-18.mp3",
+      "text": "dieciocho",
+      "bytes": 2734
+    },
+    "n-19": {
+      "file": "n-19.mp3",
+      "text": "diecinueve",
+      "bytes": 3256
+    },
+    "n-20": {
+      "file": "n-20.mp3",
+      "text": "veinte",
+      "bytes": 2107
+    },
+    "n-21": {
+      "file": "n-21.mp3",
+      "text": "veintiún",
+      "bytes": 2316
+    },
+    "n-22": {
+      "file": "n-22.mp3",
+      "text": "veintidós",
+      "bytes": 2943
+    },
+    "n-23": {
+      "file": "n-23.mp3",
+      "text": "veintitrés",
+      "bytes": 3047
+    },
+    "n-24": {
+      "file": "n-24.mp3",
+      "text": "veinticuatro",
+      "bytes": 3465
+    },
+    "n-25": {
+      "file": "n-25.mp3",
+      "text": "veinticinco",
+      "bytes": 3256
+    },
+    "n-26": {
+      "file": "n-26.mp3",
+      "text": "veintiséis",
+      "bytes": 3047
+    },
+    "n-27": {
+      "file": "n-27.mp3",
+      "text": "veintisiete",
+      "bytes": 3465
+    },
+    "n-28": {
+      "file": "n-28.mp3",
+      "text": "veintiocho",
+      "bytes": 2943
+    },
+    "n-29": {
+      "file": "n-29.mp3",
+      "text": "veintinueve",
+      "bytes": 3047
+    },
+    "n-30": {
+      "file": "n-30.mp3",
+      "text": "treinta",
+      "bytes": 2107
+    },
+    "n-31": {
+      "file": "n-31.mp3",
+      "text": "treinta y un",
+      "bytes": 2734
+    },
+    "n-32": {
+      "file": "n-32.mp3",
+      "text": "treinta y dos",
+      "bytes": 3047
+    },
+    "n-33": {
+      "file": "n-33.mp3",
+      "text": "treinta y tres",
+      "bytes": 3465
+    },
+    "n-34": {
+      "file": "n-34.mp3",
+      "text": "treinta y cuatro",
+      "bytes": 3674
+    },
+    "n-35": {
+      "file": "n-35.mp3",
+      "text": "treinta y cinco",
+      "bytes": 3674
+    },
+    "n-36": {
+      "file": "n-36.mp3",
+      "text": "treinta y seis",
+      "bytes": 3047
+    },
+    "n-37": {
+      "file": "n-37.mp3",
+      "text": "treinta y siete",
+      "bytes": 3465
+    },
+    "n-38": {
+      "file": "n-38.mp3",
+      "text": "treinta y ocho",
+      "bytes": 3465
+    },
+    "n-39": {
+      "file": "n-39.mp3",
+      "text": "treinta y nueve",
+      "bytes": 3674
+    },
+    "n-40": {
+      "file": "n-40.mp3",
+      "text": "cuarenta",
+      "bytes": 2316
+    },
+    "n-41": {
+      "file": "n-41.mp3",
+      "text": "cuarenta y un",
+      "bytes": 3047
+    },
+    "n-42": {
+      "file": "n-42.mp3",
+      "text": "cuarenta y dos",
+      "bytes": 3256
+    },
+    "n-43": {
+      "file": "n-43.mp3",
+      "text": "cuarenta y tres",
+      "bytes": 3465
+    },
+    "n-44": {
+      "file": "n-44.mp3",
+      "text": "cuarenta y cuatro",
+      "bytes": 3779
+    },
+    "n-45": {
+      "file": "n-45.mp3",
+      "text": "cuarenta y cinco",
+      "bytes": 3988
+    },
+    "n-46": {
+      "file": "n-46.mp3",
+      "text": "cuarenta y seis",
+      "bytes": 3465
+    },
+    "n-47": {
+      "file": "n-47.mp3",
+      "text": "cuarenta y siete",
+      "bytes": 3988
+    },
+    "n-48": {
+      "file": "n-48.mp3",
+      "text": "cuarenta y ocho",
+      "bytes": 3674
+    },
+    "n-49": {
+      "file": "n-49.mp3",
+      "text": "cuarenta y nueve",
+      "bytes": 3674
+    },
+    "n-50": {
+      "file": "n-50.mp3",
+      "text": "cincuenta",
+      "bytes": 2525
+    },
+    "n-51": {
+      "file": "n-51.mp3",
+      "text": "cincuenta y un",
+      "bytes": 3465
+    },
+    "n-52": {
+      "file": "n-52.mp3",
+      "text": "cincuenta y dos",
+      "bytes": 3674
+    },
+    "n-53": {
+      "file": "n-53.mp3",
+      "text": "cincuenta y tres",
+      "bytes": 3988
+    },
+    "n-54": {
+      "file": "n-54.mp3",
+      "text": "cincuenta y cuatro",
+      "bytes": 4197
+    },
+    "n-55": {
+      "file": "n-55.mp3",
+      "text": "cincuenta y cinco",
+      "bytes": 4197
+    },
+    "n-56": {
+      "file": "n-56.mp3",
+      "text": "cincuenta y seis",
+      "bytes": 3988
+    },
+    "n-57": {
+      "file": "n-57.mp3",
+      "text": "cincuenta y siete",
+      "bytes": 4406
+    },
+    "n-58": {
+      "file": "n-58.mp3",
+      "text": "cincuenta y ocho",
+      "bytes": 3988
+    },
+    "n-59": {
+      "file": "n-59.mp3",
+      "text": "cincuenta y nueve",
+      "bytes": 3988
+    },
+    "n-60": {
+      "file": "n-60.mp3",
+      "text": "sesenta",
+      "bytes": 2316
+    },
+    "n-61": {
+      "file": "n-61.mp3",
+      "text": "sesenta y un",
+      "bytes": 3047
+    },
+    "n-62": {
+      "file": "n-62.mp3",
+      "text": "sesenta y dos",
+      "bytes": 3674
+    },
+    "n-63": {
+      "file": "n-63.mp3",
+      "text": "sesenta y tres",
+      "bytes": 3465
+    },
+    "n-64": {
+      "file": "n-64.mp3",
+      "text": "sesenta y cuatro",
+      "bytes": 3988
+    },
+    "n-65": {
+      "file": "n-65.mp3",
+      "text": "sesenta y cinco",
+      "bytes": 3779
+    },
+    "n-66": {
+      "file": "n-66.mp3",
+      "text": "sesenta y seis",
+      "bytes": 3465
+    },
+    "n-67": {
+      "file": "n-67.mp3",
+      "text": "sesenta y siete",
+      "bytes": 3779
+    },
+    "n-68": {
+      "file": "n-68.mp3",
+      "text": "sesenta y ocho",
+      "bytes": 3674
+    },
+    "n-69": {
+      "file": "n-69.mp3",
+      "text": "sesenta y nueve",
+      "bytes": 3674
+    },
+    "n-70": {
+      "file": "n-70.mp3",
+      "text": "setenta",
+      "bytes": 2316
+    },
+    "n-71": {
+      "file": "n-71.mp3",
+      "text": "setenta y un",
+      "bytes": 3465
+    },
+    "n-72": {
+      "file": "n-72.mp3",
+      "text": "setenta y dos",
+      "bytes": 3465
+    },
+    "n-73": {
+      "file": "n-73.mp3",
+      "text": "setenta y tres",
+      "bytes": 3674
+    },
+    "n-74": {
+      "file": "n-74.mp3",
+      "text": "setenta y cuatro",
+      "bytes": 3988
+    },
+    "n-75": {
+      "file": "n-75.mp3",
+      "text": "setenta y cinco",
+      "bytes": 3988
+    },
+    "n-76": {
+      "file": "n-76.mp3",
+      "text": "setenta y seis",
+      "bytes": 3674
+    },
+    "n-77": {
+      "file": "n-77.mp3",
+      "text": "setenta y siete",
+      "bytes": 3779
+    },
+    "n-78": {
+      "file": "n-78.mp3",
+      "text": "setenta y ocho",
+      "bytes": 3779
+    },
+    "n-79": {
+      "file": "n-79.mp3",
+      "text": "setenta y nueve",
+      "bytes": 3779
+    },
+    "n-80": {
+      "file": "n-80.mp3",
+      "text": "ochenta",
+      "bytes": 2107
+    },
+    "n-81": {
+      "file": "n-81.mp3",
+      "text": "ochenta y un",
+      "bytes": 3047
+    },
+    "n-82": {
+      "file": "n-82.mp3",
+      "text": "ochenta y dos",
+      "bytes": 3256
+    },
+    "n-83": {
+      "file": "n-83.mp3",
+      "text": "ochenta y tres",
+      "bytes": 3465
+    },
+    "n-84": {
+      "file": "n-84.mp3",
+      "text": "ochenta y cuatro",
+      "bytes": 3779
+    },
+    "n-85": {
+      "file": "n-85.mp3",
+      "text": "ochenta y cinco",
+      "bytes": 3779
+    },
+    "n-86": {
+      "file": "n-86.mp3",
+      "text": "ochenta y seis",
+      "bytes": 3465
+    },
+    "n-87": {
+      "file": "n-87.mp3",
+      "text": "ochenta y siete",
+      "bytes": 3779
+    },
+    "n-88": {
+      "file": "n-88.mp3",
+      "text": "ochenta y ocho",
+      "bytes": 3674
+    },
+    "n-89": {
+      "file": "n-89.mp3",
+      "text": "ochenta y nueve",
+      "bytes": 3988
+    },
+    "n-90": {
+      "file": "n-90.mp3",
+      "text": "noventa",
+      "bytes": 2316
+    },
+    "n-91": {
+      "file": "n-91.mp3",
+      "text": "noventa y un",
+      "bytes": 2943
+    },
+    "n-92": {
+      "file": "n-92.mp3",
+      "text": "noventa y dos",
+      "bytes": 3256
+    },
+    "n-93": {
+      "file": "n-93.mp3",
+      "text": "noventa y tres",
+      "bytes": 3674
+    },
+    "n-94": {
+      "file": "n-94.mp3",
+      "text": "noventa y cuatro",
+      "bytes": 3988
+    },
+    "n-95": {
+      "file": "n-95.mp3",
+      "text": "noventa y cinco",
+      "bytes": 3674
+    },
+    "n-96": {
+      "file": "n-96.mp3",
+      "text": "noventa y seis",
+      "bytes": 3465
+    },
+    "n-97": {
+      "file": "n-97.mp3",
+      "text": "noventa y siete",
+      "bytes": 3779
+    },
+    "n-98": {
+      "file": "n-98.mp3",
+      "text": "noventa y ocho",
+      "bytes": 3674
+    },
+    "n-99": {
+      "file": "n-99.mp3",
+      "text": "noventa y nueve",
+      "bytes": 3779
+    },
+    "cien": {
+      "file": "cien.mp3",
+      "text": "cien",
+      "bytes": 1584
+    },
+    "ciento": {
+      "file": "ciento.mp3",
+      "text": "ciento",
+      "bytes": 2002
+    },
+    "c-200": {
+      "file": "c-200.mp3",
+      "text": "doscientos",
+      "bytes": 2734
+    },
+    "c-300": {
+      "file": "c-300.mp3",
+      "text": "trescientos",
+      "bytes": 2734
+    },
+    "c-400": {
+      "file": "c-400.mp3",
+      "text": "cuatrocientos",
+      "bytes": 3047
+    },
+    "c-500": {
+      "file": "c-500.mp3",
+      "text": "quinientos",
+      "bytes": 2525
+    },
+    "c-600": {
+      "file": "c-600.mp3",
+      "text": "seiscientos",
+      "bytes": 2943
+    },
+    "c-700": {
+      "file": "c-700.mp3",
+      "text": "setecientos",
+      "bytes": 3047
+    },
+    "c-800": {
+      "file": "c-800.mp3",
+      "text": "ochocientos",
+      "bytes": 2943
+    },
+    "c-900": {
+      "file": "c-900.mp3",
+      "text": "novecientos",
+      "bytes": 2734
+    },
+    "mil": {
+      "file": "mil.mp3",
+      "text": "mil",
+      "bytes": 1375
+    },
+    "peso": {
+      "file": "peso.mp3",
+      "text": "peso",
+      "bytes": 2525
+    },
+    "pesos": {
+      "file": "pesos.mp3",
+      "text": "pesos",
+      "bytes": 2525
+    },
+    "con": {
+      "file": "con_.mp3",
+      "text": "con",
+      "bytes": 1271
+    },
+    "centavo": {
+      "file": "centavo.mp3",
+      "text": "centavo",
+      "bytes": 3988
+    },
+    "centavos": {
+      "file": "centavos.mp3",
+      "text": "centavos",
+      "bytes": 4197
+    }
+  }
+}
