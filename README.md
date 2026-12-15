@@ -644,9 +644,11 @@ AWS_PROFILE=fiado npm run seed:jurado -- --user-pool-id <id del grupo de usuario
 - No registra pagos ni llama a pey: en una tienda real un pago solo nace de un
   aviso de pey. Deja a Paty con una nota de $1.00 y avisa que a Beto le falta un
   abono de $1.00; al pagarlos con CoDi salen comprobantes de verdad.
-- Chela queda con día de pago hoy y cobro automático autorizado: el proceso del
-  día de pago le mandará la solicitud a un celular que no existe y pey la
-  rechazará. Si no quieres esa llamada, apaga su cobro automático en su cuenta.
+- Chela queda con día de pago hoy y sale en «Hoy cobran», sin cobro automático:
+  la siembra nunca lo autoriza a un cliente ficticio. Además, el proceso del día
+  de pago no manda solicitudes a celulares del rango de la siembra
+  (`55000001xx`), aunque alguien se lo encienda a mano: lo deja en sus registros
+  como `payday_seed_phone_blocked`.
 
 ### Alta de tiendas nuevas con su propia CLABE
 

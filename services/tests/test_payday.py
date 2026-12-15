@@ -22,6 +22,7 @@ from fiado.domain.payday import (
     auto_push_skip,
     decode_payday,
     in_quiet_hours,
+    is_seed_phone,
     new_payday,
     require_payday_hours,
 )
@@ -314,6 +315,32 @@ def test_nunca_sin_consentimiento_ni_sin_saldo(town: Town) -> None:
 
     assert town.pushes(sin_permiso) == [] and town.pushes(sin_saldo) == []
     assert town.ledger.pay_runs == {}
+
+
+def test_candado_nunca_sale_a_un_celular_de_la_siembra(town: Town) -> None:
+    """Aunque alguien le encienda el cobro automático a un cliente ficticio de la
+    siembra (55 0000 01xx), el proceso no le manda nada y lo deja contado."""
+    assert is_seed_phone("5500000101") and is_seed_phone("5500000199")
+    assert not is_seed_phone("5500000201") and not is_seed_phone("5555550101")
+    sembrada = town.customer("Chela Robles", "5500000101", 20_000)
+    real = town.customer("Lupita Ficticia", "5555550101", 20_000)
+    town.fridays(sembrada)
+    town.fridays(real)
+
+    for hour, attempts in ((10, 1), (18, 2)):
+        town.at(FRIDAY, hour)
+        report = town.paydays.run()
+        assert (report.sent, report.failed, report.seed_blocked) == (1, 0, 1)
+        assert len(town.pushes(real)) == attempts
+
+    assert town.pushes(sembrada) == []
+    # Ni cobro, ni intento gastado, ni dinero apartado: como si no le tocara.
+    assert {customer_id for customer_id, _ in town.ledger.pay_runs} == {real.id}
+    assert town.ledger.customers[sembrada.id].reserved_cents == 0
+    # Antes de su hora no le tocaba todavía: no hay nada que bloquear.
+    town.at(date(2026, 12, 18), 9)
+    assert town.paydays.run().advanced == 2
+    assert town.paydays.run().seed_blocked == 0
 
 
 def test_nunca_en_horario_de_silencio(town: Town) -> None:

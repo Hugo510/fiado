@@ -6,6 +6,10 @@ poner en duda, cerrar por fuera, fijar el límite), con el reloj puesto en el
 pasado, así que lo sembrado cumple el invariante de saldos igual que lo hecho
 a mano.
 
+La siembra nunca autoriza el cobro automático: nadie detrás de un celular
+ficticio pudo dar ese permiso, y con él encendido el proceso del día de pago
+le mandaría una solicitud de cobro a un número que no es de nadie.
+
 Hay dos formas de sembrarlo:
 
 - con pagos simulados (`simulate` presente): la tienda de demostración. Los
@@ -28,6 +32,7 @@ from fiado.application.paydays import Paydays
 from fiado.domain.charges import Charge
 from fiado.domain.customers import Customer
 from fiado.domain.debts import Debt
+from fiado.domain.payday import SEED_PHONE_PREFIX
 from fiado.domain.roles import Actor
 
 DAY = 24 * 60 * 60
@@ -42,6 +47,7 @@ MEMO = ("Memo Arellano", "5500000104")
 PATY = ("Paty Ochoa", "5500000105")
 LALO = ("Lalo Quiroz", "5500000106")
 CUSTOMERS = (CHELA, BETO, TONA, MEMO, PATY, LALO)
+assert all(phone.startswith(SEED_PHONE_PREFIX) for _, phone in CUSTOMERS)
 
 LALO_LIMIT_CENTS = 50_000
 REAL_PAYMENT_CENTS = 100
@@ -103,7 +109,7 @@ class GirasolSeed:
         taken = {customer.phone for customer in self._at(now).customers.list()}
         skipped = tuple(name for name, phone in CUSTOMERS if phone in taken)
 
-        # 1. Hoy es su día de pago y autorizó que el cobro le llegue solo.
+        # 1. Hoy es su día de pago: le toca pagar hoy. Sin cobro automático.
         if CHELA[1] not in taken:
             chela = self._customer(now - 40 * DAY, CHELA)
             self._note(now - 9 * DAY, chela, "Abarrotes", 28_000, owner)
@@ -209,15 +215,15 @@ class GirasolSeed:
 
     def _payday_today(self, now: int, customer: Customer) -> None:
         """«Cada semana» en el día de hoy, fijado hace una semana: hoy le toca.
-        El cobro automático queda encendido, con la autorización confirmada."""
+        El cobro automático queda apagado: un cliente ficticio no autorizó nada."""
         weekday = datetime.fromtimestamp(now, tz=self._zone).isoweekday()
         self._at(now - 7 * DAY).paydays.set_by_store(
             self._owner,
             customer.id,
             frequency="WEEKLY",
             day=weekday,
-            auto_push=True,
-            consent_confirmed=True,
+            auto_push=False,
+            consent_confirmed=False,
         )
 
     @staticmethod

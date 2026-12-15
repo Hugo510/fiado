@@ -1,8 +1,10 @@
 """Lambda del día de pago: la dispara el programador cada 15 minutos.
 
 Cada ejecución vence los cobros caducados del negocio, avanza las fechas
-pasadas y manda las solicitudes automáticas que tocan en ese momento. En los
-registros solo van cuentas, nunca nombres ni celulares. Si falla, el
+pasadas y manda las solicitudes automáticas que tocan en ese momento. A un
+celular del rango de la siembra (55 0000 01xx) no le manda nada: lo deja en el
+registro como `payday_seed_phone_blocked`. En los registros solo van cuentas,
+nunca nombres ni celulares. Si falla, el
 programador reintenta y lo que no pudo entregar queda en su cola de fallos.
 """
 
@@ -54,5 +56,10 @@ def _run_store() -> dict[str, Any]:
         report: dict[str, Any] = {}
     else:
         report = asdict(bootstrap.paydays().run())
+        if report["seed_blocked"]:
+            logger.warning(
+                "payday_seed_phone_blocked",
+                extra={"store_id": tenancy.current_store_id(), "count": report["seed_blocked"]},
+            )
     stale = bootstrap.ledger().count_open_exceptions(before=bootstrap.now() - ONE_DAY_SECONDS)
     return report | {"stale_exceptions": stale, "expired_charges": expired}
