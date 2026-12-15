@@ -17,7 +17,7 @@ from fiado.application.ports import Ledger, PaymentGatewayError
 from fiado.application.settings import Settings
 from fiado.application.summary import business_zone
 from fiado.domain.charges import Charge, ChargeStatus, customer_actor_id
-from fiado.domain.customers import Customer
+from fiado.domain.customers import Customer, is_seed_phone
 from fiado.domain.errors import Conflict, DomainError, NotFound, ValidationError
 from fiado.domain.payday import (
     SYSTEM_ACTOR,
@@ -40,6 +40,7 @@ class _Outcome(StrEnum):
     SENT = "SENT"
     FAILED = "FAILED"
     SKIPPED = "SKIPPED"
+    SEED_BLOCKED = "SEED_BLOCKED"
     RATE_LIMITED = "RATE_LIMITED"
 
 
@@ -53,6 +54,8 @@ class PaydayReport:
     advanced: int = 0
     """Fechas pasadas que avanzaron sin enviar nada."""
     skipped: int = 0
+    seed_blocked: int = 0
+    """Solicitudes que tocaban y no salieron: el celular es del rango de la siembra."""
     rate_limited: bool = False
     """pey respondió con límite de llamadas: se detuvo sin gastar el intento."""
     more: bool = False
@@ -198,7 +201,7 @@ class Paydays:
         """Una ejecución: avanza fechas pasadas y manda las solicitudes que tocan ahora."""
         moment = self._moment()
         due = self._ledger.list_paydays(until=moment.day, limit=batch)
-        sent = failed = advanced = skipped = 0
+        sent = failed = advanced = skipped = seed_blocked = 0
         rate_limited = False
         for customer in due:
             if customer.payday is None or customer.next_due_date is None:
@@ -220,12 +223,14 @@ class Paydays:
             sent += outcome is _Outcome.SENT
             failed += outcome is _Outcome.FAILED
             skipped += outcome is _Outcome.SKIPPED
+            seed_blocked += outcome is _Outcome.SEED_BLOCKED
         return PaydayReport(
             date=moment.day,
             sent=sent,
             failed=failed,
             advanced=advanced,
             skipped=skipped,
+            seed_blocked=seed_blocked,
             rate_limited=rate_limited,
             more=len(due) >= batch,
         )
@@ -244,6 +249,10 @@ class Paydays:
         )
         if cheap is not None:
             return _Outcome.SKIPPED
+        if is_seed_phone(customer.phone):
+            # Candado: a un celular ficticio de la siembra no se le manda nada, aunque
+            # alguien le haya encendido el cobro automático. Ni se cuenta el intento.
+            return _Outcome.SEED_BLOCKED
         run, paid_at, pending = self._state(customer, moment)
         if pending is None:
             # Su cobro anterior pudo vencer recién: lo disponible se vuelve a leer.

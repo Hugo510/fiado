@@ -22,7 +22,7 @@ from fiado.application.public_account import (
 )
 from fiado.application.summary import DaySummary
 from fiado.domain.charges import Charge
-from fiado.domain.customers import Customer
+from fiado.domain.customers import Customer, is_seed_phone
 from fiado.domain.debts import Debt
 from fiado.domain.payday import LAST_DAY, Frequency
 from fiado.domain.receipts import Receipt
@@ -36,6 +36,8 @@ def customer(item: Customer, actor: Actor) -> dict[str, Any]:
         "id": item.id,
         "name": item.name,
         "phoneMasked": item.masked_phone,
+        # Cliente de ejemplo de la siembra: la app no le ofrece mandar el cobro al celular.
+        "examplePhone": is_seed_phone(item.phone),
         "owes": item.owes,
         "balanceCents": item.balance_cents,
         "reservedCents": item.reserved_cents,

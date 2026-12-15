@@ -303,7 +303,10 @@ def test_restablecer_borra_lo_hecho_y_siembra_la_tienda(demo: Api, dynamodb_tabl
     assert sorted(c["phone"] for c in customers) == [f"55000001{n:02d}" for n in range(1, 7)]
     by_name = {c["name"].split()[0]: c for c in customers}
     assert by_name["Chela"]["balanceCents"] == 37_500
-    assert by_name["Chela"]["payday"]["autoPush"] is True
+    # Le toca pagar hoy, pero la siembra nunca autoriza el cobro automático.
+    assert by_name["Chela"]["payday"]["autoPush"] is False
+    assert by_name["Chela"]["payday"]["autoPushConsentAt"] is None
+    assert not any((c["payday"] or {}).get("autoPush") for c in customers)
     assert by_name["Beto"]["balanceCents"] == 30_700  # tres notas y un abono
     assert by_name["Paty"]["balanceCents"] == 0 and by_name["Memo"]["balanceCents"] == 0
     assert by_name["Tona"]["disputedCents"] == 6_000
@@ -518,7 +521,10 @@ def test_seed_jurado_carga_el_escenario_sin_pagos_y_sin_tocar_lo_que_hay(
     assert sorted(c["phone"] for c in customers if c["id"] != mine) == [
         f"55000001{n:02d}" for n in range(1, 7)
     ]
-    assert by_name["Chela Robles"]["payday"]["autoPush"] is True
+    # Le toca pagar hoy, pero la siembra nunca autoriza el cobro automático.
+    assert by_name["Chela Robles"]["payday"]["autoPush"] is False
+    assert by_name["Chela Robles"]["payday"]["autoPushConsentAt"] is None
+    assert not any((c["payday"] or {}).get("autoPush") for c in customers)
     assert (
         by_name["Beto Saldana"]["balanceCents"] == 45_700
     )  # tres notas, el abono lo cobra la tienda

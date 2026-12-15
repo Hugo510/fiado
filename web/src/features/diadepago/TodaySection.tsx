@@ -13,6 +13,7 @@ import { PastillaEstado } from "@/components/ui/PastillaEstado";
 import { Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toasts";
 import { ConfirmPhone } from "@/features/cobros/ConfirmPhone";
+import { ExamplePhoneNotice, isExamplePhoneError } from "@/features/cobros/ExamplePhoneNotice";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { accountUrl } from "@/lib/links";
@@ -123,10 +124,12 @@ function QuickPush({ entry, onSent }: { entry: TodayEntry; onSent: () => void })
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [confirming, setConfirming] = useState(false);
+  const [examplePhone, setExamplePhone] = useState(false);
   const { customer } = entry;
   const first = customer.name.split(" ")[0];
   const cancel = () => {
     setConfirming(false);
+    setExamplePhone(false);
     setError(null);
   };
 
@@ -143,7 +146,8 @@ function QuickPush({ entry, onSent }: { entry: TodayEntry; onSent: () => void })
       setConfirming(false);
       onSent();
     } catch (failure) {
-      setError(failure);
+      if (isExamplePhoneError(failure)) setExamplePhone(true);
+      else setError(failure);
     } finally {
       setBusy(false);
     }
@@ -152,23 +156,29 @@ function QuickPush({ entry, onSent }: { entry: TodayEntry; onSent: () => void })
   return (
     <>
       <BotonSecundario
-        onClick={() => setConfirming(true)}
+        onClick={() => {
+          setExamplePhone(customer.examplePhone === true);
+          setConfirming(true);
+        }}
         icon={<Smartphone className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
       >
         Mandarle el cobro a {first}: {formatCents(customer.availableCents)}
       </BotonSecundario>
       {/* De un toque se abre la confirmación del número; el cobro sale hasta el «sí». */}
       <Sheet open={confirming} onClose={cancel} title={`Cobrar a ${first}`} fill>
-        {confirming && (
-          <ConfirmPhone
-            customer={customer}
-            amountCents={customer.availableCents}
-            busy={busy}
-            error={error}
-            onConfirm={() => void push()}
-            onBack={cancel}
-          />
-        )}
+        {confirming &&
+          (examplePhone ? (
+            <ExamplePhoneNotice onAdd={cancel} onBack={cancel} />
+          ) : (
+            <ConfirmPhone
+              customer={customer}
+              amountCents={customer.availableCents}
+              busy={busy}
+              error={error}
+              onConfirm={() => void push()}
+              onBack={cancel}
+            />
+          ))}
       </Sheet>
     </>
   );
@@ -222,6 +232,7 @@ function TodayActions({
   const [error, setError] = useState<unknown>(null);
   const [reminder, setReminder] = useState<string | null>(null);
   const [confirmingPhone, setConfirmingPhone] = useState(false);
+  const [examplePhone, setExamplePhone] = useState(false);
   const key = useRef(newIdempotencyKey());
   const { customer, charge } = entry;
   const first = customer.name.split(" ")[0];
@@ -235,7 +246,12 @@ function TodayActions({
     try {
       await action();
     } catch (failure) {
-      setError(failure);
+      if (isExamplePhoneError(failure)) {
+        setConfirmingPhone(false);
+        setExamplePhone(true);
+      } else {
+        setError(failure);
+      }
     } finally {
       setBusy(null);
     }
@@ -308,6 +324,13 @@ function TodayActions({
       }
     });
 
+  if (examplePhone) {
+    return (
+      <div className="grid gap-3 pb-5">
+        <ExamplePhoneNotice onAdd={onClose} onBack={() => setExamplePhone(false)} />
+      </div>
+    );
+  }
   if (confirmingPhone) {
     return (
       <div className="grid gap-3 pb-5">
@@ -357,7 +380,8 @@ function TodayActions({
               disabled={busy !== null}
               onClick={() => {
                 setError(null);
-                setConfirmingPhone(true);
+                if (customer.examplePhone) setExamplePhone(true);
+                else setConfirmingPhone(true);
               }}
               icon={<Smartphone className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
             >

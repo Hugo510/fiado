@@ -182,6 +182,7 @@ def test_el_empleado_ve_el_saldo_de_cada_cliente_pero_no_celulares_ni_el_corte(a
         "id": customer_id,
         "name": "Lupita Ficticia",
         "phoneMasked": "••• ••• 0101",
+        "examplePhone": False,
         "owes": True,
         "balanceCents": 15_050,
         "reservedCents": 0,
