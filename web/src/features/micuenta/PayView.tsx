@@ -260,6 +260,13 @@ function Choose({
     void create(channel);
   };
 
+  // Los avisos quedan arriba de la barra fija: cuando sale uno, se trae a la vista.
+  const notices = useRef<HTMLDivElement>(null);
+  const noticed = Boolean(error) || inCourse !== null || pushFailed;
+  useEffect(() => {
+    if (noticed) notices.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [noticed]);
+
   const press = (key: AmountKey) => {
     const next = pressAmountKey(text, key);
     setText(next);
@@ -362,7 +369,7 @@ function Choose({
         />
       </fieldset>
 
-      <div className="grid gap-3">
+      <div ref={notices} className="grid scroll-mb-24 gap-3">
         {inCourse && (
           <div
             role="alert"
@@ -395,13 +402,23 @@ function Choose({
             Pagar {formatCents(cents)} con código QR
           </BotonSecundario>
         )}
-        <BotonPrincipal type="submit" busy={busy === channel} disabled={cents === null || busy !== null}>
-          {cents !== null ? `Pagar ${formatCents(cents)}` : "Pagar"}
-        </BotonPrincipal>
-        <button type="button" onClick={onBack} className={`${CLASE_ENLACE} justify-self-center`}>
-          Volver a mi cuenta
-        </button>
       </div>
+
+      {/* El botón de pagar siempre a la vista: una barra pegada abajo, y lo demás se desliza. */}
+      <div className="pb-safe sticky bottom-0 z-10 -mx-5 border-t-(length:--borde-ancho) border-borde bg-fondo px-5 pt-2">
+        <div className="pb-2">
+          <BotonPrincipal
+            type="submit"
+            busy={busy === channel}
+            disabled={cents === null || busy !== null}
+          >
+            {cents !== null ? `Pagar ${formatCents(cents)}` : "Pagar"}
+          </BotonPrincipal>
+        </div>
+      </div>
+      <button type="button" onClick={onBack} className={`${CLASE_ENLACE} justify-self-center`}>
+        Volver a mi cuenta
+      </button>
     </form>
   );
 }

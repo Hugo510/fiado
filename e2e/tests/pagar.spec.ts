@@ -167,3 +167,42 @@ test("un solo pago propio a la vez: otra pestaña lo ve y puede cambiarlo", asyn
     timeout: 5_000,
   });
 });
+
+for (const [nombre, viewport] of [
+  ["vertical (375 × 812)", { width: 375, height: 812 }],
+  ["apaisado (812 × 375)", { width: 812, height: 375 }],
+] as const) {
+  test(`con «Otra cantidad» y el teclado abierto, el botón de pagar se ve sin deslizar: ${nombre}`, async ({
+    browser,
+  }) => {
+    const lupita = await seedCustomer([["Abarrotes", 20_000]]);
+    const celular = await browser.newContext({ viewport, isMobile: true, hasTouch: true });
+    const cliente = await celular.newPage();
+    await cliente.goto(await accountLink(lupita.id));
+    await cliente.getByRole("button", { name: "Pagar desde mi celular" }).click();
+    await expect(cliente.getByRole("heading", { name: "Pagar" })).toBeVisible();
+
+    await cliente.getByRole("radio", { name: /Otra cantidad/ }).check();
+    const teclado = cliente.getByRole("group", { name: "Teclado de montos" });
+    await teclado.getByRole("button", { name: "1", exact: true }).click();
+    await teclado.getByRole("button", { name: "0", exact: true }).click();
+    await teclado.getByRole("button", { name: "Escribir centavos" }).click();
+    await teclado.getByRole("button", { name: "5", exact: true }).click();
+    await teclado.getByRole("button", { name: "0", exact: true }).click();
+
+    // Vuelve arriba: el botón no depende de hasta dónde se deslizó para teclear.
+    await cliente.evaluate(() => window.scrollTo(0, 0));
+    const pagar = cliente.getByRole("button", { name: "Pagar $10.50" });
+    await expect(pagar).toBeInViewport({ ratio: 1 });
+    await expect(pagar).toBeEnabled();
+    // Nada lo tapa: el punto del centro del botón es el botón.
+    const box = await pagar.boundingBox();
+    expect(box).not.toBeNull();
+    const encima = await cliente.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.textContent ?? "",
+      [box!.x + box!.width / 2, box!.y + box!.height / 2],
+    );
+    expect(encima).toContain("Pagar $10.50");
+    await celular.close();
+  });
+}
