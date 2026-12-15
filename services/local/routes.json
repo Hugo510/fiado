@@ -3,7 +3,6 @@
   "GET /api/health": { "handler": "fiado.entrypoints.health.handler", "auth": true },
   "POST /webhooks/pey": { "handler": "fiado.entrypoints.webhook.handler", "auth": false },
   "GET /api/me": { "handler": "fiado.entrypoints.api.handler", "auth": true },
-  "POST /api/stores": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "GET /api/customers": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "POST /api/customers": { "handler": "fiado.entrypoints.api.handler", "auth": true },
   "PUT /api/customers/{id}/credit-limit": { "handler": "fiado.entrypoints.api.handler", "auth": true },

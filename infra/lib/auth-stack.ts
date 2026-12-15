@@ -6,12 +6,21 @@ import type { Construct } from "constructs";
 export const OWNER_GROUP = "owner";
 export const EMPLOYEE_GROUP = "employee";
 
+export interface AuthStackProps extends StackProps {
+  /**
+   * Registro abierto con verificación por correo. Solo con el interruptor
+   * `selfServiceStores`: quien se registra nace sin grupo y sin negocio, y no
+   * ve nada hasta dar de alta su tienda.
+   */
+  readonly selfSignUp?: boolean;
+}
+
 /** Stack de Identidad: grupo de usuarios, grupos de dueño y empleado, y cliente web. */
 export class AuthStack extends Stack {
   public readonly userPool: cognito.UserPool;
   public readonly webClient: cognito.UserPoolClient;
 
-  constructor(scope: Construct, id: string, props?: StackProps) {
+  constructor(scope: Construct, id: string, props: AuthStackProps = {}) {
     super(scope, id, props);
 
     // Los correos de Cognito salen en español. Con la dirección del sitio
@@ -19,9 +28,19 @@ export class AuthStack extends Stack {
     const webUrl = this.node.tryGetContext("webUrl") as string | undefined;
     const where = webUrl ? `Entra en ${webUrl}` : "Entra a Fiado";
 
-    // Sin registro abierto: el dueño invita a sus empleados.
+    const selfSignUp = props.selfSignUp === true;
+    // El mismo código sirve para recuperar la contraseña y, con el registro
+    // abierto, para confirmar el correo de una cuenta nueva.
+    const codeHelp = selfSignUp
+      ? "Escríbelo en la pantalla donde lo pediste. Vence en una hora.<br><br>" +
+        "Si no lo pediste, ignora este correo: nada cambia en tu cuenta."
+      : "Escríbelo en la pantalla donde lo pediste para elegir una contraseña nueva. " +
+        "Vence en una hora.<br><br>" +
+        "Si no lo pediste, ignora este correo: tu contraseña sigue igual.";
+
+    // Sin registro abierto, salvo con el alta de tiendas: el dueño invita a sus empleados.
     this.userPool = new cognito.UserPool(this, "UserPool", {
-      selfSignUpEnabled: false,
+      selfSignUpEnabled: selfSignUp,
       signInAliases: { email: true },
       signInCaseSensitive: false,
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
@@ -42,11 +61,7 @@ export class AuthStack extends Stack {
       userVerification: {
         emailStyle: cognito.VerificationEmailStyle.CODE,
         emailSubject: "Tu código de Fiado",
-        emailBody:
-          "Tu código de Fiado es {####}<br><br>" +
-          "Escríbelo en la pantalla donde lo pediste para elegir una contraseña nueva. " +
-          "Vence en una hora.<br><br>" +
-          "Si no lo pediste, ignora este correo: tu contraseña sigue igual.",
+        emailBody: `Tu código de Fiado es {####}<br><br>${codeHelp}`,
         smsMessage: "Tu código de Fiado es {####}",
       },
     });

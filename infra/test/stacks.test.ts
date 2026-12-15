@@ -1015,3 +1015,61 @@ test("Costo: cada función tiene su grupo de registros, con 7 días y borrado co
     }
   }
 });
+
+test("Alta de tiendas apagada: sin registro abierto, sin su ruta, sin su función ni su variable", () => {
+  const resources = apiResources();
+  const text = JSON.stringify(resources);
+
+  for (const forbidden of ["SELF_SERVICE_STORES", "bank_accounts", "/api/stores"]) {
+    assert.ok(!text.includes(forbidden), `la plantilla normal trae ${forbidden}`);
+  }
+  t.auth.hasResourceProperties("AWS::Cognito::UserPool", {
+    AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
+  });
+  // Decirlo apagado es lo mismo que no decirlo.
+  const off = buildTestApp({ selfServiceStores: "false" });
+  assert.deepEqual(Template.fromStack(off.auth).toJSON(), t.auth.toJSON());
+});
+
+test("Alta de tiendas encendida: registro con correo verificado, ruta del alta y programador de cuentas", () => {
+  const stacks = buildTestApp({ selfServiceStores: "true" });
+  const auth = Template.fromStack(stacks.auth);
+  const api = Template.fromStack(stacks.api);
+  const resources = (api.toJSON() as { Resources: Resources }).Resources;
+
+  auth.hasResourceProperties("AWS::Cognito::UserPool", {
+    AdminCreateUserConfig: { AllowAdminCreateUserOnly: false },
+    AutoVerifiedAttributes: ["email"],
+  });
+  // Quien se registra no cae en ningún grupo: los grupos siguen siendo dos.
+  auth.resourceCountIs("AWS::Cognito::UserPoolGroup", 2);
+
+  assert.deepEqual(routesOf(resources), {
+    ...readJson("routes.json"),
+    ...readJson("routes.stores.json"),
+  });
+  // Toda función que atiende personas, avisos o cobros resuelve el negocio por petición.
+  for (const name of ["api", "public", "webhook", "payday", "bank_accounts"]) {
+    const fn = functions(resources).find((each) =>
+      each.Properties.Handler.endsWith(`${name}.handler`),
+    );
+    assert.equal(fn?.Properties.Environment.Variables.SELF_SERVICE_STORES, "1", name);
+  }
+  api.hasResourceProperties("AWS::Scheduler::Schedule", {
+    ScheduleExpression: "rate(30 minutes)",
+  });
+  // La función de cuentas lee la llave de pey y nada más: ni el webhook ni los enlaces.
+  const bank = functions(resources).find((each) =>
+    each.Properties.Handler.endsWith("bank_accounts.handler"),
+  );
+  const variables = Object.keys(bank?.Properties.Environment.Variables ?? {});
+  assert.ok(!variables.includes("WEBHOOK_SECRET_ID"));
+  assert.ok(!variables.includes("LINK_KEY_SECRET_ID"));
+});
+
+test("Alta de tiendas: la demostración no la admite", () => {
+  assert.throws(
+    () => buildTestApp({ demoMode: "true", selfServiceStores: "true" }),
+    /no admite el alta de tiendas/,
+  );
+});
