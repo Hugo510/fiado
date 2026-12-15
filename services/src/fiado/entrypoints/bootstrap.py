@@ -267,7 +267,9 @@ def _link_key() -> Callable[[], str]:
 def link_signer() -> LinkSigner:
     # La llave se lee al usarla (con su propia caché): si aún no se cargó, la
     # ruta responde "no está listo" en vez de romper el arranque.
-    return LinkSigner(key=_link_key()(), store_id=current_store_id())
+    return LinkSigner(
+        key=_link_key()(), store_id=current_store_id(), routed=not is_installation_store()
+    )
 
 
 def _default_settings() -> StoreSettings:
@@ -484,6 +486,23 @@ def refresh_bank_accounts() -> "RefreshBankAccounts":
     from fiado.application.stores import RefreshBankAccounts
 
     return RefreshBankAccounts(directory=store_directory(), pey=pey_gateway, clock=_clock)
+
+
+def known_store_id(candidate: object) -> str | None:
+    """`candidate` si es un negocio dado de alta aquí; si no, `None` (el de la instalación)."""
+    from fiado.domain.stores import is_store_id
+
+    if not self_service_enabled() or not is_store_id(candidate):
+        return None
+    assert isinstance(candidate, str)
+    return candidate if stores().get(candidate) is not None else None
+
+
+def served_store_ids() -> list[str | None]:
+    """Los negocios que atienden los procesos que corren solos: primero el de la instalación."""
+    if not self_service_enabled():
+        return [None]
+    return [None, *store_directory().list_ids()]
 
 
 def registered_store() -> "Store | None":

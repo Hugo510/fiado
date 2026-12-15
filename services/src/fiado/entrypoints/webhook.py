@@ -12,7 +12,8 @@ from aws_lambda_powertools import Logger
 
 from fiado.application.receive_pey_webhook import WebhookResult, WebhookStatus
 from fiado.application.telemetry import WEBHOOK_SERVER_ERROR
-from fiado.entrypoints import bootstrap
+from fiado.domain.payments import InvalidPaymentNotification, payments_from_webhook_event
+from fiado.entrypoints import bootstrap, tenancy
 from fiado.infrastructure.secrets import SecretNotConfigured
 
 logger = Logger(service="fiado-webhook")
@@ -31,7 +32,26 @@ _WARNINGS = {WebhookStatus.INVALID_SIGNATURE, WebhookStatus.MALFORMED}
 
 
 def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
-    return handle(event, bootstrap.receive_pey_webhook)
+    with tenancy.use_store(_announced_store(event)):
+        return handle(event, bootstrap.receive_pey_webhook)
+
+
+def _announced_store(event: dict[str, Any]) -> str | None:
+    """El negocio que dice la metadata del aviso, si es uno dado de alta aquí.
+
+    Se lee antes de comprobar la firma solo para saber a qué negocio entregar el
+    aviso; el caso de uso comprueba la firma antes de escribir nada. Si la
+    metadata no trae negocio, trae uno que no existe o trae varios, lo atiende
+    el negocio de la instalación y el pago queda en «Por revisar», como siempre.
+    """
+    if not tenancy.self_service_enabled():
+        return None
+    try:
+        payments = payments_from_webhook_event(json.loads(_raw_body(event)))
+    except (ValueError, TypeError, AttributeError, InvalidPaymentNotification):
+        return None
+    announced = {payment.store_id for payment in payments}
+    return bootstrap.known_store_id(next(iter(announced))) if len(announced) == 1 else None
 
 
 def handle(event: dict[str, Any], use_case_factory: Any) -> dict[str, Any]:

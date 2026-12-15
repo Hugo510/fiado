@@ -182,7 +182,9 @@ class SimulatedPeyGateway:
         require_qr_concept(concept)
         self._fail_if_armed(CALL_LIMIT)
         qr_id = _new_id("SIMQR")
-        self._add_charge(qr_id, "QR", amount_cents, concept, metadata, expiration_seconds)
+        self._add_charge(
+            qr_id, "QR", amount_cents, concept, metadata, expiration_seconds, bank_account_id
+        )
         # Texto inventado: sirve para dibujar un QR en pantalla, no para pagarlo.
         qr_string = json.dumps({"simulador": True, "id": qr_id, "monto": amount_cents})
         return QrCharge(id=qr_id, qr_string=qr_string, qr_image=None)
@@ -204,7 +206,13 @@ class SimulatedPeyGateway:
         self._fail_if_armed(CALL_LIMIT, PUSH_REJECTED)
         transaction_id = _new_id("SIMTX")
         self._add_charge(
-            transaction_id, "PUSH", amount_cents, concept, metadata, expiration_seconds
+            transaction_id,
+            "PUSH",
+            amount_cents,
+            concept,
+            metadata,
+            expiration_seconds,
+            bank_account_id,
         )
         return PushCharge(
             transaction_id=transaction_id, codi_id=f"{uuid.uuid4().int % 10**20:020d}"
@@ -339,10 +347,13 @@ class SimulatedPeyGateway:
         concept: str,
         metadata: ChargeMetadata,
         expiration_seconds: int | None,
+        bank_account_id: str | None = None,
     ) -> None:
         state = self._load()
         state["charges"][reference] = {
             "kind": kind,
+            # La cuenta destino que pidió la aplicación; sin ella, la de la llave.
+            "bankAccountId": bank_account_id,
             "amountCents": amount_cents,
             "concept": concept,
             # pey devuelve todos los valores de la metadata como texto.

@@ -82,9 +82,8 @@ class Stores:
         self._clock = clock
         self._new_store_id = new_store_id
 
-    def store_of(self, user_id: str) -> Store | None:
-        store_id = self._directory.store_of(user_id)
-        return self._directory.get(store_id) if store_id else None
+    def store_of_user(self, user_id: str) -> str | None:
+        return self._directory.store_of(user_id)
 
     def get(self, store_id: str) -> Store | None:
         return self._directory.get(store_id)

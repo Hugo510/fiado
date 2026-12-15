@@ -6,7 +6,7 @@ código estable y un mensaje legible, sin detalles internos.
 """
 
 import json
-import os
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -15,6 +15,7 @@ from aws_lambda_powertools import Logger
 from aws_lambda_powertools.event_handler import APIGatewayHttpResolver, Response, content_types
 
 from fiado.application.ports import PaymentGatewayError, VerificationUnavailable
+from fiado.application.stores import BankAccountRejected
 from fiado.domain.errors import (
     Conflict,
     DomainError,
@@ -25,7 +26,7 @@ from fiado.domain.errors import (
 )
 from fiado.domain.receipts import Receipt
 from fiado.domain.roles import Actor, Role
-from fiado.entrypoints import bootstrap, presenters
+from fiado.entrypoints import bootstrap, presenters, tenancy
 from fiado.infrastructure.secrets import SecretNotConfigured
 
 logger = Logger(service="fiado-api")
@@ -41,8 +42,47 @@ _STATUS_BY_ERROR = {
 }
 
 
+NO_STORE = "sin-tienda"
+"""Partición vacía para quien entra sin negocio: nunca la del negocio de la instalación."""
+
+_registered_owner: ContextVar[bool] = ContextVar("fiado_registered_owner", default=False)
+
+
 def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
-    return app.resolve(event, context)
+    store_id, registered = _store_of_caller(event)
+    token = _registered_owner.set(registered)
+    try:
+        with tenancy.use_store(store_id):
+            return app.resolve(event, context)
+    finally:
+        _registered_owner.reset(token)
+
+
+def _claims(event: dict[str, Any]) -> dict[str, Any]:
+    context = event.get("requestContext") or {}
+    return ((context.get("authorizer") or {}).get("jwt") or {}).get("claims") or {}
+
+
+def _groups(claims: dict[str, Any]) -> set[str]:
+    # API Gateway entrega los grupos de Cognito como texto: "[owner]" o "[a b]".
+    return set(str(claims.get("cognito:groups", "")).strip("[]").replace(",", " ").split())
+
+
+def _store_of_caller(event: dict[str, Any]) -> tuple[str | None, bool]:
+    """El negocio de quien llama, decidido solo con su token.
+
+    Quien tiene un rol en el grupo de usuarios (dueña o empleado) es del negocio
+    de la instalación, como siempre. Con el alta de tiendas encendida, cualquier
+    otra cuenta es de la tienda que dio de alta, o de ninguna todavía.
+    """
+    if not tenancy.self_service_enabled():
+        return None, False
+    claims = _claims(event)
+    if _groups(claims) & {Role.OWNER.value, Role.EMPLOYEE.value}:
+        return None, False
+    user_id = str(claims.get("sub") or "")
+    store_id = bootstrap.stores().store_of_user(user_id) if user_id else None
+    return (store_id, True) if store_id else (NO_STORE, False)
 
 
 # --- Quién llama -------------------------------------------------------------------
@@ -50,11 +90,14 @@ def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
 
 def current_actor() -> Actor:
     """El usuario y su rol salen de los claims que entrega el autorizador."""
-    context = app.current_event.raw_event.get("requestContext") or {}
-    claims = ((context.get("authorizer") or {}).get("jwt") or {}).get("claims") or {}
-    # API Gateway entrega los grupos de Cognito como texto: "[owner]" o "[a b]".
-    groups = set(str(claims.get("cognito:groups", "")).strip("[]").replace(",", " ").split())
+    claims = _claims(app.current_event.raw_event)
+    groups = _groups(claims)
     user_id = str(claims.get("sub") or "")
+    if user_id and _registered_owner.get():
+        # Quien dio de alta la tienda es su dueña: lo dice el directorio, no el token.
+        groups = {Role.OWNER.value}
+    elif user_id and tenancy.self_service_enabled() and not groups:
+        raise Forbidden("Tu cuenta todavía no tiene una tienda registrada.", "NO_STORE")
     if not user_id or not groups & {Role.OWNER.value, Role.EMPLOYEE.value}:
         raise Forbidden("Tu usuario no tiene un rol en este negocio.", "NO_ROLE")
     role = Role.OWNER if Role.OWNER.value in groups else Role.EMPLOYEE
@@ -104,6 +147,23 @@ def _domain_error(error: DomainError) -> Response:
     return _error(status, error.code, str(error))
 
 
+@app.exception_handler(BankAccountRejected)
+def _bank_account_rejected(error: BankAccountRejected) -> Response:
+    """pey no registró la cuenta. 400 si es de los datos; 502 si es de pey o de la llave."""
+    invalid = error.code in ("INVALID_CLABE", "BANK_ACCOUNT_INVALID")
+    cause = error.__cause__
+    logger.warning(
+        "bank_account_rejected",
+        extra={
+            "code": error.code,
+            "status": getattr(cause, "status", None),
+            "type": getattr(cause, "error_type", None),
+            "request_id": getattr(cause, "request_id", None),
+        },
+    )
+    return _error(400 if invalid else 502, error.code, str(error))
+
+
 @app.exception_handler(PaymentGatewayError)
 def _gateway_error(error: PaymentGatewayError) -> Response:
     logger.error("pey_error", extra={"error_class": type(error).__name__, "detail": str(error)})
@@ -146,15 +206,50 @@ def me() -> Response:
         {
             "user": {"id": actor.user_id, "email": actor.email, "role": actor.role.value},
             "store": {
-                "id": os.environ["STORE_ID"],
+                "id": tenancy.current_store_id(),
                 "name": bootstrap.store_name(),
                 "minPartialCents": settings.min_partial_cents,
-                "paymentLinkEnabled": settings.payment_link_enabled,
+                "paymentLinkEnabled": bootstrap.payment_link_enabled(),
+                # Solo las tiendas dadas de alta traen su cuenta; la de la instalación, `null`.
+                "bankAccount": presenters.bank_account(bootstrap.registered_store()),
                 "creditLimitsEnabled": settings.credit_limits_enabled,
                 # La web no adivina si es la tienda de demostración: lo dice el servidor.
                 "demo": bootstrap.demo_mode(),
             },
         }
+    )
+
+
+@app.post("/api/stores")
+def register_store() -> Response:
+    """Alta de una tienda con su cuenta para cobrar. La CLABE va a pey y no se guarda."""
+    if not tenancy.self_service_enabled():
+        raise NotFound("La ruta no existe.", "NOT_FOUND")
+    claims = _claims(app.current_event.raw_event)
+    if _groups(claims) & {Role.OWNER.value, Role.EMPLOYEE.value}:
+        raise Conflict("Tu cuenta ya pertenece a un negocio.", "STORE_ALREADY_REGISTERED")
+    body = _body()
+    store = bootstrap.stores().register(
+        str(claims.get("sub") or ""),
+        store_name=body.get("storeName"),
+        holder=body.get("holder"),
+        clabe=body.get("clabe"),
+        entity=body.get("entity"),
+    )
+    # Ni la CLABE ni el titular llegan al registro: solo el negocio y el estado.
+    logger.info(
+        "store_registered",
+        extra={"store_id": store.id, "codi_status": store.bank_account.status.value},
+    )
+    return _json(
+        {
+            "store": {
+                "id": store.id,
+                "name": store.name,
+                "bankAccount": presenters.bank_account(store),
+            }
+        },
+        201,
     )
 
 
