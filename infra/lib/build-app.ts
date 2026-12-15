@@ -67,6 +67,8 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
     userPoolClient: auth.webClient,
     webAssetPath: props.webAssetPath ?? path.join(REPO_ROOT, "web", "out"),
     contentSecurityPolicy: contentSecurityPolicyMode(app),
+    publicLanding: contextFlag(app, "publicLanding"),
+    selfServiceStores: contextFlag(app, "selfServiceStores"),
   });
 
   return { data, auth, api, web };
@@ -165,6 +167,18 @@ function httpsUrl(app: App, key: string): string | undefined {
     throw new Error(`${key} debe empezar con https://`);
   }
   return value?.replace(/\/+$/, "");
+}
+
+/**
+ * Un interruptor del contexto: `-c clave=true` o `-c clave=false`. Ausente deja
+ * el valor por omisión de quien lo usa.
+ */
+function contextFlag(app: App, key: string): boolean | undefined {
+  const value: unknown = app.node.tryGetContext(key);
+  if (value === undefined || value === null || value === "") return undefined;
+  if (value === true || value === "true") return true;
+  if (value === false || value === "false") return false;
+  throw new Error(`${key} debe ser "true" o "false", no "${String(value)}"`);
 }
 
 /** Lee configuración de `cdk.json` o de `-c clave=valor`. Vacío cuenta como ausente. */

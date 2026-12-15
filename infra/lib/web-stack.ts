@@ -17,7 +17,14 @@ export interface WebStackProps extends StackProps {
   readonly webAssetPath: string;
   /** Cómo viaja la política de contenido (CSP). Por defecto, solo informa. */
   readonly contentSecurityPolicy?: ContentSecurityPolicyMode;
+  /** «/» sin sesión muestra la página de inicio pública. Apagada, manda a Entrar. */
+  readonly publicLanding?: boolean;
+  /** Alta de tiendas nuevas: la página de inicio ofrece «Registrar mi tienda». */
+  readonly selfServiceStores?: boolean;
 }
+
+/** La página de inicio pública es estática y no pide datos: viene encendida. */
+export const DEFAULT_PUBLIC_LANDING = true;
 
 /**
  * `report-only` manda la política en Content-Security-Policy-Report-Only: el
@@ -196,6 +203,8 @@ export class WebStack extends Stack {
           region: this.region,
           userPoolId: props.userPool.userPoolId,
           userPoolClientId: props.userPoolClient.userPoolClientId,
+          publicLanding: props.publicLanding ?? DEFAULT_PUBLIC_LANDING,
+          selfServiceStores: props.selfServiceStores ?? false,
         }),
       ],
       // Al limpiar lo que ya no existe, esta parte no borra lo que subió la otra.

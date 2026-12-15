@@ -532,6 +532,35 @@ test("Local: el servidor de desarrollo expone las mismas rutas, handlers y prote
   assert.deepEqual(deployed, readJson("routes.json"));
 });
 
+/** Los interruptores del config.json que CDK escribe junto al sitio. */
+function siteConfig(context: Record<string, string> = {}): Record<string, unknown> {
+  const { web } = buildTestApp(context);
+  const directory = App.of(web)!.synth().directory;
+  const files = fs
+    .readdirSync(directory)
+    .map((name) => path.join(directory, name, "config.json"))
+    .filter((file) => fs.existsSync(file));
+  assert.equal(files.length, 1, "un solo config.json");
+  const { publicLanding, selfServiceStores } = JSON.parse(fs.readFileSync(files[0], "utf8"));
+  return { publicLanding, selfServiceStores };
+}
+
+test("Web: la página de inicio va encendida y el alta de tiendas apagada por omisión", () => {
+  assert.deepEqual(siteConfig(), { publicLanding: true, selfServiceStores: false });
+});
+
+test("Web: los interruptores se cambian con contexto de CDK, sin tocar código", () => {
+  assert.deepEqual(siteConfig({ publicLanding: "false" }), {
+    publicLanding: false,
+    selfServiceStores: false,
+  });
+  assert.deepEqual(siteConfig({ selfServiceStores: "true" }), {
+    publicLanding: true,
+    selfServiceStores: true,
+  });
+  assert.throws(() => buildTestApp({ publicLanding: "quizá" }), /publicLanding/);
+});
+
 test("Web: el config.json local de desarrollo no se sube al bucket", () => {
   const webOut = fs.mkdtempSync(path.join(os.tmpdir(), "fiado-web-config-"));
   fs.writeFileSync(path.join(webOut, "index.html"), "<!doctype html>");

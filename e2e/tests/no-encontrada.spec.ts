@@ -24,7 +24,7 @@ test("una dirección que no existe muestra la página 404 de Fiado", async ({ pa
     .analyze();
   expect(violations.map((violation) => violation.id)).toEqual([]);
 
-  // Sin sesión, la libreta manda a entrar: el botón lleva al inicio de la aplicación.
+  // Sin sesión, el botón lleva al inicio de la aplicación: la página pública (o Entrar si está apagada).
   await page.getByRole("link", { name: "Volver a la libreta" }).click();
   await expect(page).toHaveURL(/\/(entrar\/)?$/);
 });

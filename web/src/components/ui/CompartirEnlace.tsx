@@ -4,6 +4,7 @@ import { Copy, Share2 } from "lucide-react";
 import { useState } from "react";
 import { QrCode } from "@/features/cobros/QrCode";
 import { BotonPrincipal, BotonSecundario, TRAZO } from "./botones";
+import { BotonWhatsApp } from "./BotonWhatsApp";
 
 interface Props {
   /** Dirección completa que se comparte. */
@@ -16,6 +17,8 @@ interface Props {
   readonly action: string;
   /** El botón de compartir es la acción de la pantalla; si no, va como secundario. */
   readonly principal?: boolean;
+  /** Celular del cliente para abrir su chat de WhatsApp. Solo se pasa si lo usa la dueña. */
+  readonly whatsappPhone?: string | null;
 }
 
 /**
@@ -23,7 +26,14 @@ interface Props {
  * para mandarlo. Quien comparte es la persona, desde su teléfono: la app no
  * envía mensajes. Sin la hoja de compartir del sistema, queda «Copiar enlace».
  */
-export function CompartirEnlace({ url, qrLabel, message, action, principal = false }: Props) {
+export function CompartirEnlace({
+  url,
+  qrLabel,
+  message,
+  action,
+  principal = false,
+  whatsappPhone,
+}: Props) {
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState(false);
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
@@ -60,6 +70,7 @@ export function CompartirEnlace({ url, qrLabel, message, action, principal = fal
           {action}
         </Compartir>
       )}
+      <BotonWhatsApp text={`${message} ${url}`} phone={whatsappPhone} />
       <BotonSecundario
         onClick={() => void copy()}
         icon={<Copy className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}

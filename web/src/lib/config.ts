@@ -11,6 +11,10 @@ export interface AppConfig {
   readonly userPoolClientId: string;
   /** "dev" solo en local: usuarios ficticios en lugar de Cognito. */
   readonly authMode?: "cognito" | "dev";
+  /** «/» sin sesión muestra la página de inicio pública. Sin él, manda a Entrar. */
+  readonly publicLanding?: boolean;
+  /** El alta de tiendas nuevas está encendida: la página de inicio ofrece «Registrar mi tienda». */
+  readonly selfServiceStores?: boolean;
 }
 
 let cached: Promise<AppConfig> | undefined;

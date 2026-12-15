@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, QrCode as QrIcon, Share2, Smartphone } from "lucide-react";
+import { ChevronRight, MessageCircle, QrCode as QrIcon, Share2, Smartphone } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -20,6 +20,7 @@ import { formatCents } from "@/lib/money";
 import { dueDateLabel, todayStatusLabel, type TodayStatus } from "@/lib/payday";
 import type { AccountLink, Charge, TodayEntry, TodayList } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
+import { whatsappUrl } from "@/lib/whatsapp";
 
 const TONE: Record<TodayStatus, "corriente" | "espera" | "neutral"> = {
   PAID: "corriente",
@@ -214,10 +215,10 @@ function TodayActions({
   onClose: () => void;
   onChanged: () => void;
 }) {
-  const { api, me } = useSession();
+  const { api, me, isOwner } = useSession();
   const router = useRouter();
   const toast = useToast();
-  const [busy, setBusy] = useState<"push" | "qr" | "share" | null>(null);
+  const [busy, setBusy] = useState<"push" | "qr" | "share" | "whatsapp" | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [reminder, setReminder] = useState<string | null>(null);
   const [confirmingPhone, setConfirmingPhone] = useState(false);
@@ -227,7 +228,7 @@ function TodayActions({
   const available = customer.availableCents;
   const path = `/api/customers/${encodeURIComponent(customer.id)}`;
 
-  const run = async (kind: "push" | "qr" | "share", action: () => Promise<void>) => {
+  const run = async (kind: "push" | "qr" | "share" | "whatsapp", action: () => Promise<void>) => {
     if (busy) return;
     setBusy(kind);
     setError(null);
@@ -255,16 +256,41 @@ function TodayActions({
       });
       router.push(`/cobro/?id=${encodeURIComponent(created.charge.id)}`);
     });
+  /** El recordatorio con su monto y el enlace de su cuenta. */
+  const reminderParts = async () => {
+    const { link } = await api<{ link: AccountLink }>(`${path}/link`);
+    if (!link.enabled || !link.publicAccountEnabled) {
+      throw new Error(`La cuenta de ${first} en su celular está apagada. Enciéndela desde su cuenta.`);
+    }
+    return {
+      url: accountUrl(window.location.origin, link.token),
+      text:
+        `${first}, hoy es tu día de pago en ${me?.store.name ?? "la tienda"}. ` +
+        `Debes ${formatCents(customer.balanceCents)}. Aquí puedes ver tu cuenta y pagar:`,
+    };
+  };
+  const sendWhatsApp = () => {
+    // La pestaña se abre con el toque; después de esperar al enlace el navegador la bloquearía.
+    const tab = window.open("about:blank", "_blank");
+    return run("whatsapp", async () => {
+      try {
+        const { text, url } = await reminderParts();
+        const target = whatsappUrl(`${text} ${url}`, isOwner ? customer.phone : null);
+        if (tab) {
+          tab.opener = null;
+          tab.location.replace(target);
+        } else {
+          window.location.assign(target);
+        }
+      } catch (failure) {
+        tab?.close();
+        throw failure;
+      }
+    });
+  };
   const share = () =>
     run("share", async () => {
-      const { link } = await api<{ link: AccountLink }>(`${path}/link`);
-      if (!link.enabled || !link.publicAccountEnabled) {
-        throw new Error(`La cuenta de ${first} en su celular está apagada. Enciéndela desde su cuenta.`);
-      }
-      const url = accountUrl(window.location.origin, link.token);
-      const text =
-        `${first}, hoy es tu día de pago en ${me?.store.name ?? "la tienda"}. ` +
-        `Debes ${formatCents(customer.balanceCents)}. Aquí puedes ver tu cuenta y pagar:`;
+      const { text, url } = await reminderParts();
       if (typeof navigator.share === "function") {
         try {
           await navigator.share({ text, url });
@@ -359,6 +385,16 @@ function TodayActions({
           icon={<Share2 className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
         >
           Compartir recordatorio
+        </BotonSecundario>
+      )}
+      {customer.balanceCents > 0 && (
+        <BotonSecundario
+          busy={busy === "whatsapp"}
+          disabled={busy !== null}
+          onClick={() => void sendWhatsApp()}
+          icon={<MessageCircle className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
+        >
+          Mandar por WhatsApp
         </BotonSecundario>
       )}
       {reminder && (

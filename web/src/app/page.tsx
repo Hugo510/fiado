@@ -1,5 +1,5 @@
-import { CustomersScreen } from "@/features/clientes/CustomersScreen";
+import { HomeGate } from "@/features/inicio/HomeGate";
 
 export default function HomePage() {
-  return <CustomersScreen />;
+  return <HomeGate />;
 }

@@ -36,7 +36,7 @@ export function ShareAccountSheet({ open, customer, onClose }: Props) {
 }
 
 function ShareAccount({ customer, firstName }: { customer: Customer; firstName: string }) {
-  const { api, me } = useSession();
+  const { api, me, isOwner } = useSession();
   const toast = useToast();
   const path = `/api/customers/${encodeURIComponent(customer.id)}/link`;
   const loaded = useResource(`link:${customer.id}`, () => api<{ link: AccountLink }>(path));
@@ -86,7 +86,8 @@ function ShareAccount({ customer, firstName }: { customer: Customer; firstName: 
           principal
           url={accountUrl(window.location.origin, link.token)}
           qrLabel={`Código de la cuenta de ${firstName}`}
-          message={`${firstName}, aquí puedes ver tu cuenta en la tienda:`}
+          message={`${firstName}, aquí puedes ver tu cuenta en ${me?.store.name ?? "la tienda"}:`}
+          whatsappPhone={isOwner ? customer.phone : null}
           action={`Mandarle su enlace a ${firstName}`}
         />
       ) : (

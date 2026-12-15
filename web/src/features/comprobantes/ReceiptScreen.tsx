@@ -10,6 +10,7 @@ import { TarjetaComprobante } from "@/components/ui/TarjetaComprobante";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { ApiError } from "@/lib/api";
 import { receiptUrl } from "@/lib/links";
+import { formatCents } from "@/lib/money";
 import type { Receipt } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
@@ -55,7 +56,7 @@ function ReceiptView({ id, back }: { id: string; back: string | null }) {
           <CompartirEnlace
             url={receiptUrl(window.location.origin, receipt.shareToken)}
             qrLabel={`Código para comprobar el comprobante ${receipt.folio}`}
-            message={`Comprobante ${receipt.folio} de ${receipt.storeName}. Compruébalo aquí:`}
+            message={`Comprobante ${receipt.folio} de ${receipt.storeName} por ${formatCents(receipt.amountCents)}. Compruébalo aquí:`}
             action="Compartir comprobante"
           />
           {me?.store.demo && (

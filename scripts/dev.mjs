@@ -171,6 +171,7 @@ writeFileSync(
       userPoolId: "local",
       userPoolClientId: "local",
       authMode: "dev",
+      publicLanding: true,
     },
     null,
     2,
