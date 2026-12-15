@@ -9,6 +9,7 @@ import { BarraInferior } from "@/components/ui/BarraInferior";
 import { CLASE_CUADRADO } from "@/components/ui/botones";
 import { LoadError } from "@/components/ui/Feedback";
 import { ActivarBocina } from "@/features/bocina/ActivarBocina";
+import { AvisoCuentaCobro } from "@/features/tiendas/AvisoCuentaCobro";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { cx } from "@/lib/cx";
 
@@ -46,6 +47,8 @@ export function AppShell({
 
   useEffect(() => {
     if (status === "signedOut") router.replace("/entrar/");
+    // Entró pero aún no da de alta su tienda: ahí es a donde va.
+    else if (status === "noStore") router.replace("/registro/");
     else if (forbidden) router.replace("/");
   }, [status, forbidden, router]);
 
@@ -109,6 +112,7 @@ export function AppShell({
             <ActivarBocina className="mb-3" />
           </div>
         )}
+        {!back && <AvisoCuentaCobro className="mb-3" />}
         {children}
       </main>
 

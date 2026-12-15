@@ -38,6 +38,8 @@ function whatsappText(href: string | null): { number: string; text: string } {
 }
 
 test("sin sesión, «/» es la página de inicio; con sesión, la libreta", async ({ page }) => {
+  // Como nace en AWS: el alta de tiendas apagada (en local viene encendida).
+  await withFlags(page, { selfServiceStores: false });
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: TITULAR })).toBeVisible();
   for (const punto of [

@@ -18,14 +18,15 @@ import { useSession } from "./SessionProvider";
 
 /** Inicio de sesión. En local se elige un usuario ficticio; en AWS, correo y contraseña. */
 export function SignInScreen() {
-  const { status, authMode, refresh } = useSession();
+  const { status, authMode, refresh, canRegister } = useSession();
   const router = useRouter();
 
   useEffect(() => {
     if (status === "signedIn") router.replace("/");
+    else if (status === "noStore") router.replace("/registro/");
   }, [status, router]);
 
-  if (status === "loading" || status === "signedIn") return <Splash />;
+  if (status === "loading" || status === "signedIn" || status === "noStore") return <Splash />;
 
   return (
     <main className="mx-auto flex min-h-pantalla w-full max-w-md flex-col px-5">
@@ -46,6 +47,13 @@ export function SignInScreen() {
           <DevSignIn />
         ) : (
           <PasswordSignIn />
+        )}
+        {canRegister && status !== "unavailable" && (
+          <p className="text-center">
+            <Link href="/registro/" className={CLASE_ENLACE}>
+              ¿Tienda nueva? Registra tu tienda
+            </Link>
+          </p>
         )}
       </div>
       <p className="pb-safe text-center text-nota text-tinta-suave">
