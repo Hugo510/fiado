@@ -95,7 +95,7 @@ export function spokenName(customerName: string): string {
 }
 
 /**
- * La frase de un pago. Con nombre: «Pago recibido. Lupita pagó cien pesos.»
+ * La frase de un pago. Con nombre: «Pago recibido. Chela pagó cien pesos.»
  * Solo el monto, que es el valor inicial: «Pago recibido. Cien pesos.»
  * Un pago simulado nunca se anuncia como recibido: «Pago de demostración. …».
  */

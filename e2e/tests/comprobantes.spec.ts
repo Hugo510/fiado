@@ -126,7 +126,7 @@ test("el aviso de mostrador no tapa el comprobante del pago que se acaba de cobr
 }) => {
   const lupita = await seedCustomer([["Abarrotes", 15_000]]);
   const { context, page } = await device(browser, "dueña");
-  // El aviso dice «Lupita Ficticia pagó $150.00»; la pantalla del cobro, «ya pagó».
+  // El aviso dice «Chela Robles pagó $150.00»; la pantalla del cobro, «ya pagó».
   const aviso = page.getByText(new RegExp(`${lupita.name} pagó`));
 
   await openCustomer(page, lupita);

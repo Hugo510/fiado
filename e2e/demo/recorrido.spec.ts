@@ -56,21 +56,21 @@ test("el jurado recorre la tienda: anota, cobra una parte, ve la cuenta del clie
 }) => {
   await enter(page, "dueña");
   await expect(page.getByRole("note")).toHaveText(BAND);
-  await expect(page.getByText("Abarrotes de Demostración").first()).toBeVisible();
+  await expect(page.getByText("Tienda El Girasol").first()).toBeVisible();
   const tour = page.getByRole("region", { name: "Recorrido" });
   await expect(tour.getByText("0 de 5 pasos")).toBeVisible();
   // La siembra: seis clientes ficticios, y hoy le toca día de pago a una.
-  await expect(page.getByRole("region", { name: /Hoy cobra/ })).toContainText("Lupita");
+  await expect(page.getByRole("region", { name: /Hoy cobra/ })).toContainText("Chela");
   await expectNoViolations(page);
 
   // 1. Anota un fiado.
-  await page.getByRole("searchbox").fill("chuy 45 pan");
-  await page.getByRole("button", { name: /Anotar \$45\.00 de pan a Chuy Ramírez Inventado/i }).click();
+  await page.getByRole("searchbox").fill("beto 45 pan");
+  await page.getByRole("button", { name: /Anotar \$45\.00 de pan a Beto Saldana/i }).click();
   await expect(tour.getByText("1 de 5 pasos")).toBeVisible();
 
   // 2. Cobra una parte.
-  await page.getByRole("link", { name: /Chuy Ramírez Inventado/ }).click();
-  await expect(page.getByRole("heading", { name: "Chuy Ramírez Inventado" })).toBeVisible();
+  await page.getByRole("link", { name: /Beto Saldana/ }).click();
+  await expect(page.getByRole("heading", { name: "Beto Saldana" })).toBeVisible();
   await expect(page.getByRole("note")).toHaveText(BAND);
   await page.getByRole("button", { name: "Solo una parte" }).click();
   const sheet = page.getByRole("dialog", { name: /Cobrar una parte/ });
@@ -84,7 +84,7 @@ test("el jurado recorre la tienda: anota, cobra una parte, ve la cuenta del clie
   }
   await sheet.getByRole("button", { name: "Cobrar $100.00" }).click();
   // La solicitud al celular está apagada: la lista de celulares nace vacía.
-  const how = page.getByRole("dialog", { name: /Cobrar a Chuy/ });
+  const how = page.getByRole("dialog", { name: /Cobrar a Beto/ });
   await expect(how.getByText("En la demostración solo sale a celulares autorizados.")).toBeVisible();
   await how.getByRole("button", { name: "Mandar el cobro a su celular" }).click();
   await how.getByRole("button", { name: "Sí, mandar el cobro" }).click();
@@ -102,10 +102,10 @@ test("el jurado recorre la tienda: anota, cobra una parte, ve la cuenta del clie
   await page.getByRole("button", { name: "Compartir su cuenta" }).click();
   const [client] = await Promise.all([
     context.waitForEvent("page"),
-    page.getByRole("link", { name: "Abrir la cuenta de Chuy en otra pestaña" }).click(),
+    page.getByRole("link", { name: "Abrir la cuenta de Beto en otra pestaña" }).click(),
   ]);
   await expect(client.getByRole("note")).toHaveText(BAND);
-  await expect(client.getByText("Abarrotes de Demostración").first()).toBeVisible();
+  await expect(client.getByText("Tienda El Girasol").first()).toBeVisible();
   await expect(client.getByText("Pan", { exact: true })).toBeVisible();
   await expectNoViolations(client);
 
@@ -161,15 +161,15 @@ test("el cliente simula su propio pago desde su celular y su pantalla nunca dice
   page,
 }) => {
   const { customers } = await api<{ customers: { id: string; name: string }[] }>("GET", "/api/customers");
-  const carmen = customers.find((customer) => customer.name.startsWith("Carmen"));
-  if (!carmen) throw new Error("La siembra no trae a Carmen");
-  const { link } = await api<{ link: { path: string } }>("GET", `/api/customers/${carmen.id}/link`);
+  const lalo = customers.find((customer) => customer.name.startsWith("Lalo"));
+  if (!lalo) throw new Error("La siembra no trae a Lalo");
+  const { link } = await api<{ link: { path: string } }>("GET", `/api/customers/${lalo.id}/link`);
 
   await page.goto(link.path);
   await expect(page.getByRole("note")).toHaveText(BAND);
   await page.getByRole("button", { name: /Pagar/ }).first().click();
   await page.getByRole("radio", { name: /código/i }).check();
-  await page.getByRole("button", { name: /^Pagar \$400\.00/ }).click();
+  await page.getByRole("button", { name: /^Pagar \$450\.00/ }).click();
   await expect(page.getByRole("img", { name: /Código QR/ })).toBeVisible();
   await page.getByRole("button", { name: "Simular que el cliente pagó" }).click();
 
@@ -182,8 +182,8 @@ test("el cliente simula su propio pago desde su celular y su pantalla nunca dice
 
 test("la dueña restablece la demostración; el empleado no puede", async ({ page, browser }) => {
   await enter(page, "dueña");
-  await page.getByRole("searchbox").fill("beto 999 prueba");
-  await page.getByRole("button", { name: /Anotar \$999\.00 de prueba a Beto/i }).click();
+  await page.getByRole("searchbox").fill("paty 999 prueba");
+  await page.getByRole("button", { name: /Anotar \$999\.00 de prueba a Paty/i }).click();
   await expect(page.getByText("5 de 6 clientes deben")).toBeVisible();
 
   await page.getByRole("link", { name: "Ajustes" }).click();

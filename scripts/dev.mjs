@@ -31,7 +31,7 @@ const DEMO_ENV_FILE = path.join(ROOT, ".env.demo.local");
 const DEMO_OVERRIDES = {
   DEMO_MODE: "1",
   STORE_ID: "tienda-de-demostracion",
-  STORE_NAME: "Abarrotes de Demostración",
+  STORE_NAME: "Tienda El Girasol",
   TABLE_NAME: "fiado-demo-local",
   LOCAL_API_PORT: "8788",
   LOCAL_WEB_PORT: "3100",

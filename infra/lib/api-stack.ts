@@ -104,7 +104,7 @@ export interface DemoSettings {
 
 /** El único negocio de un despliegue de demostración (igual que en services). */
 export const DEMO_STORE_ID = "tienda-de-demostracion";
-export const DEMO_STORE_NAME = "Abarrotes de Demostración";
+export const DEMO_STORE_NAME = "Tienda El Girasol";
 export const DEFAULT_DEMO_DAILY_CHARGE_LIMIT = 200;
 /** Hora local a la que la demostración se restablece sola cada noche. */
 export const DEMO_RESET_HOUR = 3;

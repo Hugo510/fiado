@@ -1,5 +1,5 @@
 /**
- * Acceso rápido: entiende una línea como "lupita 45 pan" (a quién, cuánto y
+ * Acceso rápido: entiende una línea como "chela 45 pan" (a quién, cuánto y
  * qué se lleva) para anotar un fiado sin abrir el formulario. No adivina: si
  * falta el monto, no hay nada que proponer.
  */

@@ -296,19 +296,23 @@ def test_restablecer_borra_lo_hecho_y_siembra_la_tienda(demo: Api, dynamodb_tabl
     status, body = demo.post(path, {"storeId": DEMO_STORE_ID}, OWNER)
 
     assert status == 200, body
-    assert body["reset"] == {"customers": 6, "debts": 10, "payments": 6}
+    assert body["reset"] == {"customers": 6, "debts": 10, "payments": 3}
     customers = demo.get("/api/customers", OWNER)[1]["customers"]
     assert len(customers) == 6 and customer_id not in {c["id"] for c in customers}
-    # Solo datos ficticios: nombres inventados y celulares del rango que no se asigna.
-    assert all(c["phone"].startswith("55555501") for c in customers)
+    # Solo datos ficticios: «Tienda El Girasol», nombres inventados y celulares 55 0000 01xx.
+    assert sorted(c["phone"] for c in customers) == [f"55000001{n:02d}" for n in range(1, 7)]
     by_name = {c["name"].split()[0]: c for c in customers}
-    assert by_name["Lupita"]["balanceCents"] == 37_550
-    assert by_name["Beto"]["balanceCents"] == 0
-    assert by_name["Rosa"]["disputedCents"] == 6_000
+    assert by_name["Chela"]["balanceCents"] == 37_500
+    assert by_name["Chela"]["payday"]["autoPush"] is True
+    assert by_name["Beto"]["balanceCents"] == 30_700  # tres notas y un abono
+    assert by_name["Paty"]["balanceCents"] == 0 and by_name["Memo"]["balanceCents"] == 0
+    assert by_name["Tona"]["disputedCents"] == 6_000
+    assert by_name["Lalo"]["creditLimitCents"] == 50_000
+    assert by_name["Lalo"]["nearCreditLimit"] is True
 
     # Hoy le toca día de pago a un cliente.
     today = demo.get("/api/paydays/today", OWNER)[1]
-    assert [entry["customer"]["name"].split()[0] for entry in today["entries"]] == ["Lupita"]
+    assert [entry["customer"]["name"].split()[0] for entry in today["entries"]] == ["Chela"]
     # Hay algo en cada pantalla: una nota en duda, un caso por revisar, lo cobrado hoy.
     assert len(demo.get("/api/disputes", OWNER)[1]["disputes"]) == 1
     tray = demo.get("/api/exceptions", OWNER)[1]
@@ -444,3 +448,145 @@ def test_con_demo_mode_y_otro_negocio_la_aplicacion_no_arranca(local_env, monkey
             start()
     monkeypatch.delenv("DEMO_MODE")
     bootstrap.reset()
+
+
+# --- «Tienda El Girasol» en una tienda real: seed:jurado ---------------------------------
+
+
+class _Cognito:
+    """El grupo de usuarios de la tienda: una dueña y, si se pide, un empleado."""
+
+    def __init__(self, *, employee: bool = True) -> None:
+        self._members = {
+            "owner": [("sub-duena-ficticia", "Dueña Ficticia")],
+            "employee": [("sub-empleado-ficticio", "Empleado Ficticio")] if employee else [],
+        }
+
+    def list_users_in_group(self, *, UserPoolId: str, GroupName: str, Limit: int) -> dict:  # noqa: N803
+        return {
+            "Users": [
+                {
+                    "Enabled": True,
+                    "Attributes": [{"Name": "sub", "Value": sub}, {"Name": "name", "Value": name}],
+                }
+                for sub, name in self._members[GroupName]
+            ]
+        }
+
+
+def _seed_jurado(local_env, capsys, **cognito) -> tuple[int, str]:
+    from fiado.entrypoints import bootstrap
+    from fiado.seeding import jurado
+
+    bootstrap.reset()
+    code = jurado.main(
+        [
+            "--user-pool-id",
+            "us-east-2_FICTICIO",
+            "--table-name",
+            local_env["TABLE_NAME"],
+            "--store-id",
+            local_env["STORE_ID"],
+        ],
+        cognito=_Cognito(**cognito),
+    )
+    return code, capsys.readouterr().out
+
+
+def test_seed_jurado_carga_el_escenario_sin_pagos_y_sin_tocar_lo_que_hay(
+    api: Api,  # noqa: F811
+    local_env,
+    dynamodb_table,
+    capsys,
+) -> None:
+    mine, _ = api.customer_with_debts(12_300)
+    client, table = dynamodb_table
+    before = {
+        (i["PK"]["S"], i["SK"]["S"]): i
+        for i in client.scan(TableName=table, ConsistentRead=True)["Items"]
+    }
+
+    code, out = _seed_jurado(local_env, capsys)
+
+    assert code == 0, out
+    assert "6 clientes y 10 notas nuevas" in out and "ningún pago" in out
+    assert "Beto Saldana: cóbrale un abono de $1.00" in out
+    assert "Paty Ochoa: cóbrale su nota de $1.00" in out
+    customers = api.get("/api/customers", OWNER)[1]["customers"]
+    by_name = {c["name"]: c for c in customers}
+    assert len(customers) == 7 and api.balance(mine) == 12_300
+    assert sorted(c["phone"] for c in customers if c["id"] != mine) == [
+        f"55000001{n:02d}" for n in range(1, 7)
+    ]
+    assert by_name["Chela Robles"]["payday"]["autoPush"] is True
+    assert (
+        by_name["Beto Saldana"]["balanceCents"] == 45_700
+    )  # tres notas, el abono lo cobra la tienda
+    assert by_name["Tona Villarreal"]["disputedCents"] == 6_000
+    assert by_name["Memo Arellano"]["balanceCents"] == 0  # cerrada por fuera
+    assert by_name["Paty Ochoa"]["balanceCents"] == 100
+    assert by_name["Lalo Quiroz"]["creditLimitCents"] == 50_000
+    assert by_name["Lalo Quiroz"]["nearCreditLimit"] is True
+    today = api.get("/api/paydays/today", OWNER)[1]
+    assert [entry["customer"]["name"] for entry in today["entries"]] == ["Chela Robles"]
+
+    # Ni un pago, ni un cobro, ni un comprobante: en una tienda real solo nacen de pey.
+    after = {
+        (i["PK"]["S"], i["SK"]["S"]): i
+        for i in client.scan(TableName=table, ConsistentRead=True)["Items"]
+    }
+    new = [item for key, item in after.items() if key not in before]
+    assert not any(i["SK"]["S"].startswith(("PAY#", "CHARGE#")) for i in new)
+    assert not any(i.get("entity", {}).get("S") == "Receipt" for i in new)
+    # Lo que ya había sigue idéntico.
+    assert all(after[key] == item for key, item in before.items())
+    # Quedó a nombre de las cuentas reales de la tienda.
+    debts = [i for i in new if i.get("entity", {}).get("S") == "Debt"]
+    assert {i["createdBy"]["S"] for i in debts} == {"sub-duena-ficticia", "sub-empleado-ficticio"}
+
+    # Correrlo otra vez no duplica nada.
+    code, out = _seed_jurado(local_env, capsys)
+    assert code == 0 and "0 clientes y 0 notas nuevas" in out
+    assert "Ya existían y no se tocaron: Chela Robles" in out
+    assert len(api.get("/api/customers", OWNER)[1]["customers"]) == 7
+
+
+def test_seed_jurado_sin_duena_no_siembra_y_sin_empleado_anota_la_duena(
+    api: Api,  # noqa: F811
+    local_env,
+    dynamodb_table,
+    capsys,
+) -> None:
+    from fiado.seeding import jurado
+
+    class _Vacio(_Cognito):
+        def list_users_in_group(self, **_: object) -> dict:
+            return {"Users": []}
+
+    code = jurado.main(
+        ["--user-pool-id", "us-east-2_FICTICIO", "--table-name", local_env["TABLE_NAME"]],
+        cognito=_Vacio(),
+    )
+    assert code == 2 and "No se sembró nada" in capsys.readouterr().err
+    assert api.get("/api/customers", OWNER)[1]["customers"] == []
+
+    code, _ = _seed_jurado(local_env, capsys, employee=False)
+    assert code == 0
+    client, table = dynamodb_table
+    items = client.scan(TableName=table, ConsistentRead=True)["Items"]
+    debts = [i for i in items if i.get("entity", {}).get("S") == "Debt"]
+    assert {i["createdBy"]["S"] for i in debts} == {"sub-duena-ficticia"}
+
+
+def test_seed_jurado_no_carga_el_paquete_de_demostracion() -> None:
+    import subprocess
+    import sys
+
+    probe = (
+        "import sys; import fiado.seeding.jurado, fiado.seeding.girasol; "
+        "print(any(name.startswith('fiado.demo.') for name in sys.modules))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == "False"

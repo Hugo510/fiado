@@ -367,7 +367,7 @@ Son cuentas de prueba: usa buzones tuyos a los que sí llegue el correo (por eje
 En pey no hay ambiente de pruebas: el cobro es real, por eso es de $0.01 y con la cuenta de prueba de pey. Los clientes que se anoten son ficticios.
 
 1. Abre `<SITE_URL>` en el teléfono, entra con la cuenta de la dueña y cambia la contraseña temporal. En Android, Chrome ofrece instalar la aplicación.
-2. Agrega un cliente ficticio (por ejemplo, «Lupita Ficticia», celular `5555550101`) y anótale un fiado de $0.01.
+2. Agrega un cliente ficticio (por ejemplo, «Chela Robles», celular `5500000101`) y anótale un fiado de $0.01.
 3. En la cuenta del cliente elige cobrar con el código QR. Debe aparecer el código de CoDi y la pantalla queda esperando.
 4. Paga el código desde la aplicación de un banco con CoDi.
 5. Sin tocar nada, la pantalla debe pasar a «Pagado» y la nota quedar saldada: eso es el webhook de pey llegando a `<PEY_WEBHOOK_URL>`. Revisa también que el pago aparezca en el corte.
@@ -433,6 +433,10 @@ npm run demo:accounts -- --user-pool-id <USER_POOL_ID_DE_LA_DEMOSTRACION>
 - Entrega al jurado la dirección del sitio de demostración y las dos contraseñas por un canal aparte. No van en el repositorio, en el video ni en la descripción pública.
 
 La demostración se restablece sola cada noche a las 3:00 (hora de la Ciudad de México) y la dueña puede restablecerla desde Cuenta.
+
+### Datos de ejemplo en la tienda normal
+
+Para que la tienda normal no se vea vacía ante el jurado, `npm run seed:jurado -- --user-pool-id <USER_POOL_ID_DE_LA_TIENDA_NORMAL>` carga a los seis clientes ficticios de «Tienda El Girasol» sin tocar lo que ya hay y sin registrar pagos. El detalle está en el README, sección «Datos de ejemplo para el jurado en la tienda real».
 
 ## 11. Revisión final
 

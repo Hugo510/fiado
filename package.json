@@ -9,6 +9,7 @@
     "dev:down": "docker compose down",
     "demo:reset": "node scripts/py.mjs --demo -m fiado_local.demo",
     "demo:accounts": "node scripts/py.mjs --demo-accounts -m fiado.demo.accounts",
+    "seed:jurado": "node scripts/py.mjs -m fiado.seeding.jurado",
     "db:reset": "node scripts/py.mjs -m fiado_local.table --reset",
     "check:saldos": "node scripts/py.mjs -m fiado_local.invariant",
     "emit": "node scripts/py.mjs -m fiado_local.emit",

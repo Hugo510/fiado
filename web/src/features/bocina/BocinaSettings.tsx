@@ -31,7 +31,7 @@ const VOICES: ReadonlyArray<readonly [BocinaVoice, string]> = [
 ];
 
 /** Un pago de ejemplo, con nombre inventado: es lo que dice «Probar la bocina». */
-const SAMPLE = { customerName: "Lupita", amountCents: 10_000 };
+const SAMPLE = { customerName: "Chela", amountCents: 10_000 };
 
 /** Ajustes de la bocina. Son de este dispositivo: cada teléfono tiene los suyos. */
 export function BocinaSettings() {
@@ -95,10 +95,10 @@ export function BocinaSettings() {
             note={
               withFiadoVoice
                 ? sayName
-                  ? "Dice «Recibiste cien pesos» y luego, con la voz del teléfono, «De Lupita». Lo oye quien esté cerca."
+                  ? "Dice «Recibiste cien pesos» y luego, con la voz del teléfono, «De Chela». Lo oye quien esté cerca."
                   : "Dice solo el monto: «Recibiste cien pesos»."
                 : sayName
-                  ? "Dice «Lupita pagó cien pesos». Lo oye quien esté cerca."
+                  ? "Dice «Chela pagó cien pesos». Lo oye quien esté cerca."
                   : "Dice solo el monto: «Cien pesos»."
             }
             checked={sayName}

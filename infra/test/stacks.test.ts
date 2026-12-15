@@ -652,7 +652,7 @@ test("Demostración: DEMO_MODE, negocio fijo, rutas propias y restablecimiento n
     if (!("TABLE_NAME" in variables)) continue;
     assert.equal(variables.DEMO_MODE, "1", fn.Properties.Handler);
     assert.equal(variables.STORE_ID, "tienda-de-demostracion", fn.Properties.Handler);
-    if ("STORE_NAME" in variables) assert.equal(variables.STORE_NAME, "Abarrotes de Demostración");
+    if ("STORE_NAME" in variables) assert.equal(variables.STORE_NAME, "Tienda El Girasol");
   }
   // La lista de celulares nace vacía y el tope es 200.
   const api = functions(resources).find((fn) => fn.Properties.Handler.endsWith("api.handler"));

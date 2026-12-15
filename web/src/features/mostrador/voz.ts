@@ -137,7 +137,7 @@ function speakAndWait(phrase: string): Promise<void> {
 /**
  * Dice los pagos en fila. Con la Voz de Fiado suenan sus clips: «Recibiste
  * cien pesos»; el nombre del cliente no se puede pregrabar, así que, si este
- * dispositivo pidió decirlo, lo dice aparte la voz del teléfono: «De Lupita».
+ * dispositivo pidió decirlo, lo dice aparte la voz del teléfono: «De Chela».
  * Sin esos audios habla el teléfono, como siempre. Devuelve false si ninguna
  * voz pudo: quien llama decide entonces la campanita.
  */

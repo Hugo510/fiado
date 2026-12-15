@@ -189,7 +189,7 @@ eso existe sin `DEMO_MODE`: la web lo sabe porque se lo dice el servidor
 (`/health` y `GET /api/me`), no por una variable de compilación.
 
 En el buscador de la libreta también se puede anotar de prisa: al escribir a
-quién, cuánto y qué («lupita 45 pan») aparece un botón que anota ese fiado con
+quién, cuánto y qué («chela 45 pan») aparece un botón que anota ese fiado con
 un toque. No usa IA ni rutas nuevas: llama al mismo `POST /api/debts`.
 
 El empleado ve el saldo y lo disponible de cada cliente, pero no sumas de
@@ -251,7 +251,7 @@ cobros del día (`DEMO_DAILY_CHARGE_LIMIT`, 200 por defecto) responde 429
 API=http://localhost:8787
 curl -s -X POST $API/api/customers -H "authorization: Bearer dev-employee" \
   -H "content-type: application/json" \
-  -d '{"name": "Lupita Ficticia", "phone": "5555550101", "consent": true}'
+  -d '{"name": "Chela Robles", "phone": "5500000101", "consent": true}'
 curl -s -X POST $API/api/debts -H "authorization: Bearer dev-employee" \
   -H "content-type: application/json" \
   -d '{"customerId": "<id>", "concept": "Refrescos", "amountCents": 4550}'
@@ -623,6 +623,31 @@ npx cdk deploy --all -c demoMode=true \
   Pide primero la de la dueña y después la del empleado (al menos 10 caracteres, con minúscula y número, distintas entre sí). Volver a correrlo las cambia.
 - La demostración se restablece sola cada noche a las 3:00 (hora de la Ciudad de México) y la dueña puede restablecerla desde Cuenta.
 
+### Datos de ejemplo para el jurado en la tienda real
+
+Los datos de ejemplo son los de «Tienda El Girasol», todos ficticios: Chela
+Robles, Beto Saldana, Tona Villarreal, Memo Arellano, Paty Ochoa y Lalo Quiroz,
+con celulares `5500000101` a `5500000106`. La tienda de demostración nace con
+ellos (y con pagos simulados). Para cargarlos en la tienda normal ya desplegada:
+
+```bash
+AWS_PROFILE=fiado npm run seed:jurado -- --user-pool-id <id del grupo de usuarios de FiadoAuth>
+```
+
+- Solo agrega: no borra ni cambia lo que ya hay. Un cliente cuyo celular ya
+  existe se salta, así que correrlo dos veces no duplica nada.
+- Escribe con el mismo dominio que la aplicación, directo en la tabla (la busca
+  en el stack `FiadoData`; `--table-name` y `--store-id` la fijan a mano). No
+  pasa por la API: así las notas llevan fechas pasadas y no hace falta la
+  contraseña de la dueña. Lo sembrado queda a nombre de la dueña y del empleado
+  que encuentre en el grupo de usuarios.
+- No registra pagos ni llama a pey: en una tienda real un pago solo nace de un
+  aviso de pey. Deja a Paty con una nota de $1.00 y avisa que a Beto le falta un
+  abono de $1.00; al pagarlos con CoDi salen comprobantes de verdad.
+- Chela queda con día de pago hoy y cobro automático autorizado: el proceso del
+  día de pago le mandará la solicitud a un celular que no existe y pey la
+  rechazará. Si no quieres esa llamada, apaga su cobro automático en su cuenta.
+
 ## Puesta en marcha con pey
 
 Los secretos son parámetros cifrados (`SecureString`) de Parameter
@@ -793,7 +818,7 @@ registros. Los audios y el manifiesto sí se suben al repositorio.
 
 El nombre del cliente no se puede pregrabar: con la Voz de Fiado no se dice, y
 si el dispositivo tiene encendido «Decir el nombre del cliente» lo dice aparte
-la voz del teléfono («De Lupita»). Un pago por revisar suena con su tono y la
+la voz del teléfono («De Chela»). Un pago por revisar suena con su tono y la
 Voz de Fiado dice «Pago por revisar», sin monto ni nombre. El service worker
 precarga el manifiesto y los audios al instalarse.
 

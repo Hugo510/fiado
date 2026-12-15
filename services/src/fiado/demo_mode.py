@@ -12,7 +12,7 @@ from collections.abc import Mapping
 DEMO_MODE_VARIABLE = "DEMO_MODE"
 DEMO_STORE_ID = "tienda-de-demostracion"
 """El único negocio que puede existir en un despliegue de demostración."""
-DEMO_STORE_NAME = "Abarrotes de Demostración"
+DEMO_STORE_NAME = "Tienda El Girasol"
 
 _ON = {"1", "true"}
 _OFF = {"", "0", "false"}

@@ -7,7 +7,7 @@ interface Props extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
   readonly label: string;
 }
 
-/** Busca en la libreta y también anota de prisa: «lupita 45 pan». */
+/** Busca en la libreta y también anota de prisa: «chela 45 pan». */
 export function Buscador({ label, ...rest }: Props) {
   return (
     <label className="flex min-h-buscador items-center gap-3 rounded-radio border-(length:--borde-ancho) border-borde-fuerte bg-fondo-hundido px-3 has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-tinta">

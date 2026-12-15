@@ -9,7 +9,7 @@ import { BotonWhatsApp } from "./BotonWhatsApp";
 interface Props {
   /** Dirección completa que se comparte. */
   readonly url: string;
-  /** Qué es, para el lector de pantalla del código: «Código de la cuenta de Lupita». */
+  /** Qué es, para el lector de pantalla del código: «Código de la cuenta de Chela». */
   readonly qrLabel: string;
   /** Texto que acompaña al enlace al compartirlo por otra app. */
   readonly message: string;

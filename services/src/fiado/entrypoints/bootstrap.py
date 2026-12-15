@@ -46,6 +46,7 @@ from fiado.domain.charges import DEFAULT_MIN_PARTIAL_CENTS
 from fiado.domain.ids import time_ordered_id
 from fiado.domain.links import LinkSigner
 from fiado.domain.receipts import new_folio
+from fiado.domain.roles import Actor
 from fiado.domain.settings import StoreSettings
 from fiado.infrastructure.clock import SimulatedClock
 
@@ -53,6 +54,7 @@ if TYPE_CHECKING:  # el paquete de demostración no se importa al cargar este m�
     from fiado.demo.payments import SimulatePayment
     from fiado.demo.reset import ResetDemo
     from fiado.demo.seed import DemoSeed, SeedMoment
+    from fiado.seeding.girasol import GirasolSeed
 
 PAYMENTS_MODE_VARIABLE = "FIADO_PAYMENTS_MODE"
 
@@ -437,6 +439,42 @@ def _demo_charge_rules() -> dict[str, Any]:
         daily_limit=parse_daily_limit(os.environ.get(DAILY_CHARGE_LIMIT_VARIABLE)),
     )
     return {"before_new_charge": guard}
+
+
+# --- Datos de ejemplo en una tienda real -----------------------------------------------
+
+
+def jurado_seed(owner: Actor, employee: Actor) -> "GirasolSeed":
+    """«Tienda El Girasol» en este negocio, sin pagos simulados y sin hablar con pey.
+
+    No importa `fiado.demo`: en una tienda real no existe el pago de demostración.
+    Lo que ya hay no se toca; un cliente cuyo celular ya existe se salta.
+    """
+    from fiado.seeding.girasol import GirasolSeed, SeedMoment
+
+    def moment_at(moment: int) -> SeedMoment:
+        def clock() -> int:
+            return moment
+
+        def new_id() -> str:
+            return time_ordered_id(moment, f"{next(_seed_turn) % 4096:03x}{secrets.token_hex(5)}")
+
+        return SeedMoment(
+            customers=Customers(ledger=ledger(), clock=clock, new_id=new_id),
+            # Fijar el día de pago no cobra: el cobro lo manda después el proceso de siempre.
+            paydays=Paydays(ledger=ledger(), charges=charges, settings=settings(), clock=clock),
+            disputes=Disputes(ledger=ledger(), clock=clock),
+        )
+
+    zone = business_zone(os.environ.get("STORE_TIMEZONE", "").strip() or None)
+    return GirasolSeed(
+        at=moment_at,
+        clock=_clock,
+        zone=zone,
+        owner=owner,
+        employee=employee,
+        simulate_payments=False,
+    )
 
 
 # --- Tienda de demostración ---------------------------------------------------------

@@ -115,7 +115,7 @@ function Customers({
   };
   const owing = useMemo(() => (all ?? []).filter((customer) => customer.owes), [all]);
   const visible = useMemo(() => {
-    // Con acceso rápido ("lupita 45 pan") la lista se filtra solo por el nombre.
+    // Con acceso rápido ("chela 45 pan") la lista se filtra solo por el nombre.
     const needle = normalizeText((quick?.name ?? query).trim());
     return (all ?? []).filter(
       (customer) =>
@@ -171,7 +171,7 @@ function Customers({
 
         <Buscador
           label="Buscar cliente o anotar de prisa"
-          placeholder="Busca o anota: lupita 45 pan"
+          placeholder="Busca o anota: chela 45 pan"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />

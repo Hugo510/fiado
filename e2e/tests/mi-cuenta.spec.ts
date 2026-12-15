@@ -80,7 +80,7 @@ test("el tendero comparte la cuenta y el cliente, sin sesión, ve solo lo suyo",
   const text = await cliente.locator("main").innerText();
   expect(text).not.toContain(vecina.firstName);
   expect(text).not.toContain("Garrafón");
-  expect(text).not.toContain("Ficticia");
+  expect(text).not.toContain("Robles");
   expect(text).toMatch(/Celular terminado en \d{4}/);
   // El token viaja solo en el encabezado: nunca en una dirección.
   expect(requested.some((address) => address.includes("/public/account"))).toBe(true);
