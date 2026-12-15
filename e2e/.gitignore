@@ -3,3 +3,8 @@ test-results/
 playwright-report/
 test-results-demo/
 playwright-report-demo/
+test-results-humo/
+# Lo que deja cada corrida de la prueba de humo
+humo/capturas/
+humo/reporte.md
+humo/.estado.json

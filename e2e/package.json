@@ -6,7 +6,9 @@
   "scripts": {
     "test": "playwright test",
     "test:demo": "playwright test -c playwright.demo.config.ts",
-    "test:ui": "playwright test --ui"
+    "test:ui": "playwright test --ui",
+    "humo:prod": "playwright test -c playwright.humo.config.ts humo-prod",
+    "humo:jurado": "playwright test -c playwright.humo.config.ts pagos-jurado"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
