@@ -16,6 +16,7 @@
     "invoke": "node scripts/py.mjs -m fiado_local.invoke",
     "deploy": "node scripts/deploy.mjs",
     "deploy:demo": "node scripts/deploy.mjs --demo",
+    "voz": "npm --prefix web run voz --",
     "outputs": "node scripts/outputs.mjs",
     "outputs:demo": "node scripts/outputs.mjs --demo",
     "test:services": "node scripts/py.mjs -m pytest",

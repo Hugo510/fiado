@@ -20,4 +20,6 @@ cdk.context.json
 web/public/config.json
 web/public/config.demo.json
 web/.next-demo/
+# Muestras de voces de ElevenLabs para elegir una (npm run voz)
+web/voz-muestras/
 !.env.example
