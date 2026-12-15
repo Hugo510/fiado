@@ -64,6 +64,11 @@ export async function seedCustomer(
   return { id: customer.id, name, firstName, phone, debtIds };
 }
 
+/** La dueña fija (o quita, con `null`) el límite de crédito de un cliente. */
+export async function setCreditLimit(customerId: string, cents: number | null): Promise<void> {
+  await api("dueña", "PUT", `/api/customers/${customerId}/credit-limit`, { creditLimitCents: cents });
+}
+
 export async function account(customerId: string) {
   return api<{
     customer: { balanceCents: number; reservedCents: number; availableCents: number };
