@@ -62,6 +62,20 @@ export function useSayName(): [boolean, (enabled: boolean) => void] {
   return [enabled, (next) => write(SAY_NAME_KEY, next ? "on" : "off")];
 }
 
+/** Con qué voz se dice un pago: los audios de Fiado o la voz que trae el teléfono. */
+export type BocinaVoice = "fiado" | "phone";
+const VOICE_KEY = "fiado.bocina.voz";
+
+/** Por defecto, la Voz de Fiado; si sus audios no están, habla el teléfono como siempre. */
+export function bocinaVoice(): BocinaVoice {
+  return read(VOICE_KEY, "fiado") === "phone" ? "phone" : "fiado";
+}
+
+export function useBocinaVoice(): [BocinaVoice, (voice: BocinaVoice) => void] {
+  const voice = useSyncExternalStore<BocinaVoice>(subscribe, bocinaVoice, () => "fiado");
+  return [voice, (next) => write(VOICE_KEY, next)];
+}
+
 /** Los avisos que este dispositivo ya atendió: «una sola vez» es por dispositivo. */
 export function announcedCursors(): string[] {
   try {

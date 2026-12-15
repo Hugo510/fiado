@@ -7,7 +7,8 @@
     "build": "next build && node scripts/flatten-segments.mjs",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "voz": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generar-voz.mjs"
   },
   "dependencies": {
     "amazon-cognito-identity-js": "^6.3.22",

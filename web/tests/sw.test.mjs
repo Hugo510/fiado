@@ -14,7 +14,8 @@ function loadWorker() {
   const cache = {
     addAll: async (paths) => paths.forEach((path) => stored.set(path, { ok: true, shell: path })),
     match: async (request) => stored.get(typeof request === "string" ? request : request.url),
-    put: async (request, response) => void stored.set(request.url, response),
+    put: async (request, response) =>
+      void stored.set(typeof request === "string" ? request : request.url, response),
   };
   const context = {
     URL,
@@ -87,6 +88,8 @@ test("guarda solo la interfaz: archivos estáticos, íconos, fuentes, manifiesto
     context.strategyFor(get("/fonts/nunito-latin-800-normal.woff2"), ORIGIN),
     "static",
   );
+  assert.equal(context.strategyFor(get("/voz/fiado/manifest.json"), ORIGIN), "static");
+  assert.equal(context.strategyFor(get("/voz/fiado/n-85.mp3"), ORIGIN), "static");
   assert.equal(context.strategyFor(get("/manifest.webmanifest"), ORIGIN), "static");
   assert.equal(context.strategyFor(get("/", { mode: "navigate" }), ORIGIN), "page");
   assert.equal(context.strategyFor(get("/clientes/", { mode: "navigate" }), ORIGIN), "page");
@@ -118,6 +121,37 @@ test("sin conexión, una página se sirve desde la interfaz guardada", async () 
   });
 
   assert.deepEqual(await response, { ok: true, shell: "/" });
+});
+
+test("al instalarse precarga el manifiesto de la Voz de Fiado y sus audios", async () => {
+  const { context, listeners, stored } = loadWorker();
+  const manifest = { clips: { recibiste: { file: "recibiste.mp3" }, mal: { file: "../fuera.mp3" } } };
+  context.fetch = async (url) => {
+    assert.equal(url, "/voz/fiado/manifest.json");
+    const response = { ok: true, json: async () => manifest, clone: () => response };
+    return response;
+  };
+  await new Promise((resolve) => listeners.install({ waitUntil: (work) => work.then(resolve) }));
+
+  assert.ok(stored.has("/voz/fiado/manifest.json"));
+  assert.ok(stored.has("/voz/fiado/recibiste.mp3"));
+  assert.ok(![...stored.keys()].some((key) => key.includes("fuera")));
+});
+
+test("sin audios de la Voz de Fiado, la instalación sigue y no guarda nada de /voz/", async () => {
+  for (const fetch of [
+    async () => ({ ok: false }),
+    async () => {
+      const page = { ok: true, json: async () => JSON.parse("<!doctype html>"), clone: () => page };
+      return page;
+    },
+  ]) {
+    const { context, listeners, stored } = loadWorker();
+    context.fetch = fetch;
+    await new Promise((resolve) => listeners.install({ waitUntil: (work) => work.then(resolve) }));
+    assert.ok(stored.has("/"));
+    assert.ok(![...stored.keys()].some((key) => key.startsWith("/voz/")));
+  }
 });
 
 test("al activarse borra las cachés de compilaciones anteriores y respeta las ajenas", async () => {

@@ -7,16 +7,27 @@ import { CLASE_FILA } from "@/components/ui/FilaCliente";
 import { Interruptor } from "@/components/ui/Interruptor";
 import { Selector } from "@/components/ui/Selector";
 import { playPaidChime } from "@/features/mostrador/chime";
-import { speakInOrder, stopSpeaking, unlockBocina } from "@/features/mostrador/voz";
-import { paymentPhrase } from "@/lib/bocina";
+import { sayPayments, stopSpeaking, unlockBocina } from "@/features/mostrador/voz";
+import { decodeFiadoVoice } from "@/features/mostrador/vozFiado";
 import { cx } from "@/lib/cx";
-import { useBocinaMode, useSayName, type BocinaMode } from "@/lib/preferences";
+import {
+  useBocinaMode,
+  useBocinaVoice,
+  useSayName,
+  type BocinaMode,
+  type BocinaVoice,
+} from "@/lib/preferences";
 import { BOCINA_ON, BOCINA_PAUSED, useBocina } from "./useBocina";
 
 const MODES: ReadonlyArray<readonly [BocinaMode, string]> = [
   ["voice", "Voz: dice el pago"],
   ["chime", "Campanita"],
   ["silence", "Silencio"],
+];
+
+const VOICES: ReadonlyArray<readonly [BocinaVoice, string]> = [
+  ["fiado", "Voz de Fiado"],
+  ["phone", "Voz del teléfono"],
 ];
 
 /** Un pago de ejemplo, con nombre inventado: es lo que dice «Probar la bocina». */
@@ -26,12 +37,16 @@ const SAMPLE = { customerName: "Lupita", amountCents: 10_000 };
 export function BocinaSettings() {
   const [mode, setMode] = useBocinaMode();
   const [sayName, setSayName] = useSayName();
+  const [voice, setVoice] = useBocinaVoice();
   const bocina = useBocina();
+  const withFiadoVoice = bocina.fiadoVoiceAvailable && voice === "fiado";
 
-  const test = () => {
+  const test = async () => {
     // El toque de probar también deja activada la bocina en esta sesión.
     unlockBocina();
-    if (mode === "voice" && speakInOrder([paymentPhrase(SAMPLE, sayName)])) return;
+    // Recién activada, los audios de la Voz de Fiado tardan un instante en quedar listos.
+    if (mode === "voice" && withFiadoVoice) await decodeFiadoVoice();
+    if (mode === "voice" && sayPayments([SAMPLE], sayName)) return;
     playPaidChime();
   };
 
@@ -63,12 +78,28 @@ export function BocinaSettings() {
 
       {mode === "voice" && (
         <>
+          {bocina.fiadoVoiceAvailable && (
+            <Selector
+              label="Con qué voz"
+              title="Con qué voz"
+              value={voice}
+              options={VOICES}
+              onChange={(next) => {
+                stopSpeaking();
+                setVoice(next);
+              }}
+            />
+          )}
           <Interruptor
             title="Decir el nombre del cliente"
             note={
-              sayName
-                ? "Dice «Lupita pagó cien pesos». Lo oye quien esté cerca."
-                : "Dice solo el monto: «Cien pesos»."
+              withFiadoVoice
+                ? sayName
+                  ? "Dice «Recibiste cien pesos» y luego, con la voz del teléfono, «De Lupita». Lo oye quien esté cerca."
+                  : "Dice solo el monto: «Recibiste cien pesos»."
+                : sayName
+                  ? "Dice «Lupita pagó cien pesos». Lo oye quien esté cerca."
+                  : "Dice solo el monto: «Cien pesos»."
             }
             checked={sayName}
             onChange={setSayName}
@@ -81,7 +112,7 @@ export function BocinaSettings() {
         </>
       )}
 
-      {mode !== "silence" && <BotonSecundario onClick={test}>Probar la bocina</BotonSecundario>}
+      {mode !== "silence" && <BotonSecundario onClick={() => void test()}>Probar la bocina</BotonSecundario>}
 
       <p role="status" className="text-etiqueta text-tinta">
         {bocina.active ? BOCINA_ON : BOCINA_PAUSED}

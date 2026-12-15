@@ -19,7 +19,6 @@ import {
   HELD_EVENT_TYPE,
   newestCursor,
   PAID_EVENT_TYPES as PAID_EVENTS,
-  paymentPhrase,
   rememberPaid,
   sinceWithOverlap,
   toAnnounce,
@@ -34,8 +33,9 @@ import {
   sayNameEnabled,
 } from "@/lib/preferences";
 import type { CounterEvent, CounterNews } from "@/lib/types";
-import { playHeldTone, playPaidChime } from "./chime";
-import { speakInOrder } from "./voz";
+import { playPaidChime } from "./chime";
+import { announceHeld, sayPayments } from "./voz";
+import { loadFiadoVoice } from "./vozFiado";
 
 const POLL_MS = 2500;
 /** Avisos ya recibidos en esta sesión: la consulta se traslapa y no deben repetirse. */
@@ -52,24 +52,14 @@ const COUNTER_MODE_PATH = "/mostrador";
 
 /**
  * La bocina. Dice los pagos nuevos en fila, cada uno una sola vez en este
- * dispositivo; en campanita suena una vez por tanda. Sin voz en español, o si
- * la voz falla, cae a la campanita.
+ * dispositivo, con la Voz de Fiado o con la del teléfono; en campanita suena
+ * una vez por tanda. Sin ninguna voz, o si la voz falla, cae a la campanita.
  */
 function announce(events: readonly CounterEvent[]): void {
   if (events.length === 0) return;
   const mode = bocinaMode();
   if (mode === "silence") return;
-  if (mode === "voice") {
-    const sayName = sayNameEnabled();
-    const phrases = events.flatMap((event) => {
-      try {
-        return [paymentPhrase(event, sayName)];
-      } catch {
-        return []; // Un monto que no se puede decir no se dice a medias: queda en pantalla.
-      }
-    });
-    if (phrases.length > 0 && speakInOrder(phrases)) return;
-  }
+  if (mode === "voice" && sayPayments(events, sayNameEnabled())) return;
   playPaidChime();
 }
 
@@ -136,6 +126,8 @@ export function MostradorProvider({ children }: { children: ReactNode }) {
     }
     let stopped = false;
     let timer: number | undefined;
+    // Los audios de la Voz de Fiado se buscan una vez; si no están, habla el teléfono.
+    void loadFiadoVoice();
 
     const tick = async () => {
       if (stopped) return;
@@ -168,9 +160,9 @@ export function MostradorProvider({ children }: { children: ReactNode }) {
             );
           }
           if (held.length > 0) {
-            // Suena distinto a un pago y no se lee en voz alta.
+            // Suena distinto a un pago y nunca se dice el monto ni el nombre.
             setNotices((current) => [...current, ...held].slice(-3));
-            if (bocinaMode() !== "silence") playHeldTone();
+            announceHeld();
             held.forEach((event) => window.setTimeout(() => dismiss(event.cursor), DISPUTE_NOTICE_MS));
           }
           if (paid.length > 0 || held.length > 0) {
