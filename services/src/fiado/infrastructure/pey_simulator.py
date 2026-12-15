@@ -40,7 +40,9 @@ PUSH_REJECTED = "push-rejected"
 """La siguiente solicitud al celular falla, como cuando el banco no la acepta."""
 CALL_LIMIT = "rate-limited"
 """La siguiente llamada falla con 429, ya agotados los reintentos del cliente."""
-FAULTS = (PUSH_REJECTED, CALL_LIMIT)
+QUERY_FORBIDDEN = "query-forbidden"
+"""La siguiente consulta de pagos responde 403, como una llave sin permiso de lectura."""
+FAULTS = (PUSH_REJECTED, CALL_LIMIT, QUERY_FORBIDDEN)
 
 _PAYABLE_TYPE = {"QR": "API_CODI_QR", "PUSH": "API_CODI_PN", "LINK": "PAYMENT_LINK"}
 _EVENT_TYPE = {"QR": "codi.qr.payment_received", "PUSH": "codi.pn.payment_received"}
@@ -89,6 +91,8 @@ class SimulatedPeyGateway:
                     status=RATE_LIMITED,
                     error_type="CALL_LIMIT_REACHED",
                 )
+            if fault == QUERY_FORBIDDEN:
+                raise PeyError("Sin permiso (simulado)", status=403, error_type="FORBIDDEN")
             raise PeyError(
                 "La solicitud al celular fue rechazada (simulado)",
                 status=422,
@@ -158,12 +162,12 @@ class SimulatedPeyGateway:
     # --- Consultas de conciliación ----------------------------------------------
 
     def list_qr_transactions(self, qr_id: str, *, next_token: str | None = None) -> TransactionPage:
-        self._fail_if_armed(CALL_LIMIT)
+        self._fail_if_armed(CALL_LIMIT, QUERY_FORBIDDEN)
         charge = self._charge(qr_id, "QR")
         return _page(self._transactions_of(qr_id, charge), next_token, QR_PAGE_SIZE)
 
     def get_transaction(self, transaction_id: str) -> Mapping[str, Any]:
-        self._fail_if_armed(CALL_LIMIT)
+        self._fail_if_armed(CALL_LIMIT, QUERY_FORBIDDEN)
         charges = self._load()["charges"]
         for reference, charge in charges.items():
             for transaction in self._transactions_of(reference, charge):

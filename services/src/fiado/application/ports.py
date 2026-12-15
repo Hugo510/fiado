@@ -224,6 +224,19 @@ class PaymentGatewayError(Exception):
     """pey rechazó la operación o no respondió."""
 
 
+class VerificationUnavailable(PaymentGatewayError):
+    """pey no dejó consultar los pagos de un cobro (por ejemplo, respondió 403).
+
+    El cobro sigue como estaba: si se pagó, el aviso de pey lo salda igual.
+    """
+
+    def __init__(self, cause: Exception) -> None:
+        super().__init__("pey no dejó consultar el pago")
+        self.status = getattr(cause, "status", None)
+        self.error_type = getattr(cause, "error_type", None)
+        self.request_id = getattr(cause, "request_id", None)
+
+
 class PeyGateway(Protocol):
     """La API de pey. Los montos entran en centavos; las consultas devuelven
     las transacciones tal como las entrega pey, para que el dominio las valide."""

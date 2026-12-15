@@ -13,7 +13,7 @@ from typing import Any
 from aws_lambda_powertools import Logger
 from aws_lambda_powertools.event_handler import APIGatewayHttpResolver, Response, content_types
 
-from fiado.application.ports import PaymentGatewayError
+from fiado.application.ports import PaymentGatewayError, VerificationUnavailable
 from fiado.application.public_account import OwnCharge
 from fiado.application.telemetry import PUBLIC_RESPONSE_4XX, PUBLIC_RESPONSE_429
 from fiado.domain.charges import CustomerChargePending
@@ -76,6 +76,24 @@ def _charge_pending(error: CustomerChargePending) -> Response:
         )
     bootstrap.telemetry().count(PUBLIC_RESPONSE_4XX)
     return _json(payload, 409)
+
+
+@app.exception_handler(VerificationUnavailable)
+def _verification_unavailable(error: VerificationUnavailable) -> Response:
+    """pey no dejó consultar el pago (por ejemplo, 403). El cobro sigue como estaba."""
+    logger.error(
+        "pey_verify_error",
+        extra={"status": error.status, "type": error.error_type, "request_id": error.request_id},
+    )
+    return _json(
+        {
+            "code": "PAYMENT_NOT_CONFIRMED",
+            "message": (
+                "No pudimos confirmar tu pago con pey. Si ya pagaste, espera: el aviso llega solo."
+            ),
+        },
+        502,
+    )
 
 
 @app.exception_handler(PaymentGatewayError)

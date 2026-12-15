@@ -119,7 +119,7 @@ export function chargeIdOf(page: Page): string {
 }
 
 /** Deja armada una falla del simulador de pey para la siguiente llamada de la aplicación. */
-export function armSimulator(fault: "push-rejected" | "rate-limited", times = 1): void {
+export function armSimulator(fault: "push-rejected" | "rate-limited" | "query-forbidden", times = 1): void {
   execFileSync(
     process.execPath,
     ["scripts/py.mjs", "-m", "fiado_local.emit", fault, "--times", String(times)],

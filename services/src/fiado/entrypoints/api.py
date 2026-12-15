@@ -14,7 +14,7 @@ from typing import Any
 from aws_lambda_powertools import Logger
 from aws_lambda_powertools.event_handler import APIGatewayHttpResolver, Response, content_types
 
-from fiado.application.ports import PaymentGatewayError
+from fiado.application.ports import PaymentGatewayError, VerificationUnavailable
 from fiado.domain.errors import (
     Conflict,
     DomainError,
@@ -108,6 +108,20 @@ def _domain_error(error: DomainError) -> Response:
 def _gateway_error(error: PaymentGatewayError) -> Response:
     logger.error("pey_error", extra={"error_class": type(error).__name__, "detail": str(error)})
     return _error(502, "PAYMENTS_UNAVAILABLE", "No pudimos crear el cobro. Intenta de nuevo.")
+
+
+@app.exception_handler(VerificationUnavailable)
+def _verification_unavailable(error: VerificationUnavailable) -> Response:
+    """pey no dejó consultar el pago (por ejemplo, 403). El cobro sigue como estaba."""
+    logger.error(
+        "pey_verify_error",
+        extra={"status": error.status, "type": error.error_type, "request_id": error.request_id},
+    )
+    return _error(
+        502,
+        "PAYMENT_NOT_CONFIRMED",
+        "No pudimos confirmar el pago con pey. Si ya pagó, espera el aviso: llega solo.",
+    )
 
 
 @app.exception_handler(SecretNotConfigured)

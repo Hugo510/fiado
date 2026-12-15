@@ -4,7 +4,14 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from fiado.application.ports import ChargeMetadata, IdempotencyKeyUsed, Ledger, PeyGateway
+from fiado.application.ports import (
+    ChargeMetadata,
+    IdempotencyKeyUsed,
+    Ledger,
+    PaymentGatewayError,
+    PeyGateway,
+    VerificationUnavailable,
+)
 from fiado.application.verify_payment import VerifyPeyPayment
 from fiado.domain.charges import (
     CUSTOMER_CHANNELS,
@@ -341,7 +348,13 @@ class Charges:
         if charge is None:
             raise NotFound("No encontramos ese cobro.", "CHARGE_NOT_FOUND")
         if charge.status is ChargeStatus.PENDING and charge.pey_reference:
-            self._verifier().execute(channel=charge.channel, reference=charge.pey_reference)
+            try:
+                self._verifier().execute(channel=charge.channel, reference=charge.pey_reference)
+            except VerificationUnavailable:
+                raise
+            except PaymentGatewayError as error:
+                # Consultar no cambia nada: el cobro sigue pendiente y el aviso lo salda.
+                raise VerificationUnavailable(error) from error
         return self.get(charge_id)
 
     def sweep_expired(self) -> int:

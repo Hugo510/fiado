@@ -120,6 +120,12 @@ test("si la solicitud al celular falla, paga con código; puede cancelar y retom
   // Sin pago todavía: «Ya pagué, revisar» lo dice y sigue esperando.
   await cliente.getByRole("button", { name: "Ya pagué, revisar" }).click();
   await expect(cliente.getByText("El banco todavía no reporta tu pago")).toBeVisible();
+  // Si pey no deja consultar (403), lo dice en español y el cobro sigue esperando el aviso.
+  armSimulator("query-forbidden");
+  await cliente.getByRole("button", { name: "Ya pagué, revisar" }).click();
+  await expect(cliente.locator("main").getByRole("alert")).toContainText(
+    "No pudimos confirmar tu pago con pey. Si ya pagaste, espera: el aviso llega solo.",
+  );
 
   // Cierra y vuelve a abrir su enlace: la cuenta le ofrece seguir con ese pago.
   await cliente.reload();
