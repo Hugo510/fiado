@@ -18,6 +18,7 @@ import { DisputesSection } from "@/features/dudas/DisputesSection";
 import { TodaySection } from "@/features/diadepago/TodaySection";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
+import { PrimerosPasos } from "@/features/tiendas/PrimerosPasos";
 import { creditLimitsOn, creditOf, creditPillText } from "@/lib/credit";
 import { completeTourStep } from "@/lib/demo";
 import { formatCents, parsePesos } from "@/lib/money";
@@ -141,6 +142,7 @@ function Customers({
       {/* En escritorio el total, el buscador y los filtros se quedan a la vista junto a la lista. */}
       <div className="grid gap-3 escritorio:sticky escritorio:top-[calc(var(--alto-franja)+var(--espacio-5))]">
         <TourCard />
+        <PrimerosPasos customers={all} onAddCustomer={() => setAdding(true)} />
         <div className="animate-rise pb-1.5">
           {isOwner ? (
             <TarjetaPorCobrar

@@ -93,6 +93,13 @@ export interface ApiStackProps extends StackProps {
    * la función del restablecimiento nocturno. Sin él, nada de eso se crea.
    */
   readonly demo?: DemoSettings;
+  /**
+   * Interruptor `selfServiceStores`: alta de tiendas nuevas con su propia CLABE.
+   * Apagado por omisión. Encendido, las funciones reciben `SELF_SERVICE_STORES`,
+   * existe la ruta del alta y la función que pregunta a pey por las cuentas en
+   * trámite. Apagado, nada de eso se crea.
+   */
+  readonly selfServiceStores?: boolean;
 }
 
 export interface DemoSettings {
@@ -119,6 +126,13 @@ export const DEMO_API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string
 export const DEMO_PUBLIC_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = [
   [apigwv2.HttpMethod.POST, "/public/charges/{id}/simulate"],
 ];
+
+/** Rutas de la Lambda de API que solo existen con el alta de tiendas encendida. */
+export const STORES_API_ROUTES: ReadonlyArray<readonly [apigwv2.HttpMethod, string]> = [
+  [apigwv2.HttpMethod.POST, "/api/stores"],
+];
+/** Cada cuánto se pregunta a pey por las cuentas que Banxico aún no activa. */
+export const BANK_ACCOUNTS_RATE_MINUTES = 30;
 
 /** Espacio de nombres de las métricas propias (lo fija `EmfTelemetry` en services). */
 export const METRICS_NAMESPACE = "Fiado";
@@ -239,6 +253,14 @@ export class ApiStack extends Stack {
     // `DEMO_MODE` va en todas las funciones que tocan la tabla: con él, cada una
     // se niega a arrancar si el negocio no es el de demostración.
     const demoMode: Record<string, string> = props.demo ? { DEMO_MODE: "1" } : {};
+    if (props.demo && props.selfServiceStores) {
+      throw new Error("La demostración no admite el alta de tiendas (selfServiceStores)");
+    }
+    // Alta de tiendas: con la variable, cada función resuelve el negocio de quien
+    // llama (o del cobro) en vez de dar por hecho el de la instalación.
+    const selfService: Record<string, string> = props.selfServiceStores
+      ? { SELF_SERVICE_STORES: "1" }
+      : {};
     // Lo que el negocio configura y leen las funciones que atienden personas o cobran.
     const storeSettings: Record<string, string> = {
       ...(props.storeName ? { STORE_NAME: props.storeName } : {}),
@@ -284,6 +306,7 @@ export class ApiStack extends Stack {
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-webhook",
         ...demoMode,
+        ...selfService,
         ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
       },
     });
@@ -315,6 +338,7 @@ export class ApiStack extends Stack {
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-api",
         ...storeSettings,
+        ...selfService,
         ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
         ...(props.webUrl ? { WEB_URL: props.webUrl } : {}),
       },
@@ -353,6 +377,7 @@ export class ApiStack extends Stack {
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-public",
         ...storeSettings,
+        ...selfService,
         ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
       },
     });
@@ -398,6 +423,7 @@ export class ApiStack extends Stack {
         STORE_ID: props.storeId,
         POWERTOOLS_SERVICE_NAME: "fiado-payday",
         ...storeSettings,
+        ...selfService,
         ...(props.peyApiKeyId ? { PEY_API_KEY_ID: props.peyApiKeyId } : {}),
       },
     });
@@ -422,6 +448,37 @@ export class ApiStack extends Stack {
         maxEventAge: Duration.minutes(PAYDAY_RATE_MINUTES),
       }),
     });
+
+    // --- Alta de tiendas -----------------------------------------------------------
+    // Nada de este bloque existe con el interruptor apagado.
+    if (props.selfServiceStores) {
+      // Pregunta a pey por las cuentas en trámite y guarda su estado: así el aviso
+      // de «tu cuenta aún no está activa» se quita solo. Lee la llave de pey; no
+      // conoce el secreto del webhook ni la llave de enlaces, y no crea cobros.
+      const bankAccountsFn = new lambda.Function(this, "BankAccountsFunction", {
+        ...common,
+        logGroup: weekLogGroup(this, "BankAccountsLogs"),
+        handler: "fiado.entrypoints.bank_accounts.handler",
+        layers: [dependencies],
+        timeout: Duration.minutes(2),
+        retryAttempts: 1,
+        environment: {
+          TABLE_NAME: props.table.tableName,
+          PEY_API_KEY_SECRET_ID: peyApiKey,
+          STORE_ID: props.storeId,
+          POWERTOOLS_SERVICE_NAME: "fiado-bank-accounts",
+          ...selfService,
+        },
+      });
+      grantSecrets(bankAccountsFn, peyApiKey);
+      // El registro de tiendas en trámite, la tienda y su estado nuevo.
+      props.table.grant(bankAccountsFn, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:UpdateItem");
+      new scheduler.Schedule(this, "BankAccountsSchedule", {
+        description: "Fiado: estado de las cuentas CoDi de las tiendas dadas de alta",
+        schedule: scheduler.ScheduleExpression.rate(Duration.minutes(BANK_ACCOUNTS_RATE_MINUTES)),
+        target: new LambdaInvoke(bankAccountsFn, { retryAttempts: 2 }),
+      });
+    }
 
     // --- Tienda de demostración --------------------------------------------------
     // Nada de este bloque existe en un despliegue normal.
@@ -610,7 +667,11 @@ export class ApiStack extends Stack {
     const apiIntegration = new HttpLambdaIntegration("ApiIntegration", apiFn, {
       scopePermissionToRoute: false,
     });
-    const apiRoutes = props.demo ? [...API_ROUTES, ...DEMO_API_ROUTES] : API_ROUTES;
+    const apiRoutes = [
+      ...API_ROUTES,
+      ...(props.demo ? DEMO_API_ROUTES : []),
+      ...(props.selfServiceStores ? STORES_API_ROUTES : []),
+    ];
     const publicRoutes = props.demo ? [...PUBLIC_ROUTES, ...DEMO_PUBLIC_ROUTES] : PUBLIC_ROUTES;
     for (const [method, routePath] of apiRoutes) {
       this.httpApi.addRoutes({

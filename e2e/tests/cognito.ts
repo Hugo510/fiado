@@ -20,7 +20,7 @@ export interface FakeCognito {
 
 export async function fakeCognito(
   page: Page,
-  options: { firstSignIn?: boolean } = {},
+  options: { firstSignIn?: boolean; selfServiceStores?: boolean } = {},
 ): Promise<FakeCognito> {
   const failures = new Map<string, { type: string; message: string }>();
   const fake: FakeCognito = {
@@ -37,6 +37,7 @@ export async function fakeCognito(
         userPoolId: "us-east-1_Ficticio01",
         userPoolClientId: "clienteficticio0001",
         authMode: "cognito",
+        selfServiceStores: options.selfServiceStores === true,
       },
     }),
   );
@@ -90,6 +91,26 @@ export async function fakeCognito(
         });
       case "ConfirmForgotPassword":
         return reply(200, {});
+      case "SignUp":
+        return reply(200, {
+          UserConfirmed: false,
+          UserSub: "00000000-0000-4000-8000-000000000001",
+          CodeDeliveryDetails: {
+            Destination: "n***@t***",
+            DeliveryMedium: "EMAIL",
+            AttributeName: "email",
+          },
+        });
+      case "ConfirmSignUp":
+        return reply(200, {});
+      case "ResendConfirmationCode":
+        return reply(200, {
+          CodeDeliveryDetails: {
+            Destination: "n***@t***",
+            DeliveryMedium: "EMAIL",
+            AttributeName: "email",
+          },
+        });
       default:
         return reply(400, { __type: "InvalidParameterException", message: "" });
     }

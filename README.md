@@ -648,6 +648,75 @@ AWS_PROFILE=fiado npm run seed:jurado -- --user-pool-id <id del grupo de usuario
   día de pago le mandará la solicitud a un celular que no existe y pey la
   rechazará. Si no quieres esa llamada, apaga su cobro automático en su cuenta.
 
+### Alta de tiendas nuevas con su propia CLABE
+
+Con el interruptor `selfServiceStores` cualquier persona registra su tienda en
+`/registro/`: crea su cuenta (correo verificado con código y contraseña), da el
+nombre de la tienda, el titular y la CLABE, y arranca con la libreta vacía.
+**Nace apagado.** Se enciende al desplegar y se apaga volviendo a desplegar sin
+el contexto, sin tocar código:
+
+```bash
+npm run deploy -- -c selfServiceStores=true   # encender (toca FiadoAuth, FiadoApi y FiadoWeb)
+npm run deploy                                # apagar
+```
+
+Apagado, la plantilla es la de siempre: sin registro abierto en Cognito, sin la
+ruta `POST /api/stores`, sin la función de cuentas ni su programador, y la
+página de inicio no ofrece «Registrar mi tienda». Las tiendas que ya se dieron
+de alta conservan sus datos en la tabla, pero nadie entra a ellas mientras esté
+apagado.
+
+Qué hace encendido:
+
+- **Cognito** acepta registro propio con verificación por correo. Quien se
+  registra nace sin grupo: no es dueña ni empleado de la tienda de la
+  instalación y no ve nada hasta dar de alta la suya.
+- **El negocio sale del token, nunca del cuerpo.** La API busca la tienda de
+  quien llama (`USER#<sub>/STORE`) y trabaja solo en su partición
+  (`STORE#<storeId>`). Las cuentas con grupo `owner` o `employee` siguen en la
+  tienda de la instalación, igual que antes. Hay pruebas de que una dueña no
+  lee ni escribe datos de otro negocio, tampoco con un enlace de Mi cuenta.
+- **La CLABE no se guarda.** Se valida (18 dígitos y dígito de control), se
+  manda a pey (`POST /bank-account`) y en `STORE#<storeId>/META` quedan solo el
+  identificador de pey, los últimos 4 dígitos, el estado y las fechas. Tampoco
+  llega a los registros.
+- **Mientras la cuenta no esté `ACTIVE` la tienda fía pero no cobra**, con un
+  aviso («Banxico la activa en hasta 5 días hábiles»). Una función que
+  EventBridge Scheduler invoca cada 30 minutos le pregunta a pey
+  (`GET /bank-account/{id}`) y guarda el estado; el navegador nunca le pregunta
+  a pey. Un 404 de pey deja la cuenta con error.
+- **Cada cobro lleva el `bankAccountId` de su tienda** y el aviso de pey se
+  atiende en la tienda que dice su metadata (`storeId`); si no es una tienda
+  conocida, va a «Por revisar» de la tienda de la instalación.
+- Si pey rechaza el alta, la persona lee por qué: CLABE inválida (400), Fiado
+  sin permiso para registrar cuentas (401 o 403), cuenta no encontrada (404) o
+  pey sin responder (se puede reintentar).
+
+Límites que conviene conocer:
+
+- Todas las tiendas comparten la API key de pey y el webhook de la instalación.
+- Una tienda dada de alta cobra con código y con solicitud al celular. No tiene
+  link de pago: `POST /payment-link/create` no acepta cuenta destino y el dinero
+  caería en la cuenta de la instalación.
+- El aviso `bank.account.updated` de pey todavía no se procesa: el estado llega
+  por la consulta programada.
+- Una cuenta con error no se puede corregir desde la aplicación, y una tienda
+  dada de alta aún no invita empleados.
+- La demostración no admite el interruptor: el despliegue falla si se piden los dos.
+- El registro con Cognito real y el alta contra pey real no se han probado: en
+  local se prueban con Cognito simulado y con el simulador de pey.
+
+En local el interruptor viene encendido (`SELF_SERVICE_STORES=1` en
+`.env.local`) y el registro crea una cuenta ficticia en vez de mandar un correo.
+El simulador deja las cuentas en trámite, como Banxico:
+
+```bash
+npm run bank -- active    # las cuentas en trámite quedan activas
+npm run bank -- error     # quedan con error
+npm run bank -- refresh   # solo corre la consulta programada
+```
+
 ## Puesta en marcha con pey
 
 Los secretos son parámetros cifrados (`SecureString`) de Parameter

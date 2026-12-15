@@ -48,12 +48,21 @@ from fiado.domain.links import LinkSigner
 from fiado.domain.receipts import new_folio
 from fiado.domain.roles import Actor
 from fiado.domain.settings import StoreSettings
+from fiado.entrypoints.tenancy import (
+    current_store_id,
+    is_installation_store,
+    per_store,
+    self_service_enabled,
+)
 from fiado.infrastructure.clock import SimulatedClock
 
 if TYPE_CHECKING:  # el paquete de demostración no se importa al cargar este módulo
+    from fiado.application.ports import StoreDirectory
+    from fiado.application.stores import RefreshBankAccounts, Stores
     from fiado.demo.payments import SimulatePayment
     from fiado.demo.reset import ResetDemo
     from fiado.demo.seed import DemoSeed, SeedMoment
+    from fiado.domain.stores import Store
     from fiado.seeding.girasol import GirasolSeed
 
 PAYMENTS_MODE_VARIABLE = "FIADO_PAYMENTS_MODE"
@@ -153,8 +162,12 @@ class OptionalBankAccount:
         return value
 
 
-@cache
+@per_store
 def bank_account_id() -> Callable[[], str | None]:
+    if not is_installation_store():
+        # Una tienda dada de alta cobra en su propia cuenta, y solo si ya está activa.
+        store_id = current_store_id()
+        return lambda: stores().require_collecting(store_id).pey_id
     if payments_mode() is PaymentsMode.SIMULATOR:
         return lambda: None  # el simulador no tiene cuentas
     return OptionalBankAccount(_secret("PEY_BANK_ACCOUNT_SECRET_ID", "PEY_BANK_ACCOUNT_ID"))
@@ -235,6 +248,9 @@ def _new_folio() -> str:
 def store_name() -> str:
     if demo_mode():
         return DEMO_STORE_NAME
+    registered = registered_store()
+    if registered is not None:
+        return registered.name
     return os.environ.get("STORE_NAME") or "Mi negocio"
 
 
@@ -251,7 +267,9 @@ def _link_key() -> Callable[[], str]:
 def link_signer() -> LinkSigner:
     # La llave se lee al usarla (con su propia caché): si aún no se cargó, la
     # ruta responde "no está listo" en vez de romper el arranque.
-    return LinkSigner(key=_link_key()(), store_id=os.environ["STORE_ID"])
+    return LinkSigner(
+        key=_link_key()(), store_id=current_store_id(), routed=not is_installation_store()
+    )
 
 
 def _default_settings() -> StoreSettings:
@@ -263,22 +281,22 @@ def _default_settings() -> StoreSettings:
     )
 
 
-@cache
+@per_store
 def settings() -> Settings:
     return Settings(ledger=ledger(), defaults=_default_settings)
 
 
-@cache
+@per_store
 def paydays() -> Paydays:
     return Paydays(ledger=ledger(), charges=charges, settings=settings(), clock=_clock)
 
 
-@cache
+@per_store
 def links() -> Links:
     return Links(ledger=ledger(), signer=link_signer, settings=settings(), clock=_clock)
 
 
-@cache
+@per_store
 def public_access() -> PublicAccess:
     return PublicAccess(
         ledger=ledger(),
@@ -292,7 +310,7 @@ def public_access() -> PublicAccess:
     )
 
 
-@cache
+@per_store
 def disputes() -> Disputes:
     return Disputes(
         ledger=ledger(),
@@ -324,17 +342,17 @@ def _dynamodb() -> object:
     return boto3.client("dynamodb")
 
 
-@cache
+@per_store
 def ledger() -> Ledger:
     from fiado.infrastructure.dynamodb_ledger import DynamoDbLedger
 
     demo_mode()  # con la demostración activa, solo el negocio de demostración
     return DynamoDbLedger(
-        client=_dynamodb(), table_name=os.environ["TABLE_NAME"], store_id=os.environ["STORE_ID"]
+        client=_dynamodb(), table_name=os.environ["TABLE_NAME"], store_id=current_store_id()
     )
 
 
-@cache
+@per_store
 def payment_recorder() -> RecordPeyPayments:
     from fiado.infrastructure.dynamodb_payment_inbox import DynamoDbPaymentInbox
 
@@ -344,7 +362,7 @@ def payment_recorder() -> RecordPeyPayments:
             client=_dynamodb(), table_name=os.environ["TABLE_NAME"], allow_demo=demo
         ),
         ledger=ledger(),
-        store_id=os.environ["STORE_ID"],
+        store_id=current_store_id(),
         clock=_clock,
         new_receipt_id=_new_receipt_id,
         new_folio=_new_folio,
@@ -354,7 +372,7 @@ def payment_recorder() -> RecordPeyPayments:
     )
 
 
-@cache
+@per_store
 def customers() -> Customers:
     return Customers(
         ledger=ledger(),
@@ -364,25 +382,25 @@ def customers() -> Customers:
     )
 
 
-@cache
+@per_store
 def summaries() -> Summaries:
     # Zona horaria del negocio (nombre IANA). Decide qué día cuenta cada pago.
     zone = business_zone(os.environ.get("STORE_TIMEZONE", "").strip() or None)
     return Summaries(ledger=ledger(), clock=_clock, zone=zone)
 
 
-@cache
+@per_store
 def dashboards() -> Dashboards:
     zone = business_zone(os.environ.get("STORE_TIMEZONE", "").strip() or None)
     return Dashboards(ledger=ledger(), clock=_clock, zone=zone)
 
 
-@cache
+@per_store
 def receipts() -> Receipts:
     return Receipts(ledger=ledger())
 
 
-@cache
+@per_store
 def exceptions() -> Exceptions:
     return Exceptions(ledger=ledger(), clock=_clock)
 
@@ -401,23 +419,97 @@ def min_partial_cents() -> int:
     return value
 
 
-@cache
+@per_store
 def charges() -> Charges:
     return Charges(
         ledger=ledger(),
         pey=pey_gateway,
         verifier=verify_pey_payment,
         settings=ChargeSettings(
-            store_id=os.environ["STORE_ID"],
+            store_id=current_store_id(),
             bank_account_id=bank_account_id(),
             web_url=os.environ.get("WEB_URL") or None,
             min_partial_cents=settings().min_partial_cents,
-            payment_link_enabled=settings().payment_link_enabled,
+            payment_link_enabled=payment_link_enabled,
             **_demo_charge_rules(),
+            **_registered_store_rules(),
         ),
         clock=_clock,
         new_id=_new_id,
     )
+
+
+def payment_link_enabled() -> bool:
+    """El link de pago de pey no acepta cuenta destino: caería en la cuenta de la
+    instalación. Por eso una tienda dada de alta no lo ofrece, diga lo que diga su ajuste."""
+    return is_installation_store() and settings().payment_link_enabled()
+
+
+def _registered_store_rules() -> dict[str, Any]:
+    """Una tienda dada de alta no crea cobros hasta que su cuenta está activa en CoDi."""
+    if is_installation_store():
+        return {}
+    store_id = current_store_id()
+
+    def guard(channel: object, customer: object) -> None:
+        stores().require_collecting(store_id)
+
+    return {"before_new_charge": guard}
+
+
+# --- Alta de tiendas -------------------------------------------------------------------
+
+
+@cache
+def store_directory() -> "StoreDirectory":
+    from fiado.infrastructure.dynamodb_stores import DynamoDbStoreDirectory
+
+    return DynamoDbStoreDirectory(client=_dynamodb(), table_name=os.environ["TABLE_NAME"])
+
+
+def _new_store_id() -> str:
+    return f"t{secrets.token_hex(8)}"
+
+
+@cache
+def stores() -> "Stores":
+    from fiado.application.stores import Stores
+
+    if demo_mode() and self_service_enabled():
+        raise UnsafeConfiguration("La tienda de demostración no admite el alta de tiendas")
+    return Stores(
+        directory=store_directory(), pey=pey_gateway, clock=_clock, new_store_id=_new_store_id
+    )
+
+
+def refresh_bank_accounts() -> "RefreshBankAccounts":
+    from fiado.application.stores import RefreshBankAccounts
+
+    return RefreshBankAccounts(directory=store_directory(), pey=pey_gateway, clock=_clock)
+
+
+def known_store_id(candidate: object) -> str | None:
+    """`candidate` si es un negocio dado de alta aquí; si no, `None` (el de la instalación)."""
+    from fiado.domain.stores import is_store_id
+
+    if not self_service_enabled() or not is_store_id(candidate):
+        return None
+    assert isinstance(candidate, str)
+    return candidate if stores().get(candidate) is not None else None
+
+
+def served_store_ids() -> list[str | None]:
+    """Los negocios que atienden los procesos que corren solos: primero el de la instalación."""
+    if not self_service_enabled():
+        return [None]
+    return [None, *store_directory().list_ids()]
+
+
+def registered_store() -> "Store | None":
+    """El negocio que se atiende, si nació por alta propia. `None` para el de la instalación."""
+    if is_installation_store():
+        return None
+    return stores().get(current_store_id())
 
 
 def _demo_charge_rules() -> dict[str, Any]:
@@ -481,14 +573,14 @@ def jurado_seed(owner: Actor, employee: Actor) -> "GirasolSeed":
 # Todo lo de abajo importa `fiado.demo`, que se niega a cargarse sin `DEMO_MODE`.
 
 
-@cache
+@per_store
 def simulate_payment() -> "SimulatePayment":
     from fiado.demo.payments import SimulatePayment
 
     return SimulatePayment(
         ledger=ledger(),
         recorder=payment_recorder(),
-        store_id=os.environ["STORE_ID"],
+        store_id=current_store_id(),
         api_key_id=api_key_id,
         clock=_clock,
         new_token=lambda: secrets.token_hex(8),
@@ -509,7 +601,7 @@ def _seed_moment(moment: int) -> "SeedMoment":
         # Ordenado por el momento sembrado; dentro del mismo segundo, por turno.
         return time_ordered_id(moment, f"{next(_seed_turn) % 4096:03x}{secrets.token_hex(5)}")
 
-    store_id = os.environ["STORE_ID"]
+    store_id = current_store_id()
     gateway = SeedPeyGateway(new_token=lambda: secrets.token_hex(8))
     recorder = RecordPeyPayments(
         inbox=DynamoDbPaymentInbox(
@@ -566,14 +658,14 @@ def reset_demo() -> "ResetDemo":
     """Borra lo del negocio de demostración y lo vuelve a sembrar."""
     from fiado.demo.reset import DemoPartition, ResetDemo
 
-    store_id = os.environ["STORE_ID"]
+    store_id = current_store_id()
     partition = DemoPartition(
         client=_dynamodb(), table_name=os.environ["TABLE_NAME"], store_id=store_id
     )
     return ResetDemo(store_id=store_id, purge=partition.purge, seed=lambda: demo_seed().execute())
 
 
-@cache
+@per_store
 def receive_pey_webhook() -> ReceivePeyWebhook:
     # La firma se verifica siempre, también en local y con el simulador.
     from fiado.infrastructure.webhook_verifier import (
@@ -589,7 +681,7 @@ def receive_pey_webhook() -> ReceivePeyWebhook:
     )
 
 
-@cache
+@per_store
 def verify_pey_payment() -> VerifyPeyPayment:
     return VerifyPeyPayment(pey=pey_gateway(), recorder=payment_recorder(), sleep=time.sleep)
 
@@ -620,5 +712,7 @@ def reset() -> None:
         paydays,
         simulated_clock,
         _link_key,
+        store_directory,
+        stores,
     ):
         factory.cache_clear()

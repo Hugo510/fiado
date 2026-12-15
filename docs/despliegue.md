@@ -310,6 +310,8 @@ Los pasos 1 a 3 que siguen son lo mismo a mano. Si usaste el comando, pasa al 4.
 
 El contexto no se guarda entre despliegues: cada `cdk deploy` posterior debe repetir los mismos `-c`. Si falta `webUrl`, CORS vuelve a quedar abierto. Los contextos opcionales (`peyApiKeyId`, `storeTimezone`, `minPartialCents`, `peyWebhookSecretFormat`, `publicConcurrency`) están descritos en el [README](../README.md#puesta-en-marcha-con-pey).
 
+El alta de tiendas nuevas con su propia CLABE nace apagada. Se enciende con `-c selfServiceStores=true` (abre el registro propio en Cognito y agrega una función con su programador y sus permisos en FiadoApi) y se apaga desplegando sin ese contexto. Lo que hace y sus límites están en el [README](../README.md#alta-de-tiendas-nuevas-con-su-propia-clabe).
+
 ### Cabeceras de seguridad y política de contenido
 
 CloudFront agrega a todas las respuestas del sitio `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin` y una `Permissions-Policy` que niega cámara, micrófono, ubicación, pagos y USB (el sitio dibuja los códigos QR, no los lee). Es una política de cabeceras de respuesta de CloudFront: sin costo fijo, sin Lambda@Edge y en la región del despliegue.

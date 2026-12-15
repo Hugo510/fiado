@@ -15,6 +15,8 @@ OPERATIONS = (
     "get_transaction",
     "list_api_key_transactions",
     "get_payment_link",
+    "create_bank_account",
+    "get_bank_account",
 )
 
 

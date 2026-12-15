@@ -37,22 +37,37 @@ class AccountClaim:
     version: int
 
 
+STORE_SEPARATOR = "~"
+
+
+def split_store(token: object) -> tuple[str | None, object]:
+    """Separa el negocio que anuncia un enlace. Sin prefijo, es el de la instalación."""
+    if not isinstance(token, str) or STORE_SEPARATOR not in token:
+        return None, token
+    store_id, _, rest = token.partition(STORE_SEPARATOR)
+    return store_id, rest
+
+
 class LinkSigner:
     """Firma y comprueba enlaces de un negocio. La llave nunca sale de aquí."""
 
-    def __init__(self, *, key: str, store_id: str) -> None:
+    def __init__(self, *, key: str, store_id: str, routed: bool = False) -> None:
         raw = key.encode("utf-8")
         if len(raw) < MIN_KEY_BYTES:
             raise WeakLinkKey(f"La llave de enlaces debe tener al menos {MIN_KEY_BYTES} bytes")
         self._key = raw
         self._store_id = store_id
+        # Con varios negocios en la instalación, el enlace dice de cuál es para
+        # saber dónde buscar. No da acceso: la firma ya incluye al negocio.
+        self._prefix = f"{store_id}{STORE_SEPARATOR}" if routed else ""
 
     def account_token(self, customer_id: str, version: int) -> str:
         signature = self._sign(f"cuenta|{self._store_id}|{customer_id}|{version}")
-        return f"{customer_id}.{version}.{signature}"
+        return f"{self._prefix}{customer_id}.{version}.{signature}"
 
     def receipt_token(self, receipt_id: str) -> str:
-        return f"{receipt_id}.{self._sign(f'comprobante|{self._store_id}|{receipt_id}')}"
+        signature = self._sign(f"comprobante|{self._store_id}|{receipt_id}")
+        return f"{self._prefix}{receipt_id}.{signature}"
 
     def verify_account(self, token: object) -> AccountClaim | None:
         """La firma se compara en tiempo constante. `None` si el enlace no es nuestro."""

@@ -20,12 +20,14 @@ from fiado.application.ports import (
     PaymentGatewayError,
     PaymentLink,
     PaymentLinkStatus,
+    PeyBankAccount,
     PushCharge,
     QrCharge,
     TransactionPage,
 )
 from fiado.domain.charges import bank_safe_concept
 from fiado.domain.money import cents_to_pesos
+from fiado.domain.stores import Entity, codi_status
 
 PEY_BASE_URL = "https://api.pey.mx"
 MIN_EXPIRATION_SECONDS = 360
@@ -205,6 +207,26 @@ class PeyClient:
             status=_required(data, "status"),
             client_reference_id=reference if isinstance(reference, str) and reference else None,
             transactions=_objects(transactions),
+        )
+
+    def create_bank_account(
+        self, *, alias: str, name: str, clabe: str, entity: Entity
+    ) -> PeyBankAccount:
+        """Registra la cuenta donde un negocio recibe sus cobros. La CLABE no se registra
+        en ningún log: de la petición solo quedan el estado y el identificador de pey."""
+        data = self._post(
+            "/bank-account",
+            {"alias": alias[:255], "name": name[:255], "clabe": clabe, "entity": entity.value},
+        )
+        return PeyBankAccount(id=_required(data, "id"), status=codi_status(data.get("codiStatus")))
+
+    def get_bank_account(self, bank_account_id: str) -> PeyBankAccount:
+        data = self._request("GET", f"/bank-account/{_segment(bank_account_id)}")
+        message = data.get("errorMessage")
+        return PeyBankAccount(
+            id=_required(data, "id"),
+            status=codi_status(data.get("codiStatus")),
+            error_message=message if isinstance(message, str) and message else None,
         )
 
     def _page(self, path: str, next_token: str | None) -> TransactionPage:

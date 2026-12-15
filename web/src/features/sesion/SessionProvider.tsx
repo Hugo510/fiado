@@ -16,7 +16,8 @@ import { markDemoStore } from "@/lib/demo";
 import type { Me } from "@/lib/types";
 import { CognitoAuth, DevAuth, type AuthProvider, type SignInResult } from "./auth";
 
-type Status = "loading" | "signedOut" | "signedIn" | "unavailable";
+/** `noStore`: entró, pero su cuenta todavía no tiene una tienda dada de alta. */
+type Status = "loading" | "signedOut" | "signedIn" | "noStore" | "unavailable";
 
 interface Session {
   readonly status: Status;
@@ -29,6 +30,12 @@ interface Session {
   /** Manda al correo el código para elegir contraseña nueva. */
   requestPasswordReset(email: string): Promise<void>;
   confirmPasswordReset(email: string, code: string, newPassword: string): Promise<void>;
+  /** El alta de tiendas está encendida en este despliegue. */
+  readonly canRegister: boolean;
+  /** Crea la cuenta de quien registra su tienda; falta confirmar el correo. */
+  signUp(email: string, password: string): Promise<void>;
+  confirmSignUp(email: string, code: string): Promise<void>;
+  resendSignUpCode(email: string): Promise<void>;
   /** Vuelve a leer quién es el usuario, tras iniciar sesión. */
   refresh(): Promise<void>;
   signOut(): Promise<void>;
@@ -42,6 +49,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>("loading");
   const [me, setMe] = useState<Me | null>(null);
   const [authMode, setAuthMode] = useState<"cognito" | "dev">("cognito");
+  const [canRegister, setCanRegister] = useState(false);
   const provider = useRef<AuthProvider | null>(null);
 
   const refresh = useCallback(async () => {
@@ -50,6 +58,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const mode = config.authMode === "dev" ? "dev" : "cognito";
       provider.current ??= mode === "dev" ? new DevAuth() : new CognitoAuth(config);
       setAuthMode(mode);
+      setCanRegister(config.selfServiceStores === true);
       const token = await provider.current.getToken();
       if (!token) {
         setMe(null);
@@ -61,7 +70,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setMe(found);
       setStatus("signedIn");
     } catch (error) {
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      if (error instanceof ApiError && error.status === 403 && error.code === "NO_STORE") {
+        // La sesión vale: lo que falta es dar de alta la tienda.
+        setMe(null);
+        setStatus("noStore");
+      } else if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
         await provider.current?.signOut();
         setMe(null);
         setStatus("signedOut");
@@ -128,11 +141,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (!(provider.current instanceof CognitoAuth)) throw new Error("Solo con Cognito");
         await provider.current.confirmPasswordReset(email, code, newPassword);
       },
+      canRegister,
+      async signUp(email, password) {
+        if (!(provider.current instanceof CognitoAuth)) throw new Error("Solo con Cognito");
+        await provider.current.signUp(email, password);
+      },
+      async confirmSignUp(email, code) {
+        if (!(provider.current instanceof CognitoAuth)) throw new Error("Solo con Cognito");
+        await provider.current.confirmSignUp(email, code);
+      },
+      async resendSignUpCode(email) {
+        if (!(provider.current instanceof CognitoAuth)) throw new Error("Solo con Cognito");
+        await provider.current.resendSignUpCode(email);
+      },
       refresh,
       signOut,
       api,
     }),
-    [status, me, authMode, refresh, signOut, api],
+    [status, me, authMode, canRegister, refresh, signOut, api],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

@@ -90,3 +90,12 @@ test("el correo se valida antes de enviar", () => {
   assert.equal(looksLikeEmail("duena tienda@x.mx"), false);
   assert.equal(looksLikeEmail(""), false);
 });
+
+test("registro: correo ya usado, correo sin confirmar y contraseña débil", () => {
+  assert.equal(toAuthError({ code: "UsernameExistsException" }, "signUp").code, "EMAIL_TAKEN");
+  assert.equal(toAuthError({ code: "UserNotConfirmedException" }, "signIn").code, "NOT_CONFIRMED");
+  assert.equal(toAuthError({ code: "InvalidParameterException" }, "signUp").code, "WEAK_PASSWORD");
+  assert.equal(toAuthError({ code: "CodeMismatchException" }, "confirmSignUp").code, "CODE_MISMATCH");
+  assert.match(toAuthError({ code: "Otro" }, "signUp").message, /No pudimos crear tu cuenta/);
+  assert.match(toAuthError({ code: "Otro" }, "confirmSignUp").message, /No pudimos confirmar tu correo/);
+});

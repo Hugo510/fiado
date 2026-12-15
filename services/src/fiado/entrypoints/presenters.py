@@ -28,6 +28,7 @@ from fiado.domain.payday import LAST_DAY, Frequency
 from fiado.domain.receipts import Receipt
 from fiado.domain.roles import Actor
 from fiado.domain.settings import StoreSettings
+from fiado.domain.stores import ACTIVATION_NOTICE, Store
 
 
 def customer(item: Customer, actor: Actor) -> dict[str, Any]:
@@ -489,4 +490,20 @@ def dashboard(item: Dashboard, actor: Actor) -> dict[str, Any]:
             }
             for each in item.closures
         ],
+    }
+
+
+def bank_account(store: Store | None) -> dict[str, Any] | None:
+    """La cuenta para cobrar de una tienda dada de alta: nunca la CLABE ni el id de pey."""
+    if store is None:
+        return None
+    account = store.bank_account
+    return {
+        "clabeLast4": account.clabe_last4,
+        "status": account.status.value,
+        "canCollect": account.can_collect,
+        "registeredAt": account.registered_at,
+        "checkedAt": account.checked_at,
+        "activatedAt": account.activated_at,
+        "notice": None if account.settled else ACTIVATION_NOTICE,
     }

@@ -17,7 +17,22 @@ export interface Me {
     readonly creditLimitsEnabled?: boolean;
     /** Este despliegue es la tienda de demostración. Lo dice el servidor. */
     readonly demo?: boolean;
+    /** Solo en una tienda dada de alta con su propia CLABE: su cuenta para cobrar. */
+    readonly bankAccount?: StoreBankAccount | null;
   };
+}
+
+/** La cuenta para cobrar de una tienda dada de alta. Nunca trae la CLABE completa. */
+export interface StoreBankAccount {
+  readonly clabeLast4: string;
+  readonly status: "PENDING" | "PROCESSING" | "ACTIVE" | "ERROR";
+  /** Solo con la cuenta activa se puede cobrar; fiar se puede siempre. */
+  readonly canCollect: boolean;
+  readonly registeredAt: number;
+  readonly checkedAt: number;
+  readonly activatedAt: number | null;
+  /** Qué falta para que se active, o `null` si ya no está en trámite. */
+  readonly notice: string | null;
 }
 
 export interface Customer {

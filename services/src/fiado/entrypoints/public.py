@@ -18,7 +18,8 @@ from fiado.application.public_account import OwnCharge
 from fiado.application.telemetry import PUBLIC_RESPONSE_4XX, PUBLIC_RESPONSE_429
 from fiado.domain.charges import CustomerChargePending
 from fiado.domain.errors import Conflict, DomainError, NotFound, TooManyRequests, ValidationError
-from fiado.entrypoints import bootstrap, presenters
+from fiado.domain.links import split_store
+from fiado.entrypoints import bootstrap, presenters, tenancy
 from fiado.infrastructure.secrets import SecretNotConfigured
 
 logger = Logger(service="fiado-public")
@@ -30,14 +31,28 @@ _STATUS_BY_ERROR = {ValidationError: 400, NotFound: 404, Conflict: 409, TooManyR
 
 
 def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
-    return app.resolve(event, context)
+    # El enlace de una tienda dada de alta anuncia su negocio. Anunciarlo no da
+    # acceso: la firma se comprueba después, con ese mismo negocio dentro.
+    announced, _ = split_store(_bearer(event.get("headers") or {}))
+    with tenancy.use_store(bootstrap.known_store_id(announced)):
+        return app.resolve(event, context)
+
+
+def _bearer(headers: Any) -> str | None:
+    lowered = {str(name).lower(): value for name, value in dict(headers).items()}
+    value = str(lowered.get("authorization") or "")
+    return value[len(_BEARER) :].strip() if value.lower().startswith(_BEARER) else None
 
 
 def _token() -> str | None:
     """El token del enlace. Sin él, la respuesta es la de cualquier enlace que no sirve."""
-    headers = {name.lower(): value for name, value in (app.current_event.headers or {}).items()}
-    value = headers.get("authorization") or ""
-    return value[len(_BEARER) :].strip() if value.lower().startswith(_BEARER) else None
+    token = _bearer(app.current_event.headers or {})
+    announced, rest = split_store(token)
+    if announced is None:
+        return token
+    # Solo se quita el prefijo si es el negocio que se está atendiendo; si no,
+    # el enlace entero deja de tener forma válida y no abre nada.
+    return str(rest) if announced == tenancy.current_store_id() else token
 
 
 def _json(payload: dict[str, Any], status: int = 200, **headers: str) -> Response:

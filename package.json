@@ -14,6 +14,7 @@
     "check:saldos": "node scripts/py.mjs -m fiado_local.invariant",
     "emit": "node scripts/py.mjs -m fiado_local.emit",
     "payday": "node scripts/py.mjs -m fiado_local.payday",
+    "bank": "node scripts/py.mjs -m fiado_local.bank_accounts",
     "invoke": "node scripts/py.mjs -m fiado_local.invoke",
     "deploy": "node scripts/deploy.mjs",
     "deploy:demo": "node scripts/deploy.mjs --demo",

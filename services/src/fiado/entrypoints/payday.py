@@ -16,7 +16,7 @@ from fiado.application.telemetry import (
     PAYDAY_PUSH_FAILED,
     PAYDAY_PUSH_SENT,
 )
-from fiado.entrypoints import bootstrap
+from fiado.entrypoints import bootstrap, tenancy
 
 ONE_DAY_SECONDS = 24 * 60 * 60
 
@@ -24,17 +24,35 @@ logger = Logger(service="fiado-payday")
 
 
 def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
+    """Atiende a cada negocio por separado: primero el de la instalación."""
+    total: dict[str, Any] = {}
+    for store_id in bootstrap.served_store_ids():
+        with tenancy.use_store(store_id):
+            summary = _run_store()
+        for name, value in summary.items():
+            if isinstance(value, int) and not isinstance(value, bool):
+                total[name] = total.get(name, 0) + value
+            else:
+                total.setdefault(name, value)  # la fecha y la hora: las de la instalación
+    telemetry = bootstrap.telemetry()
+    # Siempre se emiten, también en cero: una alarma distingue «nada que mandar» de «no corrió».
+    telemetry.count(PAYDAY_PUSH_SENT, total.get("sent", 0))
+    telemetry.count(PAYDAY_PUSH_FAILED, total.get("failed", 0))
+    # Esta función es lo único que corre sola: aquí se mide lo que lleva más de un día sin revisar.
+    telemetry.count(EXCEPTIONS_OPEN_OVER_ONE_DAY, total.get("stale_exceptions", 0))
+    logger.info("payday_run", extra=total)
+    return total
+
+
+def _run_store() -> dict[str, Any]:
     # Primero se sueltan los cobros caducados de todo el negocio: lo que apartaban
     # vuelve a estar disponible antes de mandar las solicitudes de hoy.
     expired = bootstrap.charges().sweep_all_expired()
-    report = bootstrap.paydays().run()
-    telemetry = bootstrap.telemetry()
-    # Siempre se emiten, también en cero: una alarma distingue «nada que mandar» de «no corrió».
-    telemetry.count(PAYDAY_PUSH_SENT, report.sent)
-    telemetry.count(PAYDAY_PUSH_FAILED, report.failed)
-    # Esta función es lo único que corre sola: aquí se mide lo que lleva más de un día sin revisar.
+    registered = bootstrap.registered_store()
+    if registered is not None and not registered.bank_account.can_collect:
+        # Sin cuenta activa la tienda fía pero no cobra: hoy no sale ninguna solicitud.
+        report: dict[str, Any] = {}
+    else:
+        report = asdict(bootstrap.paydays().run())
     stale = bootstrap.ledger().count_open_exceptions(before=bootstrap.now() - ONE_DAY_SECONDS)
-    telemetry.count(EXCEPTIONS_OPEN_OVER_ONE_DAY, stale)
-    summary = asdict(report) | {"stale_exceptions": stale, "expired_charges": expired}
-    logger.info("payday_run", extra=summary)
-    return summary
+    return report | {"stale_exceptions": stale, "expired_charges": expired}

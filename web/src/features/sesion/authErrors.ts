@@ -12,6 +12,8 @@ export type AuthErrorCode =
   | "CODE_EXPIRED"
   | "TEMPORARY_PASSWORD_EXPIRED"
   | "RESET_REQUIRED"
+  | "EMAIL_TAKEN"
+  | "NOT_CONFIRMED"
   | "UNKNOWN";
 
 export class AuthError extends Error {
@@ -25,7 +27,13 @@ export class AuthError extends Error {
 }
 
 /** En qué paso falló: el mismo error de Cognito significa cosas distintas en cada uno. */
-export type AuthStep = "signIn" | "newPassword" | "requestReset" | "confirmReset";
+export type AuthStep =
+  | "signIn"
+  | "newPassword"
+  | "requestReset"
+  | "confirmReset"
+  | "signUp"
+  | "confirmSignUp";
 
 const PASSWORD_RULE =
   "La contraseña necesita al menos 10 caracteres, con letras minúsculas y números.";
@@ -41,6 +49,10 @@ const TEXT: Record<AuthErrorCode, string> = {
   TEMPORARY_PASSWORD_EXPIRED:
     "Tu contraseña temporal ya venció. Pide al dueño del negocio que te invite de nuevo.",
   RESET_REQUIRED: "Tienes que elegir una contraseña nueva. Toca «¿Olvidaste tu contraseña?».",
+  EMAIL_TAKEN:
+    "Ese correo ya tiene cuenta. Entra con él; si te falta confirmarlo, toca «Ya tengo mi código».",
+  NOT_CONFIRMED:
+    "Te falta confirmar tu correo. Abre «Registrar mi tienda» y toca «Ya tengo mi código».",
   UNKNOWN: "No pudimos iniciar sesión. Intenta de nuevo.",
 };
 
@@ -61,13 +73,19 @@ function codeFor(name: string, message: string, step: AuthStep): AuthErrorCode {
       return "INVALID_CREDENTIALS";
     case "UserNotFoundException":
       return step === "confirmReset" ? "CODE_MISMATCH" : "INVALID_CREDENTIALS";
+    case "UsernameExistsException":
+      return "EMAIL_TAKEN";
+    case "UserNotConfirmedException":
+      return "NOT_CONFIRMED";
     case "PasswordResetRequiredException":
       return "RESET_REQUIRED";
     case "InvalidPasswordException":
       return "WEAK_PASSWORD";
     case "InvalidParameterException":
       // Al guardar una contraseña, Cognito rechaza así la que no cumple la regla.
-      if (step === "newPassword" || step === "confirmReset") return "WEAK_PASSWORD";
+      if (step === "newPassword" || step === "confirmReset" || step === "signUp") {
+        return "WEAK_PASSWORD";
+      }
       return "UNKNOWN";
     case "CodeMismatchException":
       return "CODE_MISMATCH";
@@ -88,6 +106,12 @@ export function toAuthError(error: unknown, step: AuthStep): AuthError {
     typeof shape.code === "string" ? shape.code : typeof shape.name === "string" ? shape.name : "";
   const message = typeof shape.message === "string" ? shape.message : "";
   const code = codeFor(name, message, step);
+  if (code === "UNKNOWN" && step === "signUp") {
+    return new AuthError(code, "No pudimos crear tu cuenta. Intenta de nuevo.");
+  }
+  if (code === "UNKNOWN" && step === "confirmSignUp") {
+    return new AuthError(code, "No pudimos confirmar tu correo. Intenta de nuevo.");
+  }
   if (code === "UNKNOWN" && step !== "signIn") {
     return new AuthError(code, "No pudimos guardar la contraseña. Intenta de nuevo.");
   }

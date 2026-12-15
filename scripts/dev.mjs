@@ -30,6 +30,8 @@ const DEMO_ENV_FILE = path.join(ROOT, ".env.demo.local");
 // Lo que distingue al entorno de demostración. El negocio no se elige.
 const DEMO_OVERRIDES = {
   DEMO_MODE: "1",
+  // La demostración es un solo negocio: no admite el alta de tiendas.
+  SELF_SERVICE_STORES: "0",
   STORE_ID: "tienda-de-demostracion",
   STORE_NAME: "Tienda El Girasol",
   TABLE_NAME: "fiado-demo-local",
@@ -96,6 +98,12 @@ if (!env.FIADO_SIMULATED_CLOCK) {
   const example = readEnv(path.join(ROOT, ".env.example")).FIADO_SIMULATED_CLOCK;
   appendFileSync(ENV_FILE, `\n# Reloj simulado de desarrollo (día de pago).\nFIADO_SIMULATED_CLOCK=${example}\n`);
   log("Agregué FIADO_SIMULATED_CLOCK a .env.local.");
+  env = readEnv(ENV_FILE);
+}
+// Y con el alta de tiendas: en local nace encendida.
+if (env.SELF_SERVICE_STORES === undefined) {
+  appendFileSync(ENV_FILE, "\n# Alta de tiendas nuevas (ver .env.example).\nSELF_SERVICE_STORES=1\n");
+  log("Agregué SELF_SERVICE_STORES=1 a .env.local.");
   env = readEnv(ENV_FILE);
 }
 if (env.FIADO_ENV !== "local") fail("FIADO_ENV debe ser 'local' en .env.local.");
@@ -172,6 +180,7 @@ writeFileSync(
       userPoolClientId: "local",
       authMode: "dev",
       publicLanding: true,
+      selfServiceStores: !DEMO && ["1", "true"].includes(env.SELF_SERVICE_STORES ?? ""),
     },
     null,
     2,

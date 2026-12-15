@@ -1,0 +1,3 @@
+{
+  "POST /api/stores": { "handler": "fiado.entrypoints.api.handler", "auth": true }
+}

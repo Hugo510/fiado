@@ -35,12 +35,13 @@ export interface FiadoStacks {
 export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks {
   const { env } = props;
   const demo = demoSettings(app);
+  const selfServiceStores = contextFlag(app, "selfServiceStores") ?? false;
   // La demostración es otro despliegue, con sus propios stacks y su propia tabla:
   // nunca se sintetiza encima del negocio real.
   const prefix = demo ? "FiadoDemo" : "Fiado";
 
   const data = new DataStack(app, `${prefix}Data`, { env });
-  const auth = new AuthStack(app, `${prefix}Auth`, { env });
+  const auth = new AuthStack(app, `${prefix}Auth`, { env, selfSignUp: selfServiceStores });
   const api = new ApiStack(app, `${prefix}Api`, {
     env,
     table: data.table,
@@ -59,6 +60,7 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
     publicConcurrency: publicConcurrency(app),
     storeTimezone: contextString(app, "storeTimezone"),
     minPartialCents: minPartialCents(app),
+    selfServiceStores,
   });
   const web = new WebStack(app, `${prefix}Web`, {
     env,
@@ -68,7 +70,7 @@ export function buildFiadoApp(app: App, props: FiadoAppProps = {}): FiadoStacks 
     webAssetPath: props.webAssetPath ?? path.join(REPO_ROOT, "web", "out"),
     contentSecurityPolicy: contentSecurityPolicyMode(app),
     publicLanding: contextFlag(app, "publicLanding"),
-    selfServiceStores: contextFlag(app, "selfServiceStores"),
+    selfServiceStores,
   });
 
   return { data, auth, api, web };

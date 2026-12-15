@@ -35,6 +35,11 @@ export const DEV_USERS = [
 
 const DEV_KEY = "fiado.dev-token";
 
+/** En local, quien registra una tienda es un usuario ficticio nuevo, sin negocio. */
+export function newDevToken(): string {
+  return `dev-nueva-${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
+}
+
 export class DevAuth implements AuthProvider {
   async getToken(): Promise<string | null> {
     return window.localStorage.getItem(DEV_KEY);
@@ -135,6 +140,44 @@ export class CognitoAuth implements AuthProvider {
         onSuccess: () => resolve(),
         onFailure: (error: unknown) => reject(toAuthError(error, "confirmReset")),
       });
+    });
+  }
+
+  /**
+   * Crea la cuenta de quien registra su tienda. Cognito manda un código al
+   * correo; hasta confirmarlo no se puede entrar. La cuenta nace sin grupo.
+   */
+  async signUp(email: string, password: string): Promise<void> {
+    const { CognitoUserAttribute } = await import("amazon-cognito-identity-js");
+    const username = email.trim().toLowerCase();
+    const pool = await this.pool();
+    return new Promise<void>((resolve, reject) => {
+      pool.signUp(
+        username,
+        password,
+        [new CognitoUserAttribute({ Name: "email", Value: username })],
+        [],
+        (error) => (error ? reject(toAuthError(error, "signUp")) : resolve()),
+      );
+    });
+  }
+
+  /** Confirma el correo con el código que llegó. */
+  async confirmSignUp(email: string, code: string): Promise<void> {
+    const user = await this.user(email);
+    return new Promise<void>((resolve, reject) => {
+      user.confirmRegistration(code.trim(), false, (error: unknown) =>
+        error ? reject(toAuthError(error, "confirmSignUp")) : resolve(),
+      );
+    });
+  }
+
+  async resendSignUpCode(email: string): Promise<void> {
+    const user = await this.user(email);
+    return new Promise<void>((resolve, reject) => {
+      user.resendConfirmationCode((error: unknown) =>
+        error ? reject(toAuthError(error, "confirmSignUp")) : resolve(),
+      );
     });
   }
 

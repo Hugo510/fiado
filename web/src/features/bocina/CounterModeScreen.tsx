@@ -29,6 +29,7 @@ export function CounterModeScreen() {
   const router = useRouter();
   useEffect(() => {
     if (status === "signedOut") router.replace("/entrar/");
+    else if (status === "noStore") router.replace("/registro/");
   }, [status, router]);
   if (status !== "signedIn") return <Splash />;
   return <CounterMode />;

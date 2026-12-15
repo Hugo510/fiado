@@ -34,6 +34,10 @@ const SECTIONS: ReadonlyArray<readonly [string, string]> = [
     "Cada pago confirmado tiene un comprobante con folio. Si compartes el enlace o el código de un comprobante, quien lo abra verá el folio, la fecha, el monto, el nombre del negocio, tu nombre de pila y la forma de pago; no verá tus notas ni tu saldo. El enlace de un comprobante ya compartido no se puede anular.",
   ],
   [
+    "Si registras tu tienda",
+    "Al dar de alta tu tienda nos das tu correo, el nombre de la tienda, el titular y la CLABE de la cuenta donde quieres recibir los pagos. La CLABE y el titular se envían al proveedor de cobros CoDi para registrar la cuenta y Fiado no los guarda: solo conserva el identificador que devuelve el proveedor, los últimos cuatro dígitos de la CLABE, el estado de la cuenta y las fechas en que se registró y se revisó.",
+  ],
+  [
     "Tus derechos",
     "Puedes pedir en la tienda que te muestren tus datos, que los corrijan o que los borren. Para borrarlos, tu cuenta debe estar sin deudas abiertas; la tienda lo tramita contigo directamente.",
   ],

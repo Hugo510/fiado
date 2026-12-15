@@ -16,11 +16,14 @@ from fiado.application.ports import (
     ChargeMetadata,
     PaymentLink,
     PaymentLinkStatus,
+    PeyBankAccount,
     PushCharge,
     QrCharge,
     TransactionPage,
 )
+from fiado.domain.clabe import is_valid_clabe
 from fiado.domain.money import cents_to_pesos
+from fiado.domain.stores import CodiStatus, Entity, codi_status
 from fiado.infrastructure.pey_client import (
     RATE_LIMITED,
     PeyError,
@@ -42,7 +45,11 @@ CALL_LIMIT = "rate-limited"
 """La siguiente llamada falla con 429, ya agotados los reintentos del cliente."""
 QUERY_FORBIDDEN = "query-forbidden"
 """La siguiente consulta de pagos responde 403, como una llave sin permiso de lectura."""
-FAULTS = (PUSH_REJECTED, CALL_LIMIT, QUERY_FORBIDDEN)
+BANK_FORBIDDEN = "bank-forbidden"
+"""La siguiente llamada de cuentas bancarias responde 403, como una llave sin ese permiso."""
+BANK_NOT_FOUND = "bank-not-found"
+"""La siguiente consulta de una cuenta responde 404, como una cuenta de otra llave."""
+FAULTS = (PUSH_REJECTED, CALL_LIMIT, QUERY_FORBIDDEN, BANK_FORBIDDEN, BANK_NOT_FOUND)
 
 _PAYABLE_TYPE = {"QR": "API_CODI_QR", "PUSH": "API_CODI_PN", "LINK": "PAYMENT_LINK"}
 _EVENT_TYPE = {"QR": "codi.qr.payment_received", "PUSH": "codi.pn.payment_received"}
@@ -91,13 +98,72 @@ class SimulatedPeyGateway:
                     status=RATE_LIMITED,
                     error_type="CALL_LIMIT_REACHED",
                 )
-            if fault == QUERY_FORBIDDEN:
+            if fault in (QUERY_FORBIDDEN, BANK_FORBIDDEN):
                 raise PeyError("Sin permiso (simulado)", status=403, error_type="FORBIDDEN")
+            if fault == BANK_NOT_FOUND:
+                raise PeyError(
+                    "Bank Account not found (simulado)",
+                    status=404,
+                    error_type="BANK_ACCOUNT_NOT_FOUND",
+                )
             raise PeyError(
                 "La solicitud al celular fue rechazada (simulado)",
                 status=422,
                 error_type="PUSH_REJECTED",
             )
+
+    # --- Cuentas bancarias --------------------------------------------------------
+
+    def create_bank_account(
+        self, *, alias: str, name: str, clabe: str, entity: Entity
+    ) -> PeyBankAccount:
+        """Como pey: valida la CLABE y deja la cuenta en trámite. La CLABE no se guarda."""
+        self._fail_if_armed(CALL_LIMIT, BANK_FORBIDDEN)
+        if not is_valid_clabe(clabe):
+            raise PeyError("clabe is not valid (simulado)", status=400, error_type="INVALID_CLABE")
+        state = self._load()
+        account_id = _new_id("SIMBANK")
+        state.setdefault("bankAccounts", {})[account_id] = {
+            "alias": alias,
+            "entity": entity.value,
+            "codiStatus": CodiStatus.PENDING.value,
+            "dateCreated": self._clock(),
+        }
+        self._save(state)
+        return PeyBankAccount(id=account_id, status=CodiStatus.PENDING)
+
+    def get_bank_account(self, bank_account_id: str) -> PeyBankAccount:
+        self._fail_if_armed(CALL_LIMIT, BANK_FORBIDDEN, BANK_NOT_FOUND)
+        found = self._load().get("bankAccounts", {}).get(bank_account_id)
+        if found is None:
+            raise PeyError(
+                "Bank Account not found (simulado)",
+                status=404,
+                error_type="BANK_ACCOUNT_NOT_FOUND",
+            )
+        return PeyBankAccount(
+            id=bank_account_id,
+            status=codi_status(found["codiStatus"]),
+            error_message=found.get("errorMessage"),
+        )
+
+    def set_bank_account_status(
+        self, bank_account_id: str, status: CodiStatus, error_message: str | None = None
+    ) -> None:
+        """Solo del simulador: lo que haría Banxico días después."""
+        state = self._load()
+        account = state.get("bankAccounts", {}).get(bank_account_id)
+        if account is None:
+            raise KeyError(bank_account_id)
+        account["codiStatus"] = status.value
+        if error_message:
+            account["errorMessage"] = error_message
+        else:
+            account.pop("errorMessage", None)
+        self._save(state)
+
+    def bank_account_ids(self) -> list[str]:
+        return list(self._load().get("bankAccounts", {}))
 
     # --- Los tres canales de cobro ---------------------------------------------
 
@@ -116,7 +182,9 @@ class SimulatedPeyGateway:
         require_qr_concept(concept)
         self._fail_if_armed(CALL_LIMIT)
         qr_id = _new_id("SIMQR")
-        self._add_charge(qr_id, "QR", amount_cents, concept, metadata, expiration_seconds)
+        self._add_charge(
+            qr_id, "QR", amount_cents, concept, metadata, expiration_seconds, bank_account_id
+        )
         # Texto inventado: sirve para dibujar un QR en pantalla, no para pagarlo.
         qr_string = json.dumps({"simulador": True, "id": qr_id, "monto": amount_cents})
         return QrCharge(id=qr_id, qr_string=qr_string, qr_image=None)
@@ -138,7 +206,13 @@ class SimulatedPeyGateway:
         self._fail_if_armed(CALL_LIMIT, PUSH_REJECTED)
         transaction_id = _new_id("SIMTX")
         self._add_charge(
-            transaction_id, "PUSH", amount_cents, concept, metadata, expiration_seconds
+            transaction_id,
+            "PUSH",
+            amount_cents,
+            concept,
+            metadata,
+            expiration_seconds,
+            bank_account_id,
         )
         return PushCharge(
             transaction_id=transaction_id, codi_id=f"{uuid.uuid4().int % 10**20:020d}"
@@ -273,10 +347,13 @@ class SimulatedPeyGateway:
         concept: str,
         metadata: ChargeMetadata,
         expiration_seconds: int | None,
+        bank_account_id: str | None = None,
     ) -> None:
         state = self._load()
         state["charges"][reference] = {
             "kind": kind,
+            # La cuenta destino que pidió la aplicación; sin ella, la de la llave.
+            "bankAccountId": bank_account_id,
             "amountCents": amount_cents,
             "concept": concept,
             # pey devuelve todos los valores de la metadata como texto.

@@ -13,6 +13,7 @@ from fiado.domain.payments import PaymentNotification
 from fiado.domain.receipts import Receipt
 from fiado.domain.settings import StoreSettings
 from fiado.domain.settlement import ExceptionReason
+from fiado.domain.stores import BankAccount, CodiStatus, Entity, Store
 
 __all__ = ["ExceptionReason"]  # se define en el dominio; aquí solo se reexporta
 
@@ -283,6 +284,55 @@ class PeyGateway(Protocol):
 
     def get_payment_link(self, payment_link_id: str) -> PaymentLinkStatus:
         """GET /payment-link/{id}."""
+
+
+@dataclass(frozen=True, slots=True)
+class PeyBankAccount:
+    """Lo que pey dice de una cuenta registrada. Nunca trae la CLABE hacia la aplicación."""
+
+    id: str
+    status: CodiStatus
+    error_message: str | None = None
+
+
+class BankAccountGateway(Protocol):
+    """Las cuentas bancarias en pey: registrar una y consultar su estado."""
+
+    def create_bank_account(
+        self, *, alias: str, name: str, clabe: str, entity: Entity
+    ) -> PeyBankAccount: ...
+
+    def get_bank_account(self, bank_account_id: str) -> PeyBankAccount: ...
+
+
+class StoreAlreadyRegistered(Exception):
+    """Ese usuario ya tiene una tienda: una cuenta, un negocio."""
+
+
+class StoreDirectory(Protocol):
+    """Qué negocios existen por alta propia y de quién es cada uno.
+
+    Es lo único que cruza negocios: todo lo demás vive dentro de la partición
+    de uno solo.
+    """
+
+    def store_of(self, user_id: str) -> str | None:
+        """El negocio de ese usuario, o `None` si no ha dado de alta ninguno."""
+        ...
+
+    def get(self, store_id: str) -> Store | None: ...
+
+    def add(self, store: Store) -> None:
+        """Guarda el negocio y lo liga a su dueña. `StoreAlreadyRegistered` si ya tenía uno."""
+        ...
+
+    def save_bank_account(self, store_id: str, account: BankAccount) -> None: ...
+
+    def list_ids(self) -> Sequence[str]: ...
+
+    def awaiting_activation(self) -> Sequence[str]:
+        """Negocios cuya cuenta todavía puede cambiar de estado."""
+        ...
 
 
 class IdempotencyKeyUsed(Exception):
