@@ -165,7 +165,10 @@ function useFormRun() {
       setBusy(false);
     }
   };
-  return { busy, error, setError, notice, setNotice, invalid, errorOf, run, form };
+  /** Al corregir un campo, su aviso se quita. */
+  const touch = (field: string) =>
+    setFieldError((current) => (current?.field === field ? null : current));
+  return { busy, error, setError, notice, setNotice, invalid, errorOf, run, form, touch };
 }
 
 function Notice({ text }: { text: string | null }) {
@@ -185,7 +188,8 @@ function AccountForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
-  const { busy, error, setError, notice, setNotice, invalid, errorOf, run, form } = useFormRun();
+  const { busy, error, setError, notice, setNotice, invalid, errorOf, run, form, touch } =
+    useFormRun();
 
   useEffect(() => {
     if (view === "code") form.current?.querySelector<HTMLInputElement>('[name="code"]')?.focus();
@@ -276,7 +280,10 @@ function AccountForm() {
             name="email"
             type="email"
             value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={(event) => {
+          setEmail(event.target.value);
+          touch("email");
+        }}
             autoComplete="username"
             inputMode="email"
             autoCapitalize="none"
@@ -289,7 +296,10 @@ function AccountForm() {
             label="Contraseña"
             name="new-password"
             value={password}
-            onChange={(event) => setPassword(event.target.value)}
+            onChange={(event) => {
+          setPassword(event.target.value);
+          touch("new-password");
+        }}
             autoComplete="new-password"
             enterKeyHint="go"
             hint={PASSWORD_HINT}
@@ -306,7 +316,10 @@ function AccountForm() {
             label="Código del correo"
             name="code"
             value={code}
-            onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+            onChange={(event) => {
+              setCode(event.target.value.replace(/\D/g, "").slice(0, 6));
+              touch("code");
+            }}
             autoComplete="one-time-code"
             inputMode="numeric"
             enterKeyHint="go"
@@ -372,7 +385,7 @@ function StoreForm() {
   const [holder, setHolder] = useState("");
   const [entity, setEntity] = useState<Entity>("PERSON");
   const [clabe, setClabe] = useState("");
-  const { busy, error, setError, invalid, errorOf, run, form } = useFormRun();
+  const { busy, error, setError, invalid, errorOf, run, form, touch } = useFormRun();
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -419,7 +432,10 @@ function StoreForm() {
         label="Nombre de tu tienda"
         name="storeName"
         value={storeName}
-        onChange={(event) => setStoreName(event.target.value)}
+        onChange={(event) => {
+          setStoreName(event.target.value);
+          touch("storeName");
+        }}
         autoComplete="organization"
         maxLength={60}
         enterKeyHint="next"
@@ -430,7 +446,10 @@ function StoreForm() {
         label="Titular de la cuenta"
         name="holder"
         value={holder}
-        onChange={(event) => setHolder(event.target.value)}
+        onChange={(event) => {
+          setHolder(event.target.value);
+          touch("holder");
+        }}
         autoComplete="name"
         maxLength={120}
         enterKeyHint="next"
@@ -453,7 +472,10 @@ function StoreForm() {
         label="CLABE donde recibirás los pagos"
         name="clabe"
         value={clabe}
-        onChange={(event) => setClabe(formatClabe(event.target.value))}
+        onChange={(event) => {
+          setClabe(formatClabe(event.target.value));
+          touch("clabe");
+        }}
         autoComplete="off"
         inputMode="numeric"
         enterKeyHint="send"

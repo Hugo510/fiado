@@ -96,8 +96,8 @@ def test_apagado_no_existe_el_alta_ni_entra_una_cuenta_sin_grupo(api: Api) -> No
 
 
 def test_registro_valida_la_clabe_y_no_la_guarda(
+    self_service,  # antes que la API: el servidor lee sus rutas al arrancar
     api: Api,  # noqa: F811
-    self_service,
     dynamodb_table,
     capfd,
 ) -> None:
@@ -162,8 +162,8 @@ def test_registro_valida_la_clabe_y_no_la_guarda(
     ],
 )
 def test_si_pey_no_registra_la_cuenta_se_dice_claro_y_no_queda_nada(
+    self_service,  # antes que la API: el servidor lee sus rutas al arrancar
     api: Api,  # noqa: F811
-    self_service,
     simulator,  # noqa: F811
     dynamodb_table,
     fault: str,
@@ -185,8 +185,8 @@ def test_si_pey_no_registra_la_cuenta_se_dice_claro_y_no_queda_nada(
 
 
 def test_sin_cuenta_activa_fia_pero_no_cobra_y_el_programador_la_activa(
+    self_service,  # antes que la API: el servidor lee sus rutas al arrancar
     api: Api,  # noqa: F811
-    self_service,
     simulator,  # noqa: F811
     dynamodb_table,
 ) -> None:
@@ -247,8 +247,8 @@ def test_sin_cuenta_activa_fia_pero_no_cobra_y_el_programador_la_activa(
 
 
 def test_una_cuenta_que_pey_ya_no_reconoce_queda_con_error(
+    self_service,  # antes que la API: el servidor lee sus rutas al arrancar
     api: Api,  # noqa: F811
-    self_service,
     simulator,  # noqa: F811
 ) -> None:
     from fiado.entrypoints import bank_accounts
@@ -270,8 +270,8 @@ def test_una_cuenta_que_pey_ya_no_reconoce_queda_con_error(
 
 
 def test_una_duena_no_lee_ni_escribe_datos_de_otro_negocio(
+    self_service,  # antes que la API: el servidor lee sus rutas al arrancar
     api: Api,  # noqa: F811
-    self_service,
     simulator,  # noqa: F811
     dynamodb_table,
 ) -> None:
@@ -355,8 +355,8 @@ def test_una_duena_no_lee_ni_escribe_datos_de_otro_negocio(
 
 
 def test_un_aviso_con_un_negocio_que_no_existe_queda_por_revisar(
+    self_service,  # antes que la API: el servidor lee sus rutas al arrancar
     api: Api,  # noqa: F811
-    self_service,
     simulator,  # noqa: F811
     dynamodb_table,
 ) -> None:
