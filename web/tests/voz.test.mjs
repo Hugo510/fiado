@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import { adoptOldFile, clipFileName, isWindowsReserved, manifestProblems } from "../scripts/generar-voz.mjs";
 import { amountInWords } from "../src/lib/bocina.ts";
 import {
   amountClips,
@@ -108,5 +112,76 @@ test("el interruptor: solo un manifiesto con todos los clips enciende la Voz de 
   assert.equal(manifestIsComplete({ clips: { ...clips, mil: { file: "https://otro.example/mil.mp3" } } }), false);
   for (const bad of [null, undefined, "<!doctype html>", {}, { clips: null }, []]) {
     assert.equal(manifestIsComplete(bad), false);
+  }
+});
+
+test("ningún archivo del catálogo usa un nombre reservado de Windows", () => {
+  const files = new Set();
+  for (const extension of ["mp3", "opus"]) {
+    for (const id of CLIP_IDS) {
+      const file = clipFileName(id, extension);
+      assert.ok(!isWindowsReserved(file), `${id} -> ${file}`);
+      // El nombre tiene que pasar el filtro del manifiesto que usa la aplicación.
+      assert.match(file, /^[a-z0-9][a-z0-9._-]*$/i);
+      // Windows no distingue mayúsculas: dos clips no pueden caer en el mismo archivo.
+      assert.ok(!files.has(file.toLowerCase()), `repetido: ${file}`);
+      files.add(file.toLowerCase());
+    }
+  }
+  assert.equal(clipFileName("con", "mp3"), "con_.mp3");
+  assert.equal(clipFileName("n-85", "mp3"), "n-85.mp3");
+  const clips = Object.fromEntries(CLIP_IDS.map((id) => [id, { file: clipFileName(id, "mp3") }]));
+  assert.equal(manifestIsComplete({ clips }), true);
+});
+
+test("los nombres reservados de Windows se reconocen sin importar mayúsculas ni extensión", () => {
+  for (const name of [
+    "con", "CON", "Con.mp3", "prn.mp3", "aux.opus", "NUL", "com1.mp3", "COM9", "lpt1.mp3",
+    "LPT9.tar.gz", "con .mp3",
+  ]) {
+    assert.ok(isWindowsReserved(name), name);
+  } // prettier-ignore
+  for (const name of ["con_.mp3", "cono.mp3", "n-1.mp3", "centavos.mp3", "com10.mp3", "recibiste.mp3"]) {
+    assert.ok(!isWindowsReserved(name), name);
+  }
+});
+
+test("la verificación final señala archivos que faltan, vacíos o con nombre reservado", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "voz-"));
+  try {
+    writeFileSync(path.join(directory, "pesos.mp3"), "audio");
+    writeFileSync(path.join(directory, "peso.mp3"), "");
+    const clips = {
+      pesos: { file: "pesos.mp3" },
+      peso: { file: "peso.mp3" },
+      mil: { file: "mil.mp3" },
+      con: { file: "con.mp3" },
+    };
+    const problems = manifestProblems({ clips }, directory);
+    assert.equal(problems.length, 3);
+    assert.match(problems[0], /^peso: .*0 bytes/);
+    assert.match(problems[1], /^mil: falta/);
+    assert.match(problems[2], /^con: .*reservado/);
+    assert.deepEqual(manifestProblems({ clips: { pesos: clips.pesos } }, directory), []);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("un audio con el nombre de antes se renombra en vez de volver a grabarse", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "voz-"));
+  try {
+    writeFileSync(path.join(directory, "viejo.mp3"), "audio");
+    assert.equal(adoptOldFile(directory, "viejo.mp3", "nuevo_.mp3"), true);
+    assert.ok(!existsSync(path.join(directory, "viejo.mp3")));
+    assert.equal(readFileSync(path.join(directory, "nuevo_.mp3"), "utf8"), "audio");
+    // Sin archivo de antes, vacío o con una ruta rara: no se adopta nada y toca grabarlo.
+    assert.equal(adoptOldFile(directory, "no-existe.mp3", "otro.mp3"), false);
+    writeFileSync(path.join(directory, "vacio.mp3"), "");
+    assert.equal(adoptOldFile(directory, "vacio.mp3", "otro.mp3"), false);
+    assert.equal(adoptOldFile(directory, "../viejo.mp3", "otro.mp3"), false);
+    assert.equal(adoptOldFile(directory, undefined, "otro.mp3"), false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });

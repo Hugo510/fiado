@@ -17,7 +17,7 @@
 //
 // A ElevenLabs solo se mandan las palabras del catálogo (números y avisos):
 // nunca nombres, celulares ni montos de clientes.
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLIP_IDS, CLIP_TEXTS, VOICE_PACK } from "../src/lib/voz.ts";
@@ -44,6 +44,104 @@ export function extensionFor(format) {
   if (format.startsWith("mp3_")) return "mp3";
   if (format.startsWith("opus_")) return "opus";
   throw new Error(`Formato no admitido: ${format}. Usa uno mp3_* u opus_*.`);
+}
+
+/**
+ * Windows reserva estos nombres sin importar mayúsculas ni extensión: «con.mp3»
+ * no es un archivo, es la consola. Lo que se escribe ahí se pierde sin error.
+ */
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i;
+/** Solo nombres de archivo simples, como los acepta la aplicación al leer el manifiesto. */
+const SIMPLE_FILE_NAME = /^[a-z0-9][a-z0-9._-]*$/i;
+
+/** Si Windows trataría este nombre de archivo como un dispositivo y no como un archivo. */
+export function isWindowsReserved(fileName) {
+  // Cuenta lo que va antes del primer punto, sin los espacios del final.
+  const stem = fileName.split(".")[0].replace(/ +$/, "");
+  return WINDOWS_RESERVED.test(stem);
+}
+
+/**
+ * El nombre del archivo de un clip. El identificador del clip no cambia («con»);
+ * solo el archivo esquiva los nombres reservados de Windows («con_.mp3»). La
+ * aplicación baja cada audio por el nombre que quedó en el manifiesto.
+ */
+export function clipFileName(id, extension) {
+  const stem = isWindowsReserved(id) ? `${id}_` : id;
+  return `${stem}.${extension}`;
+}
+
+/**
+ * Los archivos del manifiesto que no sirven: nombre reservado, no existe o pesa
+ * cero bytes. Devuelve una línea por problema; vacío si todo está bien.
+ */
+export function manifestProblems(manifest, directory) {
+  const problems = [];
+  for (const [id, clip] of Object.entries(manifest?.clips ?? {})) {
+    const file = clip?.file;
+    if (typeof file !== "string" || !SIMPLE_FILE_NAME.test(file)) {
+      problems.push(`${id}: el manifiesto no trae un nombre de archivo válido`);
+      continue;
+    }
+    // En Windows un nombre reservado «existe» aunque no haya archivo: por eso va antes.
+    if (isWindowsReserved(file)) {
+      problems.push(`${id}: «${file}» es un nombre reservado de Windows`);
+      continue;
+    }
+    const full = path.join(directory, file);
+    if (!existsSync(full) || !statSync(full).isFile()) problems.push(`${id}: falta el archivo ${file}`);
+    else if (statSync(full).size === 0) problems.push(`${id}: el archivo ${file} pesa 0 bytes`);
+  }
+  return problems;
+}
+
+/**
+ * Un manifiesto anterior puede traer un clip con otro nombre de archivo
+ * («con.mp3»). Si ese archivo existe de verdad, se renombra al nombre nuevo y
+ * no se vuelve a grabar; si no (en Windows era la consola), devuelve false.
+ */
+export function adoptOldFile(directory, oldFile, newFile) {
+  if (typeof oldFile !== "string" || !SIMPLE_FILE_NAME.test(oldFile) || oldFile === newFile) return false;
+  try {
+    const from = path.join(directory, oldFile);
+    const stats = statSync(from);
+    if (!stats.isFile() || stats.size === 0) return false;
+    renameSync(from, path.join(directory, newFile));
+    return statSync(path.join(directory, newFile)).size > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Quita el archivo viejo de un clip que cambió de nombre, si quedó alguno. */
+function dropOldFile(directory, oldFile, newFile) {
+  if (typeof oldFile !== "string" || !SIMPLE_FILE_NAME.test(oldFile) || oldFile === newFile) return;
+  try {
+    const from = path.join(directory, oldFile);
+    if (statSync(from).isFile()) rmSync(from);
+  } catch {
+    // No existía, o Windows no deja tocarlo: no estorba al manifiesto.
+  }
+}
+
+/** Falla si el manifiesto apunta a un archivo que no existe o está vacío. */
+function verifyManifest() {
+  const manifest = readManifest();
+  if (!manifest) throw new Error(`No se pudo leer ${path.relative(WEB_DIR, MANIFEST_FILE)}.`);
+  const problems = manifestProblems(manifest, PACK_DIR);
+  if (problems.length > 0) {
+    throw new Error(
+      `El manifiesto apunta a ${problems.length} archivo(s) que no sirven:\n` +
+        problems.map((line) => `  ✗ ${line}`).join("\n") +
+        "\nVuelve a correr «npm run voz»: solo se graba lo que falta.",
+    );
+  }
+  const missing = CLIP_IDS.filter((id) => !manifest.clips?.[id]);
+  if (missing.length > 0) {
+    throw new Error(`Faltan ${missing.length} clips en el manifiesto: ${missing.join(", ")}.`);
+  }
+  const count = Object.keys(manifest.clips).length;
+  console.log(`Verificado: los ${count} archivos del manifiesto existen y pesan más de 0 bytes.`);
 }
 
 /**
@@ -245,19 +343,31 @@ async function generate(voiceId, { force, redo }) {
   const kept = sameTake && !force ? (previous.clips ?? {}) : {};
   const clips = {};
   const pending = [];
+  let renamed = 0;
   for (const id of CLIP_IDS) {
-    const file = `${id}.${extension}`;
+    const file = clipFileName(id, extension);
     const entry = kept[id];
     const full = path.join(PACK_DIR, file);
     const ready =
       !redo.has(id) && entry?.file === file && entry.text === CLIP_TEXTS[id] &&
       existsSync(full) && statSync(full).size > 0; // prettier-ignore
-    if (ready) clips[id] = { file, text: CLIP_TEXTS[id], bytes: statSync(full).size };
+    const adopted =
+      !ready && !redo.has(id) && entry?.text === CLIP_TEXTS[id] && adoptOldFile(PACK_DIR, entry.file, file);
+    if (adopted) {
+      renamed += 1;
+      console.log(`  ↪ ${id}: ${entry.file} pasa a llamarse ${file} (no se vuelve a grabar)`);
+    }
+    if (ready || adopted) clips[id] = { file, text: CLIP_TEXTS[id], bytes: statSync(full).size };
     else pending.push(id);
   }
   if (pending.length === 0) {
     const total = Object.values(clips).reduce((sum, clip) => sum + clip.bytes, 0);
+    if (renamed > 0) {
+      const manifest = { ...previous, generatedAt: new Date().toISOString(), totalBytes: total, clips };
+      writeFileSync(MANIFEST_FILE, `${JSON.stringify(manifest, null, 2)}\n`);
+    }
     console.log(`Nada que generar: los ${CLIP_IDS.length} clips ya existen (${kb(total)}). Créditos usados: 0.`);
+    verifyManifest();
     return;
   }
 
@@ -282,8 +392,9 @@ async function generate(voiceId, { force, redo }) {
       const id = queue.shift();
       try {
         const { audio, cost } = await synthesize(voiceId, CLIP_TEXTS[id], contextFor(id));
-        const file = `${id}.${extension}`;
+        const file = clipFileName(id, extension);
         writeFileSync(path.join(PACK_DIR, file), audio);
+        dropOldFile(PACK_DIR, kept[id]?.file, file);
         clips[id] = { file, text: CLIP_TEXTS[id], bytes: audio.length };
         headerCost += cost ?? 0;
         sentCharacters += CLIP_TEXTS[id].length;
@@ -323,6 +434,7 @@ async function generate(voiceId, { force, redo }) {
     console.log(`Créditos usados según la cuenta: ${after.used - before.used} (van ${after.used} de ${after.limit})`);
   }
   if (failure) throw failure;
+  verifyManifest();
   console.log(`Manifiesto: ${path.relative(WEB_DIR, MANIFEST_FILE)}`);
   console.log("Escucha «Probar la bocina» en Ajustes. Si un clip suena raro: npm run voz -- --rehacer <clip>");
 }

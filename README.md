@@ -880,6 +880,12 @@ npm run voz               # genera los clips que falten en web/public/voz/fiado/
 npm run voz -- --rehacer n-1,con   # vuelve a grabar solo esos clips
 ```
 
+El identificador de un clip y su archivo no siempre se llaman igual: Windows
+reserva nombres como `con`, `prn`, `aux` o `nul` con cualquier extensión, así
+que el clip `con` se guarda en `con_.mp3`. La aplicación baja cada audio por el
+nombre que quedó en el manifiesto. Al terminar, el script comprueba que cada
+archivo del manifiesto exista y pese más de 0 bytes, y falla si no.
+
 Es idempotente: no vuelve a generar lo que ya existe, y al final dice el peso
 total (meta: menos de 1.5 MB) y los créditos usados. La llave solo se lee de
 `ELEVENLABS_API_KEY`: no va en `.env.example`, en el repositorio ni en los
