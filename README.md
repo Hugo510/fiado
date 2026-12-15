@@ -5,6 +5,64 @@
 Libreta de fiado con cobro CoDi para el Hackatón México 2026. La especificación
 completa está en [docs/arquitectura.md](docs/arquitectura.md).
 
+## Para el jurado
+
+- **Sitio:** <https://d13kt09jtd9l2z.cloudfront.net> (pensado para el celular; también funciona en computadora).
+- **Cuentas:** `duena@jurado.fiado.example` (dueña) y `empleado@jurado.fiado.example` (empleado). Las contraseñas están en el campo de instrucciones del portal del hackatón.
+- **Aviso:** los pagos son reales y llegan a la cuenta de la tienda. Por eso el recorrido usa **$0.01** en cada pago. Los clientes de ejemplo («Tienda El Girasol») tienen números ficticios y no reciben solicitudes al celular: el servidor las rechaza.
+
+### Recorrido de unos 10 minutos
+
+1. **Entrar** como dueña. La libreta muestra a los seis clientes de ejemplo.
+2. **Agregarte como cliente** con tu nombre y tu propio celular (el de tu banca con CoDi).
+3. **Anotar con centavos:** anótate un fiado de $0.01.
+4. **Cobrar con QR:** elige cobrar con código y escanéalo con la app de tu banco. La pantalla pasa a «Pagado» sola, cuando llega el aviso de pey.
+5. **Comprobante:** ábrelo y abre su enlace en una ventana privada. Sin sesión dice «Válido. Este pago sí se recibió.»
+6. **Mi cuenta:** anota otro $0.01, comparte la cuenta del cliente (enlace o WhatsApp), ábrela sin sesión y paga desde ahí.
+7. **Solicitud al celular:** anota otro $0.01 y manda el cobro a tu celular. Te llega la solicitud en la app de tu banco; acéptala.
+8. **Link de pago:** anota otro $0.01 y cobra con link (se enciende en Ajustes del negocio si no aparece). Ábrelo y paga.
+9. **Empleado:** cierra sesión y entra con la cuenta de empleado. Puede anotar y cobrar, pero no ve Corte, En la calle ni Ajustes del negocio, y del celular solo ve los últimos cuatro dígitos.
+10. **Dueña otra vez:** revisa **Corte** (lo cobrado hoy), **En la calle** (lo que se debe), **Por revisar** (pagos que no cuadraron) y el **modo mostrador** desde Ajustes, con la «Voz de Fiado» que anuncia cada pago.
+11. **Límite de crédito:** ponte un límite de $1.00 e intenta anotar $2.00. Dice «Pasa el límite» y no anota nada.
+
+### Cómo usamos el API de pey
+
+| Qué | Llamada | Dónde |
+| --- | --- | --- |
+| Cobro con código QR | `POST /codi/qr` | [pey_client.py](services/src/fiado/infrastructure/pey_client.py) |
+| Solicitud de cobro al celular | `POST /codi/pn` | [pey_client.py](services/src/fiado/infrastructure/pey_client.py) |
+| Link de pago | `POST /payment-link/create` | [pey_client.py](services/src/fiado/infrastructure/pey_client.py), [charges.py](services/src/fiado/application/charges.py) |
+| Aviso de pago | Webhook firmado con Standard Webhooks; la firma nunca se desactiva | [webhook_verifier.py](services/src/fiado/infrastructure/webhook_verifier.py), [webhook.py](services/src/fiado/entrypoints/webhook.py) |
+| Aplicar el pago una sola vez | Idempotencia por `webhook-id` y por `transactionId`, en una transacción de DynamoDB | [record_payments.py](services/src/fiado/application/record_payments.py), [dynamodb_payment_inbox.py](services/src/fiado/infrastructure/dynamodb_payment_inbox.py) |
+| Conciliar si el aviso no llega | `GET /transaction/...`, con el mismo caso de uso que el webhook | [verify_payment.py](services/src/fiado/application/verify_payment.py) |
+
+### Dónde ver cada criterio
+
+| Criterio (peso) | Segundo del video | Qué se ve | Código |
+| --- | --- | --- | --- |
+| Uso de CoDi y API de pey (30 %) | m:ss | QR, solicitud al celular y link de pago; la pantalla dice «Pagado» sola al llegar el webhook | [pey_client.py](services/src/fiado/infrastructure/pey_client.py), [receive_pey_webhook.py](services/src/fiado/application/receive_pey_webhook.py), [charges.py](services/src/fiado/application/charges.py) |
+| Impacto (25 %) | m:ss | La libreta de fiado de la tienda, el cliente que paga desde «Mi cuenta», día de pago y límite de crédito | [customers.py](services/src/fiado/application/customers.py), [public_account.py](services/src/fiado/application/public_account.py), [paydays.py](services/src/fiado/application/paydays.py) |
+| Ejecución técnica (15 %) | m:ss | Pago aplicado una vez, bandeja «Por revisar» para lo que no cuadra, pruebas y CI | [settlement.py](services/src/fiado/domain/settlement.py), [test_settlement.py](services/tests/test_settlement.py), [infra/lib/](infra/lib/), [ci.yml](.github/workflows/ci.yml) |
+| Experiencia y diseño (15 %) | m:ss | Móvil primero, PWA, modo oscuro, captura de montos con centavos y Voz de Fiado en el mostrador | [web/src/features/](web/src/features/), [vozFiado.ts](web/src/features/mostrador/vozFiado.ts), [tokens.css](web/src/app/tokens.css) |
+| Originalidad (15 %) | m:ss | Fiado de dos lados: comprobante verificable sin sesión, notas en duda y mostrador que habla | [receipts.py](services/src/fiado/application/receipts.py), [disputes.py](services/src/fiado/application/disputes.py), [fiado-de-dos-lados.md](docs/fiado-de-dos-lados.md) |
+
+### Prueba de humo en producción (15 de diciembre de 2026)
+
+Recorrido automatizado con Playwright sobre el sitio real, a 375 × 812, con pagos de $0.01 hechos por una persona desde su banco ([humo-prod.spec.ts](e2e/humo/humo-prod.spec.ts)). Resultado: **8 de 8 pasos pasaron**, sin errores de consola.
+
+| Paso | Qué se comprobó | Resultado |
+| --- | --- | --- |
+| a | Inicio público, entrar y libreta | Pasó |
+| b | Cliente nuevo y nota de $0.01 | Pasó |
+| c | Cobro con código y aviso de pey | Pasó |
+| d | Comprobante válido sin sesión | Pasó |
+| e | Pago de $0.01 desde Mi cuenta | Pasó |
+| f | Límite de crédito: «Pasa el límite» | Pasó |
+| g | Empleado con permisos reducidos | Pasó |
+| h | Corte, En la calle, Por revisar, mostrador y Voz de Fiado | Pasó |
+
+Los avisos de pey llegaron entre **1 y 5 s** después de la hora de pago que reporta pey (cuatro pagos medidos: 5, 2, 3 y 1 s). Fuente: el reporte que genera la propia prueba, que no se sube al repositorio.
+
 ## Estructura
 
 | Carpeta | Contenido |
