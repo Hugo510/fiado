@@ -152,6 +152,12 @@ function Account({ token }: { token: string }) {
           `${formatCents(customer.reservedCents)} ya están en un cobro en curso. `}
         Celular terminado en {customer.phoneLast4}
       </p>
+      {customer.creditLimitCents != null && (
+        <p className="rounded-radio-sm bg-fondo-hundido px-3 py-2 text-etiqueta text-tinta">
+          Tu límite de crédito es de {formatCents(customer.creditLimitCents)}. Te quedan{" "}
+          {formatCents(customer.creditAvailableCents ?? 0)} disponibles.
+        </p>
+      )}
 
       {ownCharge ? (
         <BotonPrincipal onClick={() => setPaying(true)}>

@@ -18,6 +18,7 @@ import { DisputesSection } from "@/features/dudas/DisputesSection";
 import { TodaySection } from "@/features/diadepago/TodaySection";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
+import { creditLimitsOn, creditOf, creditPillText } from "@/lib/credit";
 import { completeTourStep } from "@/lib/demo";
 import { formatCents, parsePesos } from "@/lib/money";
 import { normalizeText, parseQuickDebt } from "@/lib/quick";
@@ -61,7 +62,12 @@ function Customers({
   noting: boolean;
   setNoting: (noting: boolean) => void;
 }) {
-  const { api, isOwner } = useSession();
+  const { api, isOwner, me } = useSession();
+  const limitsOn = creditLimitsOn(me);
+  const limitNote = (customer: Customer) => {
+    const credit = creditOf(customer, limitsOn);
+    return credit?.near ? creditPillText(credit) : null;
+  };
   const { revision } = useMostrador();
   const router = useRouter();
   const toast = useToast();
@@ -242,6 +248,7 @@ function Customers({
                   note={customer.phoneMasked}
                   owes={customer.owes}
                   balanceCents={customer.balanceCents}
+                  limitNote={limitNote(customer)}
                 />
               </Link>
             </li>
@@ -255,7 +262,11 @@ function Customers({
         open={noting}
         customer={null}
         customers={all}
-        onClose={() => setNoting(false)}
+        onClose={() => {
+          setNoting(false);
+          // La dueña pudo cambiar un límite desde la hoja sin anotar nada.
+          void customers.reload();
+        }}
         onAddCustomer={() => setAdding(true)}
         onRecorded={(debt, customer) => {
           setNoting(false);

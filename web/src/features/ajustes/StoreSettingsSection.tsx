@@ -24,8 +24,9 @@ export function StoreSettingsSection() {
   const [minimum, setMinimum] = useState<string | null>(null);
   const [pendingAccount, setPendingAccount] = useState<boolean | null>(null);
   const [pendingLink, setPendingLink] = useState<boolean | null>(null);
+  const [pendingLimits, setPendingLimits] = useState<boolean | null>(null);
   const [hours, setHours] = useState<{ first: number; retry: number } | null>(null);
-  const [busy, setBusy] = useState<"account" | "link" | "minimum" | "hours" | null>(null);
+  const [busy, setBusy] = useState<"account" | "link" | "limits" | "minimum" | "hours" | null>(null);
   const [error, setError] = useState<unknown>(null);
 
   const settings = saved ?? loaded.data?.settings;
@@ -33,7 +34,7 @@ export function StoreSettingsSection() {
   const cents = parsePesos(typed);
   const invalid = cents === null || cents < 100 || cents > 100_000;
 
-  const save = async (kind: "account" | "link" | "minimum" | "hours", body: Partial<StoreSettings>) => {
+  const save = async (kind: "account" | "link" | "limits" | "minimum" | "hours", body: Partial<StoreSettings>) => {
     if (busy) return false;
     setBusy(kind);
     setError(null);
@@ -69,6 +70,18 @@ export function StoreSettingsSection() {
     if (done) {
       toast(enabled ? "Link de pago encendido" : "Link de pago apagado");
       // La sesión guarda si la hoja de cobro ofrece el link.
+      void refresh();
+    }
+  };
+  const limitsOn = pendingLimits ?? settings?.creditLimitsEnabled ?? true;
+  const toggleLimits = async (enabled: boolean) => {
+    if (busy) return;
+    setPendingLimits(enabled);
+    const done = await save("limits", { creditLimitsEnabled: enabled });
+    setPendingLimits(null);
+    if (done) {
+      toast(enabled ? "Límites de crédito encendidos" : "Límites de crédito apagados");
+      // La sesión guarda si la libreta muestra y aplica los límites.
       void refresh();
     }
   };
@@ -131,6 +144,18 @@ export function StoreSettingsSection() {
             checked={linkOn}
             busy={busy === "link"}
             onChange={(enabled) => void toggleLink(enabled)}
+          />
+          <Interruptor
+            className="rounded-radio border-(length:--borde-ancho) border-borde p-3"
+            title="Límite de crédito por cliente"
+            note={
+              limitsOn
+                ? "A quien le fijes un límite, nadie le puede fiar de más. Se fija en la cuenta de cada cliente."
+                : "Ningún límite se aplica ni se muestra. Los que fijaste se conservan."
+            }
+            checked={limitsOn}
+            busy={busy === "limits"}
+            onChange={(enabled) => void toggleLimits(enabled)}
           />
 
           <form

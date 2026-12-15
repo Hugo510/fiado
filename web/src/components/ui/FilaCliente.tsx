@@ -16,10 +16,12 @@ interface Props {
   readonly owes: boolean;
   /** Lo que debe este cliente. Sin él se muestra solo la palabra «Debe». */
   readonly balanceCents?: number;
+  /** Aviso de su límite de crédito («Cerca del límite»), cuando va arriba del 80 %. */
+  readonly limitNote?: string | null;
 }
 
 /** Contenido de una fila de cliente: avatar, nombre y cuánto debe o que está al corriente. */
-export function FilaCliente({ name, note, owes, balanceCents }: Props) {
+export function FilaCliente({ name, note, owes, balanceCents, limitNote }: Props) {
   return (
     <>
       <Avatar name={name} />
@@ -27,6 +29,11 @@ export function FilaCliente({ name, note, owes, balanceCents }: Props) {
         {/* El nombre completo se ve en su cuenta. */}
         <span className="line-clamp-2 break-words text-nombre">{name}</span>
         {note && <span className="text-nota text-tinta-suave">{note}</span>}
+        {limitNote && (
+          <span className="pt-1">
+            <PastillaEstado tono="espera">{limitNote}</PastillaEstado>
+          </span>
+        )}
       </span>
       {owes ? (
         <span className={cx("grid shrink-0 justify-items-end")}>

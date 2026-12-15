@@ -16,10 +16,12 @@ import { CifraCaptura } from "@/components/ui/CifraCaptura";
 import { TecladoMontos } from "@/components/ui/TecladoMontos";
 import { useSession } from "@/features/sesion/SessionProvider";
 import { amountKeyFromKeyboard, pressAmountKey, type AmountKey } from "@/lib/amount";
+import { creditLimitsOn, creditOf } from "@/lib/credit";
 import { cx } from "@/lib/cx";
 import { formatCents, parsePesos } from "@/lib/money";
 import { normalizeText } from "@/lib/quick";
 import type { Customer, Debt } from "@/lib/types";
+import { CreditLimitSheet } from "./CreditLimitSheet";
 
 const QUICK_CONCEPTS = ["Pan", "Abarrotes", "Refrescos", "Tortillas", "Lácteos", "Botanas"];
 /** Lo que dice la nota cuando no se elige qué se lleva: en mostrador lo urgente es el monto. */
@@ -48,7 +50,10 @@ export function NewDebtSheet({
   onRecorded,
   onAddCustomer,
 }: Props) {
-  const { api } = useSession();
+  const { api, isOwner, me } = useSession();
+  // El cliente como quedó tras cambiarle el límite aquí mismo.
+  const [changed, setChanged] = useState<Customer | null>(null);
+  const [raising, setRaising] = useState(false);
   const [picked, setPicked] = useState<Customer | null>(null);
   const [query, setQuery] = useState("");
   const [buffer, setBuffer] = useState("");
@@ -58,13 +63,17 @@ export function NewDebtSheet({
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
-  const target = customer ?? picked;
+  const chosen = customer ?? picked;
+  const target = changed && chosen && changed.id === chosen.id ? changed : chosen;
   const cents = parsePesos(buffer);
   const what = concept.trim();
-  const ready = target !== null && cents !== null;
+  const credit = target ? creditOf(target, creditLimitsOn(me)) : null;
+  const overLimit = credit !== null && (cents ?? 0) > credit.availableCents;
+  const ready = target !== null && cents !== null && !overLimit;
 
   const reset = () => {
     setPicked(null);
+    setChanged(null);
     setQuery("");
     setBuffer("");
     setConcept("");
@@ -182,113 +191,151 @@ export function NewDebtSheet({
     "inline-flex min-h-toque max-w-full items-center gap-2 self-center rounded-radio border-(length:--borde-ancho) border-borde bg-fondo py-1 pr-3 pl-1.5 text-left";
 
   return (
-    <Sheet open={open} onClose={close} title="Anotar fiado" fill>
-      <form
-        onSubmit={submit}
-        onKeyDown={onKeyDown}
-        className="flex flex-1 flex-col apaisado:grid apaisado:grid-cols-2 apaisado:content-center apaisado:gap-x-5"
-      >
-        <div className="flex flex-1 flex-col apaisado:col-start-1">
-          {customer ? (
-            <p className={chipClass}>{chip}</p>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setPicked(null)}
-              className={cx(chipClass, "relieve relieve-sm")}
-            >
-              {/* El nombre accesible empieza con lo que hace y sigue con lo que se ve. */}
-              <span className="sr-only">Cambiar de cliente:</span>
-              {chip}
-            </button>
-          )}
+    <>
+      <Sheet open={open} onClose={close} title="Anotar fiado" fill>
+        <form
+          onSubmit={submit}
+          onKeyDown={onKeyDown}
+          className="flex flex-1 flex-col apaisado:grid apaisado:grid-cols-2 apaisado:content-center apaisado:gap-x-5"
+        >
+          <div className="flex flex-1 flex-col apaisado:col-start-1">
+            {customer ? (
+              <p className={chipClass}>{chip}</p>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setPicked(null)}
+                className={cx(chipClass, "relieve relieve-sm")}
+              >
+                {/* El nombre accesible empieza con lo que hace y sigue con lo que se ve. */}
+                <span className="sr-only">Cambiar de cliente:</span>
+                {chip}
+              </button>
+            )}
 
-          <div className="@container flex flex-1 flex-col items-center justify-center gap-2 py-3 apaisado:py-1">
-            <CifraCaptura buffer={buffer} label="Monto" />
-            {/* Sin monto no hay nada que sumar: la pastilla aparece con la primera cifra. */}
-            <p
-              className={cx(
-                "inline-flex min-h-8 items-center gap-1 rounded-total bg-amarillo-tenue px-3 text-etiqueta text-tinta",
-                !cents && "invisible",
+            <div className="@container flex flex-1 flex-col items-center justify-center gap-2 py-3 apaisado:py-1">
+              <CifraCaptura buffer={buffer} label="Monto" />
+              {/* Sin monto no hay nada que sumar: la pastilla aparece con la primera cifra. */}
+              <p
+                className={cx(
+                  "inline-flex min-h-8 items-center gap-1 rounded-total bg-amarillo-tenue px-3 text-etiqueta text-tinta",
+                  !cents && "invisible",
+                )}
+              >
+                Quedará debiendo <Money cents={balance + (cents ?? 0)} className="text-etiqueta" />
+              </p>
+              {/* El límite se ve mientras se escribe: lo que le queda ya con esta nota. */}
+              {credit && (
+                <p
+                  role="status"
+                  className={cx(
+                    "text-center text-etiqueta",
+                    overLimit ? "font-extrabold text-paprika" : "text-tinta-suave",
+                  )}
+                >
+                  {overLimit
+                    ? `Pasa el límite. Le quedan ${formatCents(credit.availableCents)}`
+                    : `Le quedan ${formatCents(credit.availableCents - (cents ?? 0))}`}
+                </p>
               )}
-            >
-              Quedará debiendo <Money cents={balance + (cents ?? 0)} className="text-etiqueta" />
-            </p>
+              {credit && overLimit && isOwner && (
+                <button
+                  type="button"
+                  onClick={() => setRaising(true)}
+                  className="min-h-toque px-3 text-etiqueta font-extrabold underline underline-offset-4"
+                >
+                  Subir el límite
+                </button>
+              )}
+            </div>
           </div>
-        </div>
 
-        <div className="apaisado:col-start-1">
-          <div
-            role="group"
-            aria-label="¿Qué se lleva?"
-            className="flex flex-wrap justify-center gap-2 pt-1 pb-2"
-          >
-            {QUICK_CONCEPTS.map((quick) => (
+          <div className="apaisado:col-start-1">
+            <div
+              role="group"
+              aria-label="¿Qué se lleva?"
+              className="flex flex-wrap justify-center gap-2 pt-1 pb-2"
+            >
+              {QUICK_CONCEPTS.map((quick) => (
+                <Filtro
+                  key={quick}
+                  selected={!other && concept === quick}
+                  className="px-2.5!"
+                  onClick={() => {
+                    setOther(false);
+                    // Tocar otra vez el elegido lo quita: el concepto es opcional.
+                    setConcept(!other && concept === quick ? "" : quick);
+                  }}
+                >
+                  {quick}
+                </Filtro>
+              ))}
               <Filtro
-                key={quick}
-                selected={!other && concept === quick}
+                selected={other}
                 className="px-2.5!"
                 onClick={() => {
-                  setOther(false);
-                  // Tocar otra vez el elegido lo quita: el concepto es opcional.
-                  setConcept(!other && concept === quick ? "" : quick);
+                  setOther(!other);
+                  setConcept("");
                 }}
               >
-                {quick}
+                Otro
               </Filtro>
-            ))}
-            <Filtro
-              selected={other}
-              className="px-2.5!"
-              onClick={() => {
-                setOther(!other);
-                setConcept("");
-              }}
-            >
-              Otro
-            </Filtro>
-          </div>
-          {other && (
-            <div className="pt-2">
-              <Field
-                label="¿Qué se lleva?"
-                value={concept}
-                onChange={(event) => setConcept(event.target.value)}
-                maxLength={80}
-                autoComplete="off"
-                placeholder="Por ejemplo, despensa de la semana"
-                hint={`Si lo dejas vacío, la nota dirá «${DEFAULT_CONCEPT}».`}
-                enterKeyHint="done"
-              />
             </div>
-          )}
-        </div>
+            {other && (
+              <div className="pt-2">
+                <Field
+                  label="¿Qué se lleva?"
+                  value={concept}
+                  onChange={(event) => setConcept(event.target.value)}
+                  maxLength={80}
+                  autoComplete="off"
+                  placeholder="Por ejemplo, despensa de la semana"
+                  hint={`Si lo dejas vacío, la nota dirá «${DEFAULT_CONCEPT}».`}
+                  enterKeyHint="done"
+                />
+              </div>
+            )}
+          </div>
 
-        {/* Con el teléfono acostado el teclado pasa a la derecha y todo cabe sin deslizar. */}
-        <div className="pt-3 apaisado:col-start-2 apaisado:row-span-3 apaisado:row-start-1 apaisado:self-center apaisado:pt-0">
-          <TecladoMontos onKey={press} inCents={buffer.includes(".")} />
-        </div>
+          {/* Con el teléfono acostado el teclado pasa a la derecha y todo cabe sin deslizar. */}
+          <div className="pt-3 apaisado:col-start-2 apaisado:row-span-3 apaisado:row-start-1 apaisado:self-center apaisado:pt-0">
+            <TecladoMontos onKey={press} inCents={buffer.includes(".")} />
+          </div>
 
-        <div className="grid gap-2 pt-4 apaisado:col-start-1 apaisado:pt-2">
-          <ErrorNote error={error} />
-          {!ready && !saved && (
-            <p className="text-center text-nota text-tinta-suave">
-              Marca el monto. Para centavos, toca «centavos».
-            </p>
-          )}
-          <BotonPrincipal
-            type="submit"
-            busy={busy}
-            disabled={!ready && !saved}
-            tono={saved ? "verde" : "paprika"}
-            icon={<Check className="size-5 shrink-0" strokeWidth={3.6} aria-hidden />}
-          >
-            {saved
-              ? "Anotado en la libreta"
-              : `Anotar ${formatCents(cents ?? 0)}${what ? ` de ${what}` : ""}`}
-          </BotonPrincipal>
-        </div>
-      </form>
-    </Sheet>
+          <div className="grid gap-2 pt-4 apaisado:col-start-1 apaisado:pt-2">
+            <ErrorNote error={error} />
+            {!ready && !saved && !overLimit && (
+              <p className="text-center text-nota text-tinta-suave">
+                Marca el monto. Para centavos, toca «centavos».
+              </p>
+            )}
+            <BotonPrincipal
+              type="submit"
+              busy={busy}
+              disabled={!ready && !saved}
+              tono={saved ? "verde" : "paprika"}
+              icon={<Check className="size-5 shrink-0" strokeWidth={3.6} aria-hidden />}
+            >
+              {saved
+                ? "Anotado en la libreta"
+                : `Anotar ${formatCents(cents ?? 0)}${what ? ` de ${what}` : ""}`}
+            </BotonPrincipal>
+          </div>
+        </form>
+      </Sheet>
+      {/* La hoja del límite va aparte: un diálogo dentro de otro cierra a los dos. */}
+      {isOwner && (
+        <CreditLimitSheet
+          open={raising}
+          customer={target}
+          onClose={() => setRaising(false)}
+          onSaved={(saved) => {
+            setRaising(false);
+            setChanged(saved);
+            setError(null);
+          }}
+        />
+      )}
+    </>
   );
 }

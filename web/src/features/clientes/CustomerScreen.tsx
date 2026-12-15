@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarDays, ChevronRight, Plus, Smartphone } from "lucide-react";
+import { CalendarDays, ChevronRight, Gauge, Plus, Smartphone } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -22,12 +22,14 @@ import { ResolveDisputeSheet } from "@/features/dudas/ResolveDisputeSheet";
 import { SettleOutsideSheet } from "@/features/dudas/SettleOutsideSheet";
 import { useMostrador } from "@/features/mostrador/MostradorProvider";
 import { useSession } from "@/features/sesion/SessionProvider";
+import { creditLimitsOn, creditOf, creditPillText } from "@/lib/credit";
 import { cx } from "@/lib/cx";
 import { closedDebtLabel, disputeReasonLabel } from "@/lib/disputes";
 import { formatCents } from "@/lib/money";
 import { relativeDay } from "@/lib/time";
 import type { Charge, Customer, Debt } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
+import { CreditLimitSheet } from "./CreditLimitSheet";
 import { NewDebtSheet } from "./NewDebtSheet";
 import { ShareAccountSheet } from "./ShareAccountSheet";
 
@@ -59,9 +61,10 @@ export function CustomerScreen() {
 }
 
 function CustomerAccount({ id, onName }: { id: string; onName: (firstName: string) => void }) {
-  const { api, isOwner } = useSession();
+  const { api, isOwner, me } = useSession();
   const { revision } = useMostrador();
   const router = useRouter();
+  const [settingLimit, setSettingLimit] = useState(false);
   const toast = useToast();
   const account = useResource(
     `customer:${id}`,
@@ -100,6 +103,8 @@ function CustomerAccount({ id, onName }: { id: string; onName: (firstName: strin
   const held = new Set(account.data.heldChargeIds ?? []);
   const available = customer.availableCents;
   const firstName = customer.name.split(" ")[0];
+  const limitsOn = creditLimitsOn(me);
+  const credit = creditOf(customer, limitsOn);
   // Si el cliente quitó la duda mientras la hoja estaba abierta, la hoja se cierra sola.
   const resolving = open.find((debt) => debt.id === resolvingId && debt.dispute?.open) ?? null;
 
@@ -137,6 +142,14 @@ function CustomerAccount({ id, onName }: { id: string; onName: (firstName: strin
           <PastillaEstado tono="corriente">Al corriente</PastillaEstado>
         )}
       </section>
+
+      {credit?.near && (
+        <p className="pb-3">
+          <PastillaEstado tono="espera">
+            {creditPillText(credit)}: le quedan {formatCents(credit.availableCents)}
+          </PastillaEstado>
+        </p>
+      )}
 
       {customer.disputedCents > 0 && (
         <p className="mb-3 rounded-radio-sm bg-amarillo-tenue px-3 py-2 text-etiqueta text-tinta">
@@ -374,6 +387,30 @@ function CustomerAccount({ id, onName }: { id: string; onName: (firstName: strin
         </BotonSecundario>
       </section>
 
+      {limitsOn && (credit || isOwner) && (
+        <section className="grid gap-2 pt-5" aria-labelledby="limite-de-credito">
+          <h3 id="limite-de-credito" className="text-etiqueta text-tinta-suave">
+            Límite de crédito
+          </h3>
+          {credit ? (
+            <p>
+              Se le fía hasta <strong>{formatCents(credit.limitCents)}</strong>. Le quedan{" "}
+              <strong>{formatCents(credit.availableCents)}</strong>.
+            </p>
+          ) : (
+            <p className="text-tinta-suave">Sin límite. Fíjalo para que nadie le fíe de más.</p>
+          )}
+          {isOwner && (
+            <BotonSecundario
+              onClick={() => setSettingLimit(true)}
+              icon={<Gauge className="size-5 shrink-0" strokeWidth={TRAZO} aria-hidden />}
+            >
+              {credit ? "Cambiar su límite" : "Fijar su límite"}
+            </BotonSecundario>
+          )}
+        </section>
+      )}
+
       <CustomerReceipts customerId={id} />
 
       {available > 0 && (
@@ -407,10 +444,30 @@ function CustomerAccount({ id, onName }: { id: string; onName: (firstName: strin
         onSave={savePayday}
         onClose={() => setSettingPayday(false)}
       />
+      {isOwner && (
+        <CreditLimitSheet
+          open={settingLimit}
+          customer={customer}
+          onClose={() => setSettingLimit(false)}
+          onSaved={(saved) => {
+            setSettingLimit(false);
+            toast(
+              saved.creditLimitCents == null
+                ? "Límite quitado"
+                : `Límite: ${formatCents(saved.creditLimitCents)}`,
+            );
+            void account.reload();
+          }}
+        />
+      )}
       <NewDebtSheet
         open={noting}
         customer={customer}
-        onClose={() => setNoting(false)}
+        onClose={() => {
+          setNoting(false);
+          // Pudo cambiarle el límite desde la hoja sin anotar nada.
+          void account.reload();
+        }}
         onRecorded={(debt) => {
           setNoting(false);
           toast(`Fiado anotado: ${formatCents(debt.amountCents)}`);

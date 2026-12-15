@@ -13,6 +13,8 @@ export interface Me {
     readonly minPartialCents: number;
     /** Si al cobrar se ofrece «Crear un link de pago». Lo enciende el dueño. */
     readonly paymentLinkEnabled: boolean;
+    /** Si los límites de crédito se aplican y se muestran. Lo apaga el dueño en Ajustes. */
+    readonly creditLimitsEnabled?: boolean;
     /** Este despliegue es la tienda de demostración. Lo dice el servidor. */
     readonly demo?: boolean;
   };
@@ -33,6 +35,12 @@ export interface Customer {
   readonly disputedCents: number;
   readonly disputedCount: number;
   readonly payday: Payday | null;
+  /** Hasta cuánto se le fía. Sin valor, no tiene límite. */
+  readonly creditLimitCents?: number | null;
+  /** Cuánto más se le puede fiar. */
+  readonly creditAvailableCents?: number | null;
+  /** Su saldo va arriba del 80 % de su límite. */
+  readonly nearCreditLimit?: boolean;
   /** Solo para el dueño. */
   readonly phone?: string;
   readonly createdAt?: number;
@@ -245,6 +253,8 @@ export interface StoreSettings {
   readonly paydayPushValiditySeconds: number;
   /** «Crear un link de pago» al cobrar. Nace apagado. */
   readonly paymentLinkEnabled: boolean;
+  /** Límite de crédito por cliente. Apagado, ninguno se aplica ni se muestra. */
+  readonly creditLimitsEnabled: boolean;
 }
 
 /** Una nota como la ve su cliente en Mi cuenta. */
@@ -274,6 +284,8 @@ export interface PublicAccount {
     readonly availableCents: number;
     readonly disputedCents: number;
     readonly payday: Payday | null;
+    readonly creditLimitCents?: number | null;
+    readonly creditAvailableCents?: number | null;
   };
   readonly debts: readonly PublicDebt[];
   readonly pendingCharges: readonly {
