@@ -12,6 +12,7 @@ import {
   setClock,
   type Seeded,
 } from "./tienda";
+import { CLIP_IDS } from "../../web/src/lib/voz";
 
 /**
  * La bocina de cobros y el modo mostrador. El navegador de la prueba no tiene
@@ -23,6 +24,9 @@ const API = `http://localhost:${process.env.LOCAL_API_PORT ?? 8787}`;
 const { thursday } = pastThursdayAndFriday();
 
 async function withFakeVoice(context: BrowserContext, voices: { lang: string }[]): Promise<void> {
+  // Sin audios de la Voz de Fiado, que es el interruptor: habla la voz del teléfono.
+  // Un recorrido que sí los quiere los pone después con withFiadoVoice.
+  await context.route("**/voz/**", (route) => route.fulfill({ status: 404, body: "" }));
   await context.addInitScript((available) => {
     const said: string[] = [];
     (window as unknown as { __dicho: string[] }).__dicho = said;
@@ -47,6 +51,53 @@ async function withFakeVoice(context: BrowserContext, voices: { lang: string }[]
     Object.defineProperty(window, "speechSynthesis", { value: fake, configurable: true });
   }, voices);
 }
+
+/** Un WAV de 60 ms con un tono: lo mínimo que el navegador sabe descifrar. */
+function shortWav(): Buffer {
+  const rate = 8000;
+  const samples = Math.round(rate * 0.06);
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(36 + samples * 2, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); // PCM
+  wav.writeUInt16LE(1, 22); // un canal
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i += 1) {
+    wav.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / rate)), 44 + i * 2);
+  }
+  return wav;
+}
+
+/**
+ * Pone los audios de la Voz de Fiado: un manifiesto con todo el catálogo y un
+ * audio corto por clip. La aplicación avisa qué clips pidió reproducir con el
+ * evento «fiado:bocina»; aquí se apuntan para comprobar la secuencia, no el audio.
+ */
+async function withFiadoVoice(context: BrowserContext): Promise<void> {
+  const manifest = { clips: Object.fromEntries(CLIP_IDS.map((id) => [id, { file: `${id}.mp3` }])) };
+  const audio = shortWav();
+  await context.route("**/voz/fiado/**", (route) =>
+    route.request().url().endsWith("/manifest.json")
+      ? route.fulfill({ json: manifest })
+      : route.fulfill({ contentType: "audio/wav", body: audio }),
+  );
+  await context.addInitScript(() => {
+    const played: string[][] = [];
+    (window as unknown as { __clips: string[][] }).__clips = played;
+    window.addEventListener("fiado:bocina", (event) => {
+      played.push((event as CustomEvent<{ clips: string[] }>).detail.clips);
+    });
+  });
+}
+
+const played = (page: Page) => page.evaluate(() => (window as unknown as { __clips: string[][] }).__clips);
 
 const said = (page: Page) => page.evaluate(() => (window as unknown as { __dicho: string[] }).__dicho);
 
@@ -101,6 +152,8 @@ test("la bocina dice cada pago una sola vez, en orden, y no lee los viejos al re
   const ajustes = page.getByRole("region", { name: "Bocina de cobros" });
   await expect(ajustes.getByText("Bocina encendida: cada pago suena aquí")).toBeVisible();
   await expect(page.getByText(/Si la bocina no lo dijo/)).toHaveCount(0);
+  // Sin los audios de la Voz de Fiado no hay voz que elegir: habla el teléfono.
+  await expect(ajustes.getByRole("button", { name: /Con qué voz/ })).toHaveCount(0);
   // El valor inicial dice solo el monto.
   await expect(ajustes.getByRole("switch", { name: /Decir el nombre del cliente/ })).not.toBeChecked();
   await ajustes.getByRole("button", { name: "Probar la bocina" }).click();
@@ -162,6 +215,49 @@ test("la bocina dice cada pago una sola vez, en orden, y no lee los viejos al re
   await page.getByRole("link", { name: "Salir del modo mostrador" }).click();
   await expect(page.getByRole("heading", { name: "Libreta" })).toBeVisible();
   expect((await account(lupita.id)).customer.balanceCents).toBe(10_000);
+});
+
+test("con la Voz de Fiado, cada pago suena con sus clips pregrabados, en orden", async ({ browser }) => {
+  const chela = await seedCustomer([["Pan", 8_550]]);
+  const beto = await seedCustomer([["Leche", 30_000]]);
+  const context = await browser.newContext();
+  await withFakeVoice(context, [{ lang: "es-MX" }]);
+  await withFiadoVoice(context);
+  const page = await context.newPage();
+  await signIn(page, "empleado");
+  await page.getByRole("button", { name: "Activar la bocina" }).click();
+  await page.getByRole("navigation", { name: "Secciones" }).getByRole("link", { name: "Ajustes" }).click();
+
+  // Los audios están: Ajustes ofrece las dos voces y la de Fiado es la inicial.
+  const ajustes = page.getByRole("region", { name: "Bocina de cobros" });
+  const voz = ajustes.getByRole("button", { name: /Con qué voz/ });
+  await expect(voz).toContainText("Voz de Fiado");
+  await expect(ajustes.getByText("Dice solo el monto: «Recibiste cien pesos».")).toBeVisible();
+  await ajustes.getByRole("button", { name: "Probar la bocina" }).click();
+  await expect.poll(() => played(page)).toEqual([["recibiste", "cien", "pesos"]]);
+  const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  expect(axe.violations.map((violation) => violation.id)).toEqual([]);
+
+  // Un pago completo y un abono, seguidos: cada uno con su frase, sin mezclarse.
+  payWithSimulator(await charge(chela));
+  payWithSimulator(await charge(beto, 10_100));
+  await expect.poll(() => played(page)).toEqual([
+    ["recibiste", "cien", "pesos"],
+    ["recibiste", "n-85", "pesos", "con", "n-50", "centavos"],
+    ["abono-recibido", "pausa", "ciento", "n-1", "pesos"],
+  ]);
+  // La voz del teléfono no dijo nada: ni el monto ni el nombre.
+  expect(await said(page)).toEqual([]);
+  await page.waitForTimeout(3_000); // otra vuelta de consulta: no lo repite
+  expect(await played(page)).toHaveLength(3);
+
+  // Con «Voz del teléfono» todo vuelve a ser como antes.
+  await voz.click();
+  await page.getByRole("dialog", { name: "Con qué voz" }).getByRole("radio", { name: "Voz del teléfono" }).click();
+  await expect(voz).toContainText("Voz del teléfono");
+  await ajustes.getByRole("button", { name: "Probar la bocina" }).click();
+  await expect.poll(() => said(page)).toEqual(["Pago recibido. Cien pesos."]);
+  expect(await played(page)).toHaveLength(3);
 });
 
 test("sin voz en español suena la campanita, y un pago por revisar no se lee", async ({ browser }) => {

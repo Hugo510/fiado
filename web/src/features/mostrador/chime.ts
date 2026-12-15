@@ -4,7 +4,9 @@ type Note = readonly [frequency: number, delay: number, type?: OscillatorType];
 
 let shared: AudioContext | null = null;
 
-function audioContext(): AudioContext | null {
+/** El contexto de audio de la bocina: lo comparten la campanita y la Voz de Fiado. */
+export function audioContext(): AudioContext | null {
+  if (typeof window === "undefined") return null;
   const AudioContextClass =
     window.AudioContext ??
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
