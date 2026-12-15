@@ -1,0 +1,56 @@
+name: Falla
+description: Algo no funciona como debería.
+title: "Falla: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gracias por avisar. Usa solo datos ficticios: nada de celulares, nombres ni comprobantes reales.
+        Si es un problema de seguridad, no lo escribas aquí: usa el reporte privado que explica SECURITY.md.
+  - type: textarea
+    id: que-paso
+    attributes:
+      label: Qué pasó
+      description: Qué viste y qué esperabas ver.
+    validations:
+      required: true
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Pasos para reproducirlo
+      placeholder: |
+        1. Entrar como dueña
+        2. Abrir la cuenta de un cliente
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: donde
+    attributes:
+      label: Dónde pasó
+      options:
+        - Sitio desplegado
+        - Tienda de demostración
+        - Entorno local
+    validations:
+      required: true
+  - type: dropdown
+    id: quien
+    attributes:
+      label: Con qué cuenta
+      options:
+        - Dueña
+        - Empleado
+        - Cliente (Mi cuenta)
+        - Sin sesión
+  - type: input
+    id: dispositivo
+    attributes:
+      label: Dispositivo y navegador
+      placeholder: Android 14, Chrome 131
+  - type: textarea
+    id: evidencia
+    attributes:
+      label: Capturas o mensajes de error
+      description: Tapa cualquier dato real antes de subir una captura. No pegues enlaces de Mi cuenta ni de comprobantes.

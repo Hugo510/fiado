@@ -1,0 +1,567 @@
+# Guía de desarrollo local
+
+Cómo correr Fiado en una computadora, sin cuenta de AWS ni de pey, y cómo verificar un cambio. Para desplegar, ve [despliegue.md](despliegue.md) y [operacion.md](operacion.md).
+
+## Requisitos
+
+- Node.js 22 o posterior y npm.
+- Python 3.13.
+- Docker, para DynamoDB Local.
+- AWS CLI con un perfil de la cuenta de destino. Solo hace falta para desplegar.
+
+## Desarrollo local
+
+El desarrollo ocurre en local y AWS queda para el final. En local corren los
+mismos handlers de Lambda, contra DynamoDB Local y, por defecto, un simulador
+de pey. No hace falta cuenta de AWS ni de pey.
+
+### Preparación, una sola vez
+
+```bash
+cd services && python -m venv .venv
+.venv/bin/pip install -e ".[dev]"        # en Windows: .venv\Scripts\pip install -e ".[dev]"
+cd ../web && npm ci
+cd ../infra && npm ci
+```
+
+### Un solo comando
+
+```bash
+npm run dev
+```
+
+Desde la raíz, ese comando:
+
+1. Crea `.env.local` a partir de `.env.example` si no existe. Git lo ignora.
+2. Levanta DynamoDB Local con Docker y crea la tabla `fiado-local` con las
+   mismas llaves, GSI1, GSI2 y TTL que `infra/lib/data-stack.ts`.
+3. Escribe `web/public/config.json` apuntando a la API local.
+4. Arranca la API en `http://localhost:8787` y la web en `http://localhost:3000`.
+
+`Ctrl+C` detiene la API y la web. `npm run dev:down` apaga DynamoDB Local, que
+guarda en memoria: al apagarlo se pierden los datos. Por eso, cuando
+`npm run dev` encuentra la base vacía y crea la tabla, también borra el estado
+del simulador de pey (`.local/pey-simulator.json`), para que no queden cobros
+sin contraparte. Si la tabla ya existía, el simulador se conserva.
+`npm run dev:api` arranca sin la web.
+
+### Tienda de demostración en local
+
+```bash
+npm run dev:demo      # API en :8788, web en :3100, tabla fiado-demo-local, DEMO_MODE activo
+npm run demo:reset    # la deja recién sembrada (lo mismo que el botón de la dueña)
+npm run test:e2e:demo # el recorrido del jurado, de punta a punta
+```
+
+Es un segundo entorno que puede correr junto al normal: genera `.env.demo.local` a partir de `.env.local` con lo que lo distingue (`DEMO_MODE=1`, el negocio `tienda-de-demostracion`, su tabla, sus puertos, su simulador y su reloj) y arranca recién sembrado. `DEMO_MODE` no va en `.env.local`. Para probar la solicitud al celular, pon en `.env.local` `DEMO_PUSH_ALLOWLIST=5555550101` (celulares de 10 dígitos separados por comas; vacía, ninguna sale) y, si quieres, `DEMO_DAILY_CHARGE_LIMIT`.
+
+Se entra con las dos identidades de desarrollo; no hay contraseñas. Lo que cambia frente a la tienda normal está en [docs/arquitectura.md](arquitectura.md#tienda-de-demostración).
+
+### Qué cambia entre local y AWS
+
+Los handlers no saben dónde corren. Lo que cambia son los adaptadores, que elige
+`services/src/fiado/entrypoints/bootstrap.py` según la configuración:
+
+| Pieza | En AWS | En local |
+| --- | --- | --- |
+| HTTP | API Gateway | `services/local/fiado_local/server.py`, con las rutas de `services/local/routes.json` |
+| Identidad | Cognito, validado por API Gateway | Dos usuarios ficticios: `Bearer dev-owner` y `Bearer dev-employee` |
+| Datos | DynamoDB | DynamoDB Local, vía `AWS_ENDPOINT_URL_DYNAMODB` |
+| Secretos | Parameter Store (parámetros cifrados) | `.env.local` |
+| Llave de enlaces | Parámetro cifrado con un valor al azar; nadie necesita leerlo | `LINK_SIGNING_KEY` en `.env.local` (valor ficticio en `.env.example`) |
+| Pagos | pey real | Simulador, o pey real |
+| Reloj | El del sistema | El del sistema más el desfase de `FIADO_SIMULATED_CLOCK` (`.local/reloj.json`), que mueve `npm run payday -- --at …` |
+| Día de pago | EventBridge Scheduler invoca su Lambda cada 15 minutos | `npm run payday`, a mano |
+
+La identidad de desarrollo y el servidor local se niegan a arrancar si
+`FIADO_ENV` no es `local`, si corren dentro de Lambda o si DynamoDB no apunta a
+`localhost`. Los modos de pago locales y el reloj simulado tampoco arrancan
+dentro de Lambda. Dos
+pruebas de `infra/` fallan si la tabla o las rutas locales dejan de coincidir
+con CDK.
+
+### Modos de pago
+
+Se eligen con `FIADO_PAYMENTS_MODE` en `.env.local`:
+
+| Modo | pey | Secretos | Uso |
+| --- | --- | --- | --- |
+| `simulator` | Simulador, sin red ni dinero | `.env.local` | Desarrollo diario. Es el valor por defecto en local. |
+| `pey` | API real de pey | `.env.local` | Probar contra pey desde tu equipo. Cada cobro es real. |
+| `aws` | API real de pey | Parameter Store | El despliegue. Es el valor por defecto fuera de local. |
+
+### Simulador de pey y webhooks firmados
+
+El simulador responde como `POST /codi/qr`, `/codi/pn` y `/payment-link/create`
+con identificadores ficticios, y contesta las consultas de conciliación. El
+emisor hace que un cobro "se pague" y envía el aviso firmado con Standard
+Webhooks y el secreto de prueba. La verificación de firma nunca se desactiva.
+
+```bash
+npm run emit -- normal                    # pago de un QR nuevo
+npm run emit -- normal --event pn         # qr | pn | link | bank
+npm run emit -- normal --reference <id>   # paga un cobro ya creado
+npm run emit -- duplicate                 # mismo webhook-id dos veces
+npm run emit -- second-payment            # dos pagos del mismo QR
+npm run emit -- late-payment --charge <id>  # paga un cobro que ya venció o se canceló
+npm run emit -- wrong-amount              # monto distinto al del cobro
+npm run emit -- unknown-charge            # cobro que no existe
+npm run emit -- foreign-api-key           # apiKeyId de otra llave
+npm run emit -- foreign-store             # metadata con otro storeId: se guarda bajo STORE_ID y abre excepción
+npm run emit -- malformed                 # firmado pero sin codiQrId: responde 200 y abre excepción
+npm run emit -- invalid-signature         # firmado con otro secreto: responde 401
+npm run emit -- push-rejected             # no envía nada: la siguiente solicitud al celular falla
+npm run emit -- rate-limited --times 2    # no envía nada: las siguientes 2 llamadas a pey dan 429
+```
+
+Para reproducir un caso sobre un cobro creado desde la aplicación, pasa su id
+(el que aparece en la dirección de la pantalla de cobro, `/cobro/?id=<id>`):
+
+```bash
+npm run emit -- normal --charge <id>            # el cliente paga: la pantalla pasa a "¡Pagado!"
+npm run emit -- second-payment --charge <id>    # paga dos veces el mismo cobro
+npm run emit -- wrong-amount --charge <id>      # paga un peso de más
+npm run emit -- late-payment --charge <id>      # el pago llega con el cobro vencido o cancelado
+```
+
+`late-payment` se niega si el cobro sigue pendiente: primero cancélalo o deja
+que venza.
+
+Un evento con firma válida que no se puede interpretar responde 200, porque
+reintentarlo no lo arreglaría: se guarda la entrega y se abre una excepción con
+el motivo (sin el cuerpo del aviso). Las excepciones viven en la tabla bajo
+`PK = STORE#<STORE_ID>` y `SK` que empieza con `EXC#`.
+
+### Pantallas de la app
+
+La web es móvil primero y aplica la identidad de bloques de Fiado: fondo
+blanco, bordes gruesos, piezas con canto que se hunden al tocarlas y un solo
+tema, claro. Los valores viven en `web/src/app/tokens.css`, copia literal del
+paquete de marca, y las piezas compartidas (botones, fila de cliente, teclado
+de montos, tarjeta del código) en `web/src/components/ui/`. La fuente es Nunito
+700, 800 y 900, en `web/public/fonts/` y declarada con `@font-face`. Para que las imágenes al
+compartir lleven dirección completa, define `NEXT_PUBLIC_SITE_URL` al compilar.
+
+La disposición se adapta al tamaño de la pantalla con tres variantes definidas
+en `web/src/app/globals.css`:
+
+| Variante | Cuándo aplica | Qué cambia |
+| --- | --- | --- |
+| (base) | Teléfono en vertical | Una columna, pestañas abajo, hojas a pantalla completa |
+| `amplio` | 768 px de ancho o más (tableta) | Contenido más ancho; las hojas son una ventana centrada |
+| `escritorio` | 1024 px de ancho o más | Menú lateral con el logo; la libreta va en dos columnas |
+| `apaisado` | Teléfono acostado (alto de 540 px o menos) | Riel de navegación a la izquierda; Anotar fiado y Cobrar en dos columnas |
+
+| Ruta | Pantalla | Quién |
+| --- | --- | --- |
+| `/entrar/` | Inicio de sesión. En local se elige entre dos usuarios ficticios; en AWS pide correo y contraseña de Cognito | Público |
+| `/` | Libreta: clientes, búsqueda y filtros. Arriba, «Hoy cobran»: a quién le toca pagar hoy, qué pasó con su cobro y las acciones (mandar el cobro ahora, cobrar aquí con código, compartir recordatorio) | Dueño y empleado |
+| `/cliente/?id=` | Cuenta del cliente: anotar fiado, cobrar todo o «Solo una parte», ver lo que está en cobro y fijar su día de pago | Dueño y empleado; solo el dueño cancela notas y perdona el resto |
+| `/cobro/?id=` | Cobro en curso: QR, solicitud al celular o link, «Cancelar este cobro» y el resultado | Dueño y empleado |
+| `/comprobante/?id=` | Comprobante de un pago, consultado en vivo: folio, fecha, monto, a qué notas se aplicó y cuánto quedó debiendo | Dueño y empleado |
+| `/mi-cuenta/#t=<token>` | Mi cuenta: lo que el cliente ve con su enlace (saldo, notas abiertas, cobros en curso, sus últimos 20 pagos y cada comprobante). Ahí elige su día de pago y enciende o apaga el cobro a su celular | Sin sesión: quien tenga el enlace |
+| `/comprobante/#r=<token>` | Comprobación pública de un comprobante: «Válido» con lo mínimo o «Puede ser falso» | Sin sesión: quien tenga el enlace o el código |
+| `/tablero/` | «Fiado en la calle»: total, antigüedad, quién debe más, la semana, cómo cobró, lo que se cerró con CoDi y por fuera, y quién anotó y cobró | Solo dueño |
+| `/corte/` | Corte del día: cobrado (con su desglose por origen y cuántos fueron abonos), fiado, por cobrar, y «Buscar comprobante» por folio | Solo dueño |
+| `/excepciones/` | Bandeja "Por revisar": pagos que no saldaron ninguna nota. Se cierran con una nota | Solo dueño |
+| `/mostrador/` | Modo mostrador: pantalla sin navegación para dejar el teléfono junto a la caja. El último pago en grande, los cinco anteriores y el estado de la bocina; sin saldos, totales ni notas en duda. Mantiene la pantalla encendida si el navegador lo permite | Dueño y empleado |
+| `/cuenta/` | Sesión y bocina de cobros de este dispositivo (voz, campanita o silencio; «Voz de Fiado» pregrabada o «Voz del teléfono» cuando los audios están; decir el nombre o solo el monto; «Probar la bocina»). El dueño ve además los Ajustes del negocio: Mi cuenta encendida o apagada, el link de pago al cobrar (apagado por defecto), el abono mínimo y las horas del cobro automático del día de pago | Dueño y empleado |
+
+En la tienda de demostración todas las pantallas llevan arriba la franja
+«Tienda de demostración. Los datos son ficticios.», la libreta muestra el
+recorrido de cinco pasos, las pantallas de cobro ofrecen «Simular que el
+cliente pagó» y Cuenta le da a la dueña «Restablecer la demostración». Nada de
+eso existe sin `DEMO_MODE`: la web lo sabe porque se lo dice el servidor
+(`/health` y `GET /api/me`), no por una variable de compilación.
+
+En el buscador de la libreta también se puede anotar de prisa: al escribir a
+quién, cuánto y qué («chela 45 pan») aparece un botón que anota ese fiado con
+un toque. No usa IA ni rutas nuevas: llama al mismo `POST /api/debts`.
+
+El empleado ve el saldo y lo disponible de cada cliente, pero no sumas de
+varios clientes (corte, total «Por cobrar»); la API tampoco se las envía.
+Con la sesión abierta, cualquier pantalla muestra el aviso de mostrador cuando
+entra un pago. El inicio de sesión con Cognito se probará al desplegar; en
+local se usa la identidad de desarrollo.
+
+### API del fiado
+
+Todas las rutas bajo `/api` exigen usuario. En local son `Bearer dev-owner`
+(dueña) y `Bearer dev-employee` (empleado). Los montos viajan en centavos.
+
+| Ruta | Qué hace | Rol |
+| --- | --- | --- |
+| `GET /api/me` | Usuario, rol y negocio | Ambos |
+| `GET /api/customers` | Clientes, primero quien debe | Ambos. El empleado no recibe el celular completo. |
+| `POST /api/customers` | Alta con `name`, `phone` y `consent: true` | Ambos |
+| `GET /api/customers/{id}/debts` | Deudas del cliente | Ambos. El empleado ve lo que se debe y lo pagado en las últimas 24 horas. |
+| `POST /api/debts` | Anota un fiado: `customerId`, `concept`, `amountCents` | Ambos |
+| `POST /api/debts/{id}/cancel` | Cancela una deuda abierta, sin pagos ni apartado | Dueño |
+| `POST /api/debts/{id}/forgive` | Perdona el resto de una nota con pago parcial | Dueño |
+| `POST /api/debts/{id}/settle-outside` | «Se pagó por fuera»: cierra lo que falta sin que sea un pago. No genera comprobante ni cuenta como cobrado; guarda quién y cuándo | Ambos |
+| `GET /api/disputes` | Notas en duda con su cliente. Lee solo a los clientes que tienen alguna | Ambos |
+| `POST /api/debts/{id}/dispute/resolve` | Resuelve una nota en duda con `resolution`: `KEPT` (sí es suya) o `SETTLED_OUTSIDE`, cualquiera; `CANCELLED` o `FORGIVEN`, solo el dueño | Ambos |
+| `POST /api/charges` | Cobra con `debtIds` (todo lo disponible de esas notas) o con `customerId` y `amountCents` (abono), más `channel` (`QR`, `PUSH` o `LINK`) | Ambos |
+| `POST /api/charges/{id}/cancel` | Cancela un cobro pendiente y suelta lo apartado | Ambos |
+| `GET /api/charges/{id}` | Estado del cobro. Lo marca vencido si ya pasó su vigencia. | Ambos |
+| `POST /api/charges/{id}/verify` | "Verificar pago": pregunta a pey y registra igual que el webhook | Ambos |
+| `GET /api/customers/{id}/receipts?cursor=` | Comprobantes del cliente, del más reciente al más viejo, de 20 en 20 (`nextCursor`) | Ambos |
+| `GET /api/receipts/{id}` | Un comprobante | Ambos |
+| `GET /api/receipts?folio=` | Busca un comprobante por su folio (`F-XXXX-XXXX`; acepta minúsculas y sin guiones). Si no existe responde 404 `RECEIPT_NOT_FOUND` | Ambos |
+| `GET /api/customers/{id}/link` | El enlace de Mi cuenta del cliente, para compartirlo. Pedirlo cuenta como compartirlo y revive uno caducado | Ambos |
+| `POST /api/customers/{id}/link/rotate` | Anula el enlace (el anterior deja de servir al instante) y devuelve uno nuevo | Ambos |
+| `PUT /api/customers/{id}/link` | `{"enabled": true \| false}`: activa o desactiva el enlace sin cambiarlo | Ambos |
+| `PUT /api/customers/{id}/payday` | Fija el día de pago: `frequency` (`WEEKLY`, `BIWEEKLY`, `MONTHLY`), `day` (1 a 7, 1 a 28 o `"LAST"`), `autoPush` y, para encenderlo, `consentConfirmed: true`. `frequency: null` lo quita | Ambos |
+| `POST /api/customers/{id}/payday/push` | «Mandar el cobro ahora» a quien le toca hoy. No cuenta como intento automático | Ambos |
+| `GET /api/paydays/today` | «Hoy cobran»: clientes de hoy con saldo y su estado | Ambos |
+| `GET` y `PUT /api/settings` | Ajustes del negocio: `publicAccountEnabled`, `paymentLinkEnabled` (apagado por defecto), `minPartialCents`, `paydayHour` y `paydayRetryHour` (8 a 20, la segunda después de la primera) | Dueño |
+| `GET /api/summary?date=` | Corte del día: lee solo los comprobantes, notas y excepciones de ese día, por rango de llave | Dueño |
+| `GET /api/dashboard` | «Fiado en la calle»: total, antigüedad, quién debe más, la semana, cómo cobró, quién anotó y cobró, notas en duda y lo que se cerró con CoDi y por fuera. No lee las notas del negocio | Dueño |
+| `GET /api/events?since=` | Avisos para el mostrador: pagos (`partial` si fue abono), notas en duda y casos «Por revisar». Trae `now`, la hora del servidor. Sin `since` devuelve solo el cursor de arranque. | Ambos |
+
+Solo en la tienda de demostración (con `DEMO_MODE`; sin él responden 404 porque
+ni la ruta ni el módulo existen):
+
+| Ruta | Qué hace | Rol |
+| --- | --- | --- |
+| `POST /api/charges/{id}/simulate-payment` | Paga un cobro pendiente sin pey ni dinero. Baja las notas y deja un comprobante con origen `DEMO`, marcado «De demostración» | Ambos |
+| `POST /public/charges/{id}/simulate` | Lo mismo desde Mi cuenta. Exige el enlace firmado del cliente, que el cobro sea suyo y el mismo límite que consultar un cobro | Sin sesión: quien tenga el enlace |
+| `POST /api/demo/reset` | Borra el negocio de demostración y lo vuelve a sembrar. Exige `{"storeId": "tienda-de-demostracion"}`; con otro negocio responde 400 `DEMO_STORE_REQUIRED` | Dueño |
+
+En la demostración, `POST /api/charges` con `PUSH` a un celular fuera de
+`DEMO_PUSH_ALLOWLIST` responde 409 `DEMO_PUSH_NOT_ALLOWED`, y pasado el tope de
+cobros del día (`DEMO_DAILY_CHARGE_LIMIT`, 200 por defecto) responde 429
+`DEMO_DAILY_LIMIT`.
+
+```bash
+API=http://localhost:8787
+curl -s -X POST $API/api/customers -H "authorization: Bearer dev-employee" \
+  -H "content-type: application/json" \
+  -d '{"name": "Chela Robles", "phone": "5500000101", "consent": true}'
+curl -s -X POST $API/api/debts -H "authorization: Bearer dev-employee" \
+  -H "content-type: application/json" \
+  -d '{"customerId": "<id>", "concept": "Refrescos", "amountCents": 4550}'
+curl -s -X POST $API/api/charges -H "authorization: Bearer dev-employee" \
+  -H "content-type: application/json" -H "idempotency-key: toque-0001" \
+  -d '{"debtIds": ["<id de la deuda>"], "channel": "QR"}'
+```
+
+Reglas que cumple el servidor:
+
+- Un cobro aparta una cantidad sobre notas concretas de un solo cliente (hasta
+  20), primero la más vieja. Lo apartado no entra en otro cobro. Se aparta
+  antes de llamar a pey; si pey falla, el cobro queda `CANCELLED` y lo apartado
+  se suelta. Lo mismo pasa al vencer o al cancelarlo.
+- Un abono va de `MIN_PARTIAL_CENTS` ($10.00 por defecto) a lo disponible del
+  cliente. Cobrar todo lo disponible no tiene mínimo.
+- Cada escritura que mueve saldos es una sola transacción de DynamoDB con
+  condiciones y hasta 3 intentos. `npm run check:saldos` comprueba que los
+  saldos cuadran; las pruebas de integración lo corren al terminar cada caso.
+- `idempotency-key` (8 a 64 caracteres, letras, dígitos, `-` y `_`) hace que un
+  doble toque devuelva el mismo cobro sin llamar otra vez a pey. Dura 24 horas.
+- Vigencia: 10 minutos para QR y solicitud al celular, 24 horas para link. Un
+  pago se acepta hasta 2 minutos después de la vigencia. El link solo está
+  disponible si la instalación conoce la dirección HTTPS del sitio (`WEB_URL`
+  en local, contexto `webUrl` en CDK) **y** el dueño lo encendió en Ajustes:
+  nace apagado, hasta saber si pey permite quitar la tarjeta de su página de
+  pago. Apagado, `POST /api/charges` con `LINK` responde `CHANNEL_UNAVAILABLE`
+  y la hoja de cobro no lo ofrece.
+- Los errores responden `{"code": "...", "message": "..."}` con un código
+  estable y un mensaje apto para mostrarse.
+
+### Mi cuenta: el enlace del cliente
+
+Desde la cuenta de un cliente, «Compartir su cuenta» muestra un código para
+escanear y el enlace `https://<sitio>/mi-cuenta/#t=<token>`. La app no envía
+mensajes: quien comparte es el tendero, desde su teléfono.
+
+- El token es `<customerId>.<versión>.<firma>`, con HMAC-SHA256 de
+  `cuenta|<storeId>|<customerId>|<versión>` y la llave de enlaces. No se guarda
+  ningún token. Va en el fragmento de la dirección, así que el navegador no lo
+  manda al servidor del sitio; a la API viaja solo en `Authorization: Bearer`.
+- «Anular» sube la versión del cliente; «Desactivar» lo apaga sin cambiarlo; el
+  dueño puede apagar Mi cuenta para todo el negocio en Ajustes. Además caduca a
+  los 180 días sin compartirse ni abrirse.
+- Un enlace que no sirve responde siempre lo mismo, 404 `LINK_INVALID`, sea
+  falso, anulado, desactivado o caducado. La firma se compara en tiempo
+  constante antes de leer la base de datos.
+- Cada cliente tiene 60 lecturas por minuto; al pasarlas, 429 con
+  `retry-after`. Los contadores viven en la tabla y caducan solos.
+- Las respuestas llevan `Cache-Control: no-store`, las páginas `noindex` y
+  `no-referrer`, y el service worker nunca guarda `/public`. En los registros
+  solo hay identificadores internos.
+
+Rutas públicas, en una función Lambda aparte y sin Cognito:
+
+| Ruta | Qué hace |
+| --- | --- |
+| `GET /public/account` | Todo lo que muestra Mi cuenta, en una llamada |
+| `POST /public/charges` | El cliente paga desde su celular: `{"all": true}` o `{"amountCents": n}`, con `channel` `PUSH` o `QR`. Acepta `Idempotency-Key` |
+| `GET /public/charges/{id}` | El estado de uno de sus cobros. El de otro cliente responde igual que uno que no existe |
+| `POST /public/charges/{id}/verify` | «Ya pagué, revisar»: pregunta a pey y registra por el mismo camino que el aviso |
+| `POST /public/charges/{id}/cancel` | Cancela el cobro que el cliente creó y suelta lo apartado |
+| `PUT /public/payday` | El cliente fija, cambia o quita su día de pago y su cobro automático. Encenderlo aquí es su consentimiento. 10 cambios cada 10 minutos |
+| `POST /public/debts/{id}/dispute` | «No la reconozco»: pone una nota suya en duda con `reason` (`NOT_ME`, `WRONG_AMOUNT`, `ALREADY_PAID`). 5 al día. No se puede si la nota está en un cobro en curso |
+| `DELETE /public/debts/{id}/dispute` | Quita su duda mientras la tienda no la haya resuelto |
+| `GET /public/receipts/{id}` | Uno de sus comprobantes, completo. El de otro cliente responde igual que uno que no existe |
+| `GET /public/receipt` | Comprueba un comprobante con el token de su enlace (`<comprobanteId>.<firma>`). Devuelve folio, fecha, monto, negocio, nombre de pila, canal y si llegó fuera de tiempo; nunca las notas ni el saldo |
+
+```bash
+TOKEN=$(curl -s $API/api/customers/<id>/link -H "authorization: Bearer dev-employee" \
+  | python -c "import json,sys; print(json.load(sys.stdin)['link']['token'])")
+curl -s $API/public/account -H "authorization: Bearer $TOKEN"
+```
+
+El enlace de un comprobante no lleva versión: una vez compartido no se puede
+anular.
+
+#### Pagar desde su celular
+
+En Mi cuenta, «Pagar desde mi celular» deja elegir cuánto (todo lo disponible u
+otra cantidad, desde el abono mínimo) y cómo (solicitud a su celular o código
+QR para escanear desde otro). La pantalla espera el pago y cambia sola a
+«Pagado»: pregunta cada 3 segundos los primeros dos minutos y después cada 10,
+se detiene al vencer el cobro y se retoma al volver a la pestaña. En el
+mostrador aparece el aviso «… pagó $100.00 desde su celular».
+
+- El cliente tiene **un solo cobro propio a la vez**. Su id queda en el cliente
+  (`customerChargeId`) en la misma transacción que aparta el dinero, con la
+  condición de que no haya otro; saldar, vencer o cancelar lo quitan. Pedir
+  otra vez lo mismo devuelve el cobro en curso; pedir algo distinto responde
+  409 `CHARGE_PENDING` con ese cobro, para seguirlo o cancelarlo. Los cobros
+  que hace la tienda no cuentan para esta regla, pero sí bajan lo disponible.
+- Vale 10 minutos por los dos canales. Al vencer se suelta lo apartado; Mi
+  cuenta suelta los cobros vencidos antes de decir cuánto se puede pagar.
+- Límites por cliente: 5 cobros nuevos cada 10 minutos, 20 al día (ventanas de
+  24 horas en UTC) y 10 revisiones cada 10 minutos. Se responde 429 con la
+  espera. Un doble toque o repetir el mismo cobro no cuenta.
+- Si pey rechaza la solicitud al celular se responde 502
+  `PAYMENTS_UNAVAILABLE`, lo apartado se suelta y la pantalla ofrece el código
+  QR. Si pey responde 429 tras sus reintentos, 503 `PAYMENTS_BUSY`.
+
+Para probarlo a mano: abre el enlace de un cliente en otra ventana, crea el
+cobro y págalo con el simulador. El id del cobro aparece en
+`GET /api/customers/<id>/debts`, en `pendingCharges`.
+
+```bash
+npm run emit -- normal --charge <id>     # el cliente paga: su página pasa a «Pagado»
+npm run emit -- push-rejected            # antes de crear el cobro: la solicitud al celular falla
+```
+
+Si tu `.env.local` es anterior a Mi cuenta, `npm run dev` le agrega
+`LINK_SIGNING_KEY` con el valor ficticio de `.env.example`. Cambiar esa llave
+anula todos los enlaces ya compartidos.
+
+### Día de pago
+
+Cada cliente puede tener un día de pago: cada semana (un día), cada quincena
+(15 y último del mes) o cada mes (día 1 a 28, o el último). Lo fija la tienda
+en la cuenta del cliente o el cliente en Mi cuenta; se guarda quién y cuándo.
+Fijado hoy, empieza en la siguiente fecha.
+
+El **cobro automático a su celular** está apagado por defecto. Se enciende solo
+con consentimiento: el cliente lo activa en Mi cuenta, o la tienda marca «… me
+lo autorizó». Con él encendido, el proceso del día de pago manda una solicitud
+por todo lo disponible:
+
+- Corre cada 15 minutos y lee solo el índice del día de pago (`GSI1PK = PAYDAY`,
+  `GSI1SK = <fecha>#<clienteId>`): a quienes les toca hoy o quedaron atrasados.
+- Antes de mandar nada **vence los cobros caducados de todo el negocio**: lee
+  por su índice (`GSI1PK = PENDING`) solo los pendientes cuya vigencia ya pasó,
+  en lotes de 25 y hasta 200 por ejecución, y suelta lo que apartaban. Así un
+  cobro que nadie volvió a mirar queda vencido en 15 minutos como máximo. Las
+  rutas públicas (`/public/account`, pagar desde el celular) **solo vencen los
+  cobros del propio cliente**: quien entra con su enlace nunca cambia cobros de
+  otros. Las rutas con sesión siguen venciendo lo caducado al leer una cuenta o
+  al crear un cobro. No hay índice de cobros por cliente.
+- Manda la solicitud si ya pasó la hora del negocio (10:00 la primera, 18:00 la
+  segunda; se cambian en Ajustes), no es horario de silencio (21:00 a 8:00,
+  constante del código), el cliente tiene saldo disponible y cobro automático,
+  no tiene un cobro de día de pago pendiente y no ha pagado hoy.
+- **Máximo 2 solicitudes automáticas por fecha.** Cada intento se cuenta antes
+  de llamar a pey con una escritura condicional sobre `PAYRUN#<fecha>#<cliente>`
+  (caduca a los 90 días): dos ejecuciones simultáneas mandan una sola.
+- La solicitud vale 10 minutos (`paydayPushValiditySeconds`, 600).
+- Si pey responde con límite de llamadas, se detiene y devuelve el intento; la
+  siguiente ejecución continúa. Si pey rechaza la solicitud, el cliente queda
+  en «No se pudo mandar» y no se reintenta ese día.
+- Las fechas pasadas avanzan a la siguiente sin enviar nada.
+- Revisa hasta 200 clientes por ejecución; el resto sigue en la siguiente.
+
+En local el proceso se corre a mano, con fecha y hora simuladas si se piden
+(hora del negocio, `STORE_TIMEZONE`):
+
+```bash
+npm run payday                                       # una ejecución, a la hora del reloj
+npm run payday -- --at "2026-12-11 10:05"            # mueve el reloj y ejecuta
+npm run payday -- --at "2026-12-11 09:00" --no-run   # solo mueve el reloj
+npm run payday -- --reset-clock                      # vuelve a la hora real
+```
+
+El reloj simulado lo comparten la API local, este comando y `npm run emit`: es
+el desfase guardado en `.local/reloj.json` (`FIADO_SIMULATED_CLOCK`), y sigue
+avanzando desde la hora que se le dio. No hace falta reiniciar nada. Dentro de
+Lambda la aplicación se niega a arrancar con esa variable.
+
+Para verlo completo: mueve el reloj a un jueves, fija a un cliente «cada
+viernes» con cobro automático, corre `--at` con el viernes a las 10:05 y mira
+«Hoy cobran» en la Libreta. Paga el cobro con `npm run emit -- normal --charge
+<id>` o corre de nuevo a las 18:05 para el segundo intento.
+
+Los avisos de mostrador y las vigencias siguen ese reloj. Si mezclas datos
+hechos a la hora real con otros hechos a una hora simulada, los avisos pueden
+llegar desordenados: para una demostración limpia, `npm run db:reset` antes de
+mover el reloj y `--reset-clock` al terminar. Si tu `.env.local` es anterior,
+`npm run dev` le agrega `FIADO_SIMULATED_CLOCK`.
+
+### Qué pasa con cada pago
+
+El webhook y "verificar pago" terminan en el mismo caso de uso. El cobro se
+localiza siempre por la referencia de pey (índice 2); la metadata sola no basta.
+Si el pago es nuevo, corresponde a un cobro pendiente y el monto es exacto, una
+sola transacción de DynamoDB guarda el pago, pasa el cobro a `PAID`, aplica cada
+asignación a su nota (que queda `PAID` si se completó), baja el saldo y lo
+apartado del cliente, crea el comprobante con su folio y escribe el aviso de
+mostrador. Cada pago que salda deja exactamente un comprobante; el folio
+(`F-XXXX-XXXX`, sin `0`, `O`, `1`, `I` ni `L`) es único por una escritura
+condicional y, si choca, se genera otro.
+
+| Situación | Resultado | Motivo de la excepción |
+| --- | --- | --- |
+| Mismo `webhook-id` o mismo `transactionId` | Sin efecto, responde 200 | Ninguna |
+| Cobro pendiente, pago dentro de la vigencia | Salda con sus asignaciones; comprobante | Ninguna |
+| Cobro pendiente que ya venció y aún no se soltó | Salda con sus asignaciones; comprobante «fuera de tiempo» | Ninguna |
+| Cobro vencido o cancelado (pago tardío) | Si cabe en lo disponible del cliente, se aplica de la nota más vieja a la más nueva; comprobante «fuera de tiempo» y aviso `LATE_PAYMENT_APPLIED` | Ninguna |
+| Otro pago para un cobro ya pagado (pago adicional) | Igual: se aplica a lo disponible del cliente, con su propio comprobante | Ninguna |
+| Pago tardío o adicional mayor a lo disponible del cliente | Se guarda el pago; ninguna deuda cambia | `OVERPAYMENT` |
+| Pago tardío o adicional que necesitaría más de 20 notas | Se guarda el pago; ninguna deuda cambia | `NO_ACTIVE_CHARGE` (tardío) o `SECOND_PAYMENT` (adicional) |
+| Monto distinto al del cobro, vigente o no | Se guarda el pago; nunca se aplica solo | `AMOUNT_MISMATCH` |
+| Cobro inexistente | Se guarda el pago | `NO_ACTIVE_CHARGE` |
+| `apiKeyId` que no es el de la instalación | Se guarda el pago; no salda | `FOREIGN_API_KEY` |
+| Firma inválida | 401, no se guarda nada | Ninguna |
+| `storeId` ajeno en la metadata | Se guarda bajo el negocio de la instalación | `STORE_MISMATCH` |
+| Firmado pero ilegible | 200, se guarda la entrega | `MALFORMED_EVENT` |
+| Pago aplicable cuyas notas cambian en los tres intentos de escribirlo | 200, se guarda el pago; ninguna deuda cambia. El dueño lo aplica con «Reintentar aplicar» (`POST /api/exceptions/{id}/retry`), que pasa por la misma decisión y cierra el caso en la misma transacción | `SETTLEMENT_CONFLICT` |
+
+Lo que otro cobro vigente tiene apartado nunca se toca al aplicar un pago
+tardío o adicional. Perdonar una nota no genera comprobante ni cuenta como
+cobrado. Cuando un aviso trae varios pagos, se registran uno tras otro: el
+segundo se decide con el saldo que dejó el primero.
+
+El día de un pago en el corte es el día en que se registró, en la zona horaria
+del negocio (`STORE_TIMEZONE`, por defecto `America/Mexico_City`). La zona se
+resuelve con `zoneinfo`; el paquete `tzdata` va en la capa de Lambda para no
+depender de que el sistema traiga la base de zonas.
+
+La comprobación del `apiKeyId` necesita saber cuál es el de la instalación: es
+un identificador, no un secreto. En local va en `PEY_API_KEY_ID` (el simulador
+usa el suyo); en AWS, en el contexto de CDK `peyApiKeyId`. Si no se configura,
+esa comprobación no se hace.
+
+### Operación manual de pey
+
+La Lambda temporal `pey_ops` crea un QR suelto y lo concilia, igual que con
+`aws lambda invoke`. Sus pagos no pertenecen a ningún cobro del fiado, así que
+quedan guardados con una excepción `NO_ACTIVE_CHARGE`:
+
+```bash
+npm run invoke -- pey_ops '{"action": "create_qr", "amountCents": 250}'
+npm run invoke -- pey_ops '{"action": "verify", "channel": "QR", "reference": "<peyQrId>"}'
+```
+
+En PowerShell las comillas del JSON se escapan distinto: usa
+`'{\"action\": \"create_qr\"}'` o corre el comando desde Git Bash.
+
+### pey real desde local
+
+1. En `.env.local` pon `FIADO_PAYMENTS_MODE=pey` y llena `PEY_API_KEY`. Ese
+   valor nunca va en el repositorio. `PEY_BANK_ACCOUNT_ID` se deja vacío: los
+   cobros llegan a la cuenta CoDi vinculada a la API key (ver
+   [La cuenta que recibe los cobros](operacion.md#la-cuenta-que-recibe-los-cobros)).
+2. Crea el cobro con `npm run invoke -- pey_ops '{"action": "create_qr", "amountCents": 1}'`
+   y págalo desde la app del banco.
+3. Confirma el pago con la conciliación, que consulta `GET /transaction/...` y
+   no necesita dirección pública:
+   `npm run invoke -- pey_ops '{"action": "verify", "channel": "QR", "reference": "<peyQrId>"}'`
+
+Para probar además el webhook real hace falta una dirección pública temporal.
+Cada API key de pey admite un solo webhook, así que hazlo con una API key de
+pruebas y deshazlo al terminar:
+
+1. Abre un túnel efímero hacia la API local, por ejemplo
+   `cloudflared tunnel --url http://localhost:8787` o `ngrok http 8787`. Ambos
+   dan una URL HTTPS que deja de existir al cerrar el proceso.
+2. Registra `<URL del túnel>/webhooks/pey` en
+   [portal.pey.mx/developers](https://portal.pey.mx/developers) y copia el
+   secreto, que se muestra una sola vez, a `PEY_WEBHOOK_SECRET` en `.env.local`.
+   Reinicia `npm run dev`.
+3. Crea y paga un cobro. El aviso llega por el túnel y pasa por la misma
+   verificación de firma.
+4. Al terminar: cierra el túnel, elimina el webhook en el portal y borra el
+   secreto de `.env.local`. Así no queda ninguna dirección registrada que
+   apunte a tu equipo.
+
+### PWA
+
+La web es una PWA instalable. El manifiesto es `web/src/app/manifest.ts` y el
+service worker es `web/public/sw.js`, escrito a mano. Guarda solo la interfaz:
+nunca intercepta la API, ni peticiones que no sean GET, ni `config.json`. Sin
+conexión la aplicación abre y muestra un aviso, pero no deja anotar fiados ni
+cobrar.
+
+El service worker solo se registra en la compilación de producción. Para
+probarlo en local con la API local en marcha:
+
+```bash
+cd web && npm run build && npx serve out
+```
+
+## Verificar
+
+Es lo mismo que corre el CI en cada PR (`.github/workflows/ci.yml`).
+
+```bash
+# Servicios. Las pruebas de integración y de punta a punta usan DynamoDB Local;
+# si no está en marcha se saltan y pytest lo indica.
+docker compose up -d
+npm run test:services
+
+# Sitio web (genera web/out, que CDK sube al bucket)
+cd web
+npm run lint
+npm test
+npm run build
+
+# Infraestructura
+cd ../infra
+npm run typecheck
+npm test
+npm run synth
+npm run synth:demo   # la variante de demostración (-c demoMode=true)
+
+# De punta a punta, con dos navegadores (tendero y oficina) y el simulador de pey.
+# Levanta la API y la web locales si no están ya en marcha.
+cd ../e2e
+npm ci
+npx playwright install chromium   # una sola vez
+npm test
+npm run test:demo    # el recorrido del jurado, en el entorno de demostración (:8788 y :3100)
+```
+
+Los recorridos de punta a punta usan Playwright (`e2e/`). Necesitan DynamoDB
+Local en marcha (`docker compose up -d`) y, al terminar, `npm run check:saldos`
+debe responder «Los saldos cuadran».
+
+`e2e/tests/accesibilidad.spec.ts` revisa con axe-core (`@axe-core/playwright`,
+reglas WCAG 2.1 A y AA) las pantallas de la tienda y del cliente, con sus hojas
+abiertas. Es una revisión automática: no sustituye a la prueba con lector de
+pantalla.
+
+Si vienes de una versión anterior, recrea la tabla local con `npm run db:reset`:
+el modelo de notas y cobros cambió y no hay lectura compatible. Los casos de
+«Por revisar» abiertos se cuentan ahora por un índice que los casos viejos no
+tienen.
+
+`npm run synth` construye además la capa de dependencias de las Lambdas con
+`pip` para Linux ARM64, sin Docker. Las versiones están en
+`services/layer/requirements.txt`.

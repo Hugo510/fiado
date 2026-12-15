@@ -1,0 +1,31 @@
+name: Mejora
+description: Una idea para que Fiado sirva mejor.
+title: "Mejora: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Qué problema resuelve
+      description: A quién le pasa (tendero, empleado o cliente) y en qué momento.
+    validations:
+      required: true
+  - type: textarea
+    id: propuesta
+    attributes:
+      label: Qué propones
+    validations:
+      required: true
+  - type: textarea
+    id: alternativas
+    attributes:
+      label: Qué otras opciones viste
+  - type: checkboxes
+    id: alcance
+    attributes:
+      label: Qué toca
+      options:
+        - label: Cobros o la integración con pey
+        - label: Pantallas
+        - label: Infraestructura o despliegue
+        - label: Documentación

@@ -1,0 +1,43 @@
+# Actualizaciones de dependencias: una revisión por semana, npm y pip.
+#
+# Ningún PR de Dependabot se fusiona solo: no hay fusión automática y main
+# exige CI en verde. Código congelado por el hackatón: no fusionar ninguno
+# antes del 16 de diciembre de 2026.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directories:
+      - "/web"
+      - "/infra"
+      - "/e2e"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "09:00"
+      timezone: "America/Mexico_City"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      npm-menores:
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "pip"
+    directories:
+      - "/services"
+      - "/services/layer"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "09:00"
+      timezone: "America/Mexico_City"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      pip-menores:
+        update-types:
+          - "minor"
+          - "patch"

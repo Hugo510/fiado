@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Reportar una vulnerabilidad
+    url: https://github.com/Hugo510/fiado/security/advisories/new
+    about: Los problemas de seguridad van por el reporte privado, no por un issue.

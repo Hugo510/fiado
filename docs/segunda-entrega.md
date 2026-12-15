@@ -9,7 +9,7 @@ Las reglas piden una demo pública y, si hay inicio de sesión, credenciales de 
 ### 1.1 Qué es
 
 - Un despliegue con `DEMO_MODE` activo y un negocio ficticio, «Abarrotes de Demostración», con clientes, notas, pagos, un día de pago que toca hoy y un caso en «Por revisar». Todo con nombres y celulares ficticios.
-- Dos cuentas de prueba, dueña y empleado. Sus contraseñas las define Hugo al desplegar y van solo en las instrucciones de entrega del portal. No están en el repositorio ni en la página de entrada.
+- Dos cuentas de prueba, dueña y empleado. Sus contraseñas las define el equipo al desplegar y van solo en las instrucciones de entrega del portal. No están en el repositorio ni en la página de entrada.
 - Una franja fija en todas las pantallas: «Tienda de demostración. Los datos son ficticios.»
 
 ### 1.2 Lo que cambia en la demostración
@@ -166,7 +166,7 @@ La demostración va al final porque siembra y muestra todo lo anterior.
 
 ## 8. Resoluciones del 8 de diciembre de 2026
 
-Antes de escribir código se leyó esta especificación contra `main` y Hugo resolvió cada punto. Donde esta sección difiere de las anteriores, manda esta.
+Antes de escribir código se leyó esta especificación contra `main` y el equipo resolvió cada punto. Donde esta sección difiere de las anteriores, manda esta.
 
 ### 8.1 Demostración
 

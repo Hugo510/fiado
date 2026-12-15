@@ -308,9 +308,9 @@ Los pasos 1 a 3 que siguen son lo mismo a mano. Si usaste el comando, pasa al 4.
    curl <API_URL>/health
    ```
 
-El contexto no se guarda entre despliegues: cada `cdk deploy` posterior debe repetir los mismos `-c`. Si falta `webUrl`, CORS vuelve a quedar abierto. Los contextos opcionales (`peyApiKeyId`, `storeTimezone`, `minPartialCents`, `peyWebhookSecretFormat`, `publicConcurrency`) están descritos en el [README](../README.md#puesta-en-marcha-con-pey).
+El contexto no se guarda entre despliegues: cada `cdk deploy` posterior debe repetir los mismos `-c`. Si falta `webUrl`, CORS vuelve a quedar abierto. Los contextos opcionales (`peyApiKeyId`, `storeTimezone`, `minPartialCents`, `peyWebhookSecretFormat`, `publicConcurrency`) están descritos en el [operacion.md](operacion.md#puesta-en-marcha-con-pey).
 
-El alta de tiendas nuevas con su propia CLABE nace apagada. Se enciende con `-c selfServiceStores=true` (abre el registro propio en Cognito y agrega una función con su programador y sus permisos en FiadoApi) y se apaga desplegando sin ese contexto. Lo que hace y sus límites están en el [README](../README.md#alta-de-tiendas-nuevas-con-su-propia-clabe).
+El alta de tiendas nuevas con su propia CLABE nace apagada. Se enciende con `-c selfServiceStores=true` (abre el registro propio en Cognito y agrega una función con su programador y sus permisos en FiadoApi) y se apaga desplegando sin ese contexto. Lo que hace y sus límites están en el [operacion.md](operacion.md#alta-de-tiendas-nuevas-con-su-propia-clabe).
 
 ### Cabeceras de seguridad y política de contenido
 
@@ -344,7 +344,7 @@ El orden importa: cada API key de pey admite un solo webhook y su secreto aparec
    read -rs -p "Secreto del webhook: " V && aws ssm put-parameter --type SecureString --name /fiado/main/pey-webhook-secret --value "$V"; unset V
    ```
 
-3. Mientras ese parámetro no exista, la ruta responde 503 y no guarda nada. Si la firma falla con el secreto ya cargado, revisa el formato en el [README](../README.md#formato-del-secreto-del-webhook).
+3. Mientras ese parámetro no exista, la ruta responde 503 y no guarda nada. Si la firma falla con el secreto ya cargado, revisa el formato en el [operacion.md](operacion.md#formato-del-secreto-del-webhook).
 
 ## 6. Crear la cuenta de la dueña de la tienda normal
 
@@ -377,7 +377,7 @@ En pey no hay ambiente de pruebas: el cobro es real, por eso es de $0.01 y con l
 
 Anota tres cosas de esta primera prueba, que no se pueden saber antes: si el banco acepta cobrar un centavo, cuánto tardó el aviso de pey y cómo llegó `metadata.externalMetadata` (se ve en los registros de la función del webhook, en CloudWatch).
 
-La misma prueba sin la aplicación, directo contra pey, está en el [README](../README.md#primera-prueba-real).
+La misma prueba sin la aplicación, directo contra pey, está en el [operacion.md](operacion.md#primera-prueba-real).
 
 ## 8. Suscribirse a las alarmas
 
@@ -438,7 +438,7 @@ La demostración se restablece sola cada noche a las 3:00 (hora de la Ciudad de 
 
 ### Datos de ejemplo en la tienda normal
 
-Para que la tienda normal no se vea vacía ante el jurado, `npm run seed:jurado -- --user-pool-id <USER_POOL_ID_DE_LA_TIENDA_NORMAL>` carga a los seis clientes ficticios de «Tienda El Girasol» sin tocar lo que ya hay y sin registrar pagos. El detalle está en el README, sección «Datos de ejemplo para el jurado en la tienda real».
+Para que la tienda normal no se vea vacía ante el jurado, `npm run seed:jurado -- --user-pool-id <USER_POOL_ID_DE_LA_TIENDA_NORMAL>` carga a los seis clientes ficticios de «Tienda El Girasol» sin tocar lo que ya hay y sin registrar pagos. El detalle está en [operacion.md](operacion.md#datos-de-ejemplo-para-el-jurado-en-la-tienda-real).
 
 ## 11. Revisión final
 
@@ -449,7 +449,7 @@ Para que la tienda normal no se vea vacía ante el jurado, `npm run seed:jurado 
 - [ ] `webUrl` quedó puesto en las dos variantes: el despliegue ya no muestra la advertencia de CORS.
 - [ ] En la consola de facturación, los créditos bajan centavos al día, no dólares.
 
-Las pruebas reales que siguen (teléfono, pey con un centavo) están en el [README](../README.md#primera-prueba-real).
+Las pruebas reales que siguen (teléfono, pey con un centavo) están en el [operacion.md](operacion.md#primera-prueba-real).
 
 ## Para no pagar
 
