@@ -1,0 +1,16 @@
+{
+  "name": "fiado-video",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Herramientas del video de entrega: tomas con Playwright, narración, gráficos y montaje con ffmpeg.",
+  "type": "module",
+  "scripts": {
+    "tomas": "node tomas.mjs",
+    "arquitectura": "node arquitectura.mjs",
+    "voz": "node voz.mjs",
+    "montaje": "node montaje.mjs"
+  },
+  "devDependencies": {
+    "mermaid": "^11"
+  }
+}
