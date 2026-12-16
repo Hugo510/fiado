@@ -79,6 +79,10 @@ Los avisos de pey llegaron entre **1 y 5 s** después de la hora de pago que rep
 
 ## Arquitectura
 
+![Arquitectura de Fiado en AWS](docs/arquitectura-aws.png)
+
+Diagrama hecho en Eraser. Cuatro stacks de CDK en us-east-2; el flujo del pago con pey y CoDi va en paprika.
+
 ```mermaid
 flowchart LR
   T[Dueña y empleado]
