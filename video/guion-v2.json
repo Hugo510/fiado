@@ -1,6 +1,6 @@
 {
   "nota": "Guion de la versión 2, armado por la rúbrica del hackatón. Cada bloque es un audio; «planos» dice qué se ve y desde qué frase. «desde» y «hasta» son segundos de la toma o una marca de tomas/marcas.json con un ajuste (pagado-0.1).",
-  "voz": { "id": "", "nombre": "" },
+  "voz": { "id": "ZtbLGDpImZRjujtsiX9m", "nombre": "Esteban - Impact & Persuasion (biblioteca de ElevenLabs)" },
   "modelo": "eleven_v4",
   "bloques": [
     { "id": "gancho", "capitulo": "El problema: el cuaderno y la captura",

@@ -161,7 +161,7 @@ async function graficos({ planos, bloques }) {
   };
   const lienzo = `body{background:#fff}`;
   const pastilla = (b) =>
-    b.etiqueta ? `<p class="criterio"><span>${html(b.etiqueta.criterio)}</span><b>${html(b.etiqueta.peso)}</b></p>` : "";
+    b.etiqueta ? `<p class="criterio${b.etiqueta.criterio.length > 20 ? " largo" : ""}"><span>${html(b.etiqueta.criterio)}</span><b>${html(b.etiqueta.peso)}</b></p>` : "";
   const estiloPastilla = `.criterio{display:inline-flex;align-items:stretch;font-weight:900;border-radius:18px;overflow:hidden;box-shadow:0 6px 0 rgba(163,51,8,.9)}
     .criterio span{background:${MARCA.paprika};color:#fff;padding:14px 22px} .criterio b{background:${AMARILLO};color:${MARCA.tinta};padding:14px 18px;font-weight:900}`;
   const sombra = `<div style="position:absolute;left:${PANTALLA.x - 6}px;top:${PANTALLA.y - 6}px;width:${PANTALLA.width + 12}px;height:${PANTALLA.height + 12}px;border-radius:52px;box-shadow:0 34px 70px rgba(38,28,23,.30),0 8px 18px rgba(38,28,23,.18)"></div>`;
@@ -189,7 +189,7 @@ async function graficos({ planos, bloques }) {
          ${p.nota ? `<p class="nota">${html(p.nota)}</p>` : ""}`,
         { estilo: `${lienzo}${estiloPastilla}
           aside{position:absolute;left:96px;top:0;width:${PANTALLA.x - 190}px;height:${FRANJA.y}px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:34px}
-          .logo svg{width:210px;height:auto} .criterio{font-size:34px}
+          .logo svg{width:210px;height:auto} .criterio{font-size:34px;white-space:nowrap} .criterio.largo{font-size:26px}
           .rol{display:flex;flex-direction:column;gap:4px;padding-left:22px;border-left:10px solid ${AMARILLO}}
           .rol small{font-size:24px;font-weight:800;color:${SUAVE}} .rol strong{font-size:54px;font-weight:900;line-height:1.08}
           .nota{position:absolute;left:${PANTALLA.x + PANTALLA.width + 64}px;top:${FRANJA.y - 190}px;max-width:560px;font-size:25px;font-weight:800;color:${MARCA.tinta};
