@@ -10,7 +10,7 @@
 // larga se acelera hasta 1.5x y, si aún sobra, se recorta. Subtítulos quemados
 // y además un .srt. La narración se normaliza a -16 LUFS. Sin música.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { LOGO_SVG, abrirEstudio } from "./lib/graficos.mjs";
 import { AUDIOS, GRAFICOS, LIENZO, MARCA, SALIDA, SITIO, TELEFONO, TOMAS, TRABAJO, VIDEO, VOZ_BOCINA } from "./lib/rutas.mjs";
@@ -448,7 +448,6 @@ await graficos(plan);
 
 if (SOLO_CUADROS) {
   const carpeta = path.join(SALIDA, "cuadros");
-  rmSync(carpeta, { recursive: true, force: true });
   mkdirSync(carpeta, { recursive: true });
   // Uno por escena clave: libreta, «Pagado», comprobante válido, Mi cuenta, mostrador y arquitectura.
   const claves = [

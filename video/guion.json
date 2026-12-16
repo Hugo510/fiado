@@ -7,7 +7,7 @@
       "narracion": "En la tiendita se fía en un cuaderno. El tendero pierde la cuenta y, cuando le pagan por transferencia, solo le enseñan una captura que se puede falsificar. Fiado pasa ese cuaderno al celular." },
     { "id": "escena-02", "tipo": "toma", "titulo": "La libreta de El Girasol", "bloque": "Impacto",
       "narracion": "Esta es la libreta de la Tienda El Girasol: quién debe, cuánto, y a quién le toca pagar hoy. Cada peso se cobra con CoDi, con la API de pey, directo a la cuenta del negocio." },
-    { "id": "escena-03", "tipo": "toma", "titulo": "Anotar un fiado, con centavos", "bloque": "Experiencia y diseño",
+    { "id": "escena-03", "tipo": "toma", "segundos": 11.2, "titulo": "Anotar un fiado, con centavos", "bloque": "Experiencia y diseño",
       "narracion": "Anoto lo que se lleva el cliente: el monto, con todo y centavos, y el concepto. Queda en su cuenta al instante." },
     { "id": "escena-04a", "tipo": "toma", "toma": "escena-04", "tramo": "antes", "titulo": "Cobrar con código CoDi", "bloque": "CoDi y pey",
       "narracion": "Cobro con un código QR de CoDi, que Fiado le pide a pey. Lo pago desde mi banco, con dinero de verdad: un centavo. Y sin tocar nada…" },

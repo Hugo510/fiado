@@ -74,12 +74,12 @@ try {
     {
       estilo: `
         body{background:${MARCA.blanco}}
-        main{display:flex;width:100%;height:100%;padding:56px 64px;gap:48px;align-items:center}
+        main{display:flex;width:100%;height:892px;padding:36px 64px 8px;gap:48px;align-items:center}
         .diagrama{flex:1;height:100%;display:flex;align-items:center;justify-content:center}
         .diagrama svg{width:100%;height:100%;max-width:none!important;font-weight:700}
         aside{width:430px;flex:none}
-        h1{font-size:64px;font-weight:900;color:${MARCA.paprika};margin-bottom:36px;letter-spacing:-.5px}
-        ul{list-style:none;display:flex;flex-direction:column;gap:22px}
+        h1{font-size:60px;font-weight:900;color:${MARCA.paprika};margin-bottom:28px;letter-spacing:-.5px}
+        ul{list-style:none;display:flex;flex-direction:column;gap:18px}
         li{display:flex;flex-direction:column;padding-left:22px;border-left:8px solid ${MARCA.paprika}}
         li strong{font-size:36px;font-weight:900;line-height:1.15}
         li span{font-size:25px;font-weight:700;color:#6f625a}
