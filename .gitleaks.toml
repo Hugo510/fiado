@@ -1,0 +1,48 @@
+# Configuración de gitleaks para Fiado.
+#
+# Se usan todas las reglas por omisión. Abajo solo se permiten los falsos
+# positivos ya revisados: valores ficticios que el repositorio muestra a
+# propósito. Cada permiso exige a la vez el archivo y el valor exactos, así
+# que un secreto distinto en esos mismos archivos sí se reporta. Los permisos
+# se agregan a la regla por omisión que marca cada valor.
+#
+# Correr en local:  gitleaks git .
+title = "Fiado"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "curl-auth-header"
+
+# Token de identidad del entorno local ("dev-employee") en los ejemplos de curl.
+# Solo existe en el servidor de desarrollo; no abre nada desplegado.
+[[rules.allowlists]]
+description = "Token de desarrollo de los ejemplos de curl"
+condition = "AND"
+paths = ['''^README\.md$''', '''^docs/desarrollo-local\.md$''']
+regexes = ['''^dev-employee$''']
+
+[[rules]]
+id = "generic-api-key"
+
+# Secreto de webhook ficticio de la plantilla de entorno local.
+[[rules.allowlists]]
+description = "Secreto de webhook ficticio de .env.example"
+condition = "AND"
+paths = ['''^\.env\.example$''']
+regexes = ['''^whsec_c2VjcmV0by1maWN0aWNpby1kZS1wcnVlYmFzLTAwMDE=$''']
+
+# Secreto de webhook ficticio de las pruebas del webhook.
+[[rules.allowlists]]
+description = "Secreto de webhook ficticio de las pruebas"
+condition = "AND"
+paths = ['''^services/tests/test_receive_pey_webhook\.py$''']
+regexes = ['''^whsec_b3Ryby1zZWNyZXRvLWZpY3RpY2lv$''']
+
+# Contraseña de ejemplo de las pruebas de cuentas de demostración.
+[[rules.allowlists]]
+description = "Contraseña de ejemplo de las pruebas de cuentas"
+condition = "AND"
+paths = ['''^services/tests/test_demo_accounts\.py$''']
+regexes = ['''^a1bcdefghijkl$''']

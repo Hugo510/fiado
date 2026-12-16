@@ -76,6 +76,8 @@ El dinero nunca pasa por Fiado: CoDi lo mueve del banco del cliente a la cuenta 
 - **Alarmas.** Cinco alarmas de CloudWatch avisan a un tema de SNS: errores y 5xx del webhook, errores del día de pago, mensajes en su cola de fallos y casos de «Por revisar» con más de un día. [`api-stack.ts`](../infra/lib/api-stack.ts), [`emf_telemetry.py`](../services/src/fiado/infrastructure/emf_telemetry.py).
 - **Recuperación.** La tabla tiene recuperación a un punto en el tiempo. [`data-stack.ts`](../infra/lib/data-stack.ts).
 - **CI sin credenciales.** El flujo de CI solo lee el repositorio; no despliega. [`ci.yml`](../.github/workflows/ci.yml).
+- **Búsqueda de secretos.** El CI corre gitleaks sobre todo el historial en cada PR. Solo se permiten los valores ficticios ya revisados, cada uno atado a su archivo. [`.gitleaks.toml`](../.gitleaks.toml).
+- **Auditoría.** Auditoría con gitleaks 8.24.2 sobre 146 commits (todo el historial de `main`) el 15 de diciembre de 2026: sin secretos reales.
 
 ## Limitaciones conocidas
 
