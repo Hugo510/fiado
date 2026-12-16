@@ -104,13 +104,13 @@ const ESCENAS = {
     await clientes(page);
     await toma(2, page, async () => {
       await moverA(page, 230, 300);
-      await espera(2600);
-      await desplazar(page, 520, { ms: 3600 });
-      await espera(1600);
-      await desplazar(page, 420, { ms: 3000 });
-      await espera(1600);
-      await desplazar(page, -940, { ms: 2600 });
-      await espera(800);
+      await espera(1900);
+      await desplazar(page, 520, { ms: 3000 });
+      await espera(1300);
+      await desplazar(page, 420, { ms: 2400 });
+      await espera(1300);
+      await desplazar(page, -940, { ms: 2000 });
+      await espera(600);
     });
   },
 
@@ -270,47 +270,50 @@ const ESCENAS = {
     await clientes(page);
     await toma(8, page, async (marcar) => {
       await moverA(page, 200, 300);
-      await espera(2400);
+      await espera(1600);
       const secciones = page.getByRole("navigation", { name: "Secciones" });
       const caja = await secciones.boundingBox();
       if (caja) await moverA(page, caja.x + caja.width / 2, caja.y + caja.height / 2);
       marcar("secciones");
-      await espera(2400);
+      await espera(1600);
       await tocar(page, fila(page, "Beto Saldana"), { despues: 1500 });
       await page.getByRole("heading", { name: "Beto Saldana", level: 2 }).waitFor();
       marcar("celular");
       await moverA(page, 200, 190);
-      await espera(3200);
+      await espera(2600);
     });
   },
 
-  // 9) Límite de crédito: «Pasa el límite». El límite se quita en «limpiar».
+  // 9) Límite de crédito: «Pasa el límite». El límite de $1.00 se pone antes de grabar y
+  // se quita al terminar: la toma es solo el intento de anotar de más.
   async 9() {
     const page = await sesion(CUENTA_DUENA);
     const cliente = await idDe(page, CLIENTE_LIMITE);
-    await page.goto(`/cliente/?id=${encodeURIComponent(cliente.id)}`);
-    await page.getByRole("heading", { name: CLIENTE_LIMITE, level: 2 }).waitFor();
-    await page.waitForLoadState("networkidle");
+    const abrir = async () => {
+      await page.goto(`/cliente/?id=${encodeURIComponent(cliente.id)}`);
+      await page.getByRole("heading", { name: CLIENTE_LIMITE, level: 2 }).waitFor();
+      await page.waitForLoadState("networkidle");
+    };
+    await abrir();
     const seccion = page.getByRole("region", { name: "Límite de crédito" });
-    const primero = CLIENTE_LIMITE.split(" ")[0];
     guardar(ARCHIVO_DATOS, "limitePuesto", true);
+    await seccion.getByRole("button", { name: /su límite$/ }).click();
+    const limite = page.getByRole("dialog", { name: /^Límite de crédito de / });
+    await limite.getByLabel("Límite, en pesos").fill("1");
+    await limite.getByRole("button", { name: "Guardar límite de $1.00" }).click();
+    await limite.waitFor({ state: "hidden", timeout: 20_000 });
+    await abrir();
     await toma(9, page, async (marcar) => {
-      await espera(700);
       await aLaVista(seccion);
-      await espera(700);
-      await tocar(page, seccion.getByRole("button", { name: /su límite$/ }), { despues: 1100 });
-      const limite = page.getByRole("dialog", { name: `Límite de crédito de ${primero}` });
-      await escribir(page, limite.getByLabel("Límite, en pesos"), "1");
-      await tocar(page, limite.getByRole("button", { name: "Guardar límite de $1.00" }), { despues: 300 });
-      await limite.waitFor({ state: "hidden", timeout: 20_000 });
-      await espera(1400);
-      await tocar(page, page.getByRole("button", { name: /^Anotar fiado/ }), { despues: 1100 });
+      const caja = await seccion.boundingBox();
+      if (caja) await moverA(page, caja.x + caja.width / 2, caja.y + caja.height / 2);
+      await espera(1300);
+      await tocar(page, page.getByRole("button", { name: /^Anotar fiado/ }), { antes: 250, despues: 800 });
       const hoja = page.getByRole("dialog", { name: "Anotar fiado" });
       await teclear(page, hoja, "2");
       await hoja.getByRole("status").filter({ hasText: "Pasa el límite" }).waitFor({ timeout: 10_000 });
       marcar("pasaElLimite");
-      await espera(3600);
-      await tocar(page, hoja.getByRole("button", { name: "Cerrar" }), { despues: 900 });
+      await espera(3200);
     });
     await quitarLimite(page);
   },
@@ -321,30 +324,30 @@ const ESCENAS = {
     await clientes(page);
     const secciones = page.getByRole("navigation", { name: "Secciones" });
     await toma(10, page, async (marcar) => {
-      await espera(600);
-      await tocar(page, secciones.getByRole("link", { name: /Corte/ }), { despues: 400 });
+      await espera(300);
+      await tocar(page, secciones.getByRole("link", { name: /Corte/ }), { antes: 250, despues: 400 });
       await page.getByRole("heading", { level: 1, name: "Corte", exact: true }).waitFor();
       marcar("corte");
-      await espera(1700);
-      await desplazar(page, 420, { ms: 2200 });
-      await espera(1100);
+      await espera(1300);
+      await desplazar(page, 380, { ms: 1700 });
+      await espera(700);
       await tocar(page, secciones.getByRole("link", { name: /En la calle/ }), { despues: 400 });
       await page.getByRole("heading", { level: 1, name: "Fiado en la calle", exact: true }).waitFor();
       marcar("enLaCalle");
-      await espera(1700);
-      await desplazar(page, 620, { ms: 2600 });
-      await espera(1100);
+      await espera(1300);
+      await desplazar(page, 560, { ms: 2000 });
+      await espera(700);
       await page.goto("/excepciones/");
       await page.getByRole("heading", { level: 1, name: "Por revisar", exact: true }).waitFor();
       marcar("porRevisar");
-      await espera(2800);
+      await espera(2000);
       await page.goto("/mostrador/");
       await page.getByRole("heading", { level: 1, name: "Modo mostrador", exact: true }).waitFor();
       marcar("mostrador");
-      await espera(1400);
+      await espera(900);
       const activar = page.getByRole("button", { name: "Activar la bocina" });
-      if ((await activar.count()) > 0) await tocar(page, activar.first(), { despues: 600 });
-      await espera(3200);
+      if ((await activar.count()) > 0) await tocar(page, activar.first(), { antes: 250, despues: 500 });
+      await espera(2400);
     });
   },
 };

@@ -30,6 +30,10 @@ const ANTES_DE_PAGADO = 0.8;
 const TEXTO_RECORTE = "Pago real desde la app del banco · se recortó la espera";
 /** «Recibiste un centavo», con los clips de la bocina (mismo orden que web/src/lib/voz.ts). */
 const CLIPS_BOCINA = ["recibiste", "n-1", "centavo"];
+const LARGO_BOCINA = (() => {
+  const manifiesto = JSON.parse(readFileSync(path.join(VOZ_BOCINA, "manifest.json"), "utf8"));
+  return CLIPS_BOCINA.reduce((suma, clip) => suma + duracion(path.join(VOZ_BOCINA, manifiesto.clips[clip].file)), 0);
+})();
 /** Grabación opcional del celular pagando: si existe, va en una ventana pequeña en la escena 4. */
 const CELULAR = path.join(SALIDA, "pago-celular.mp4");
 
@@ -134,11 +138,13 @@ function planear() {
   const plan = [];
   for (const escena of guion.escenas) {
     const audio = path.join(AUDIOS, `${escena.id}.mp3`);
-    const toma = path.join(TOMAS, `${escena.id}.mp4`);
-    const p = { ...escena, inicio: reloj0, subtitulos: [] };
+    const toma = path.join(TOMAS, `${escena.toma ?? escena.id}.mp4`);
+    // Después de «Pagado» primero habla la bocina; la narración espera a que termine.
+    const entrada = ENTRADA + (escena.tramo === "despues" ? LARGO_BOCINA + 0.35 : 0);
+    const p = { ...escena, inicio: reloj0, subtitulos: [], entrada };
     if (escena.tipo === "toma") {
       if (!existsSync(toma)) {
-        if (!BORRADOR) throw new Error(`Falta la toma ${escena.id}. Grábala con: node video/tomas.mjs ${Number(escena.id.slice(-2))}`);
+        if (!BORRADOR) throw new Error(`Falta la toma ${escena.toma ?? escena.id}. Grábala con: node video/tomas.mjs ${Number((escena.toma ?? escena.id).slice(-2))}`);
         continue;
       }
       p.toma = toma;
@@ -151,16 +157,16 @@ function planear() {
         const letras = existsSync(audio.replace(/\.mp3$/, ".json")) ? leer(audio.replace(/\.mp3$/, ".json")).letras : null;
         p.subtitulos = entradas(escena.narracion, letras, p.largoAudio).map((e) => ({
           ...e,
-          desde: e.desde + ENTRADA,
-          hasta: e.hasta + ENTRADA,
+          desde: e.desde + entrada,
+          hasta: e.hasta + entrada,
         }));
-        p.segundos = p.largoAudio + ENTRADA + SALIDA_VOZ;
+        p.segundos = Math.max(escena.segundos ?? 0, p.largoAudio + entrada + SALIDA_VOZ);
       } else if (BORRADOR) {
-        p.segundos = Math.max(5, escena.narracion.length / 15) + ENTRADA + SALIDA_VOZ;
-        p.subtitulos = entradas(escena.narracion, null, p.segundos - ENTRADA - SALIDA_VOZ).map((e) => ({
+        p.segundos = Math.max(2, escena.narracion.length / 15) + entrada + SALIDA_VOZ;
+        p.subtitulos = entradas(escena.narracion, null, p.segundos - entrada - SALIDA_VOZ).map((e) => ({
           ...e,
-          desde: e.desde + ENTRADA,
-          hasta: e.hasta + ENTRADA,
+          desde: e.desde + entrada,
+          hasta: e.hasta + entrada,
         }));
       } else {
         throw new Error(`Falta el audio de ${escena.id}. Genera la narración con: node video/voz.mjs narrar`);
@@ -185,26 +191,34 @@ function planear() {
   return plan;
 }
 
-/** Cómo se acomoda la toma en la duración de la escena. */
+/**
+ * Cómo se acomoda la toma en la duración de la escena: qué tramos de la toma
+ * entran, a qué velocidad y cuánto se congela o se recorta al final.
+ */
 function ajustarToma(p) {
-  const m = marcas[p.id] ?? {};
-  let largo = p.largoToma;
-  let corte = null;
-  if (m.codigo != null && m.pagado != null) {
-    // Escena del pago: se quita la espera entre el código y «Pagado».
-    corte = { hasta: m.codigo + TRAS_CODIGO, desde: Math.max(m.codigo + TRAS_CODIGO, m.pagado - ANTES_DE_PAGADO) };
-    largo = corte.hasta + (p.largoToma - corte.desde);
+  const m = marcas[p.toma ? path.basename(p.toma, ".mp4") : p.id] ?? {};
+  let tramos = [[0, p.largoToma]];
+  const ajuste = {};
+  if (p.tramo && (m.codigo == null || m.pagado == null)) throw new Error(`${p.id}: la toma no tiene las marcas del código y de «Pagado».`);
+  if (p.tramo === "antes") {
+    // Se quita la espera entre el código y «Pagado»; el tramo termina justo antes de «Pagado».
+    const hasta = m.codigo + TRAS_CODIGO;
+    tramos = [[0, hasta], [Math.max(hasta, m.pagado - ANTES_DE_PAGADO), m.pagado - 0.1]];
+    ajuste.avisoDesde = hasta;
+  } else if (p.tramo === "despues") {
+    tramos = [[m.pagado - 0.1, p.largoToma]];
+    ajuste.pagadoFuente = 0.1;
   }
+  const largo = tramos.reduce((suma, [desde, hasta]) => suma + (hasta - desde), 0);
   const velocidad = largo > p.segundos ? Math.min(ACELERA_MAX, largo / p.segundos) : 1;
   const visible = largo / velocidad;
-  const ajuste = { corte, velocidad, congela: Math.max(0, p.segundos - visible), recorta: Math.max(0, visible - p.segundos) };
-  if (corte) {
-    ajuste.corteEn = corte.hasta / velocidad;
-    ajuste.pagadoEn = (corte.hasta + (m.pagado - corte.desde)) / velocidad;
-    if (ajuste.pagadoEn > p.segundos - 1.5) {
-      console.warn(`Aviso: en ${p.id} «Pagado» cae en ${ajuste.pagadoEn.toFixed(1)} s y la escena dura ${p.segundos.toFixed(1)} s. Alarga su narración o acorta la toma.`);
-    }
+  Object.assign(ajuste, { tramos, velocidad, congela: Math.max(0, p.segundos - visible), recorta: Math.max(0, visible - p.segundos) });
+  if (ajuste.avisoDesde != null) ajuste.aviso = [Math.max(0, ajuste.avisoDesde / velocidad - 0.4), p.segundos];
+  if (ajuste.pagadoFuente != null) {
+    ajuste.pagadoEn = ajuste.pagadoFuente / velocidad;
+    ajuste.aviso = [0, 3.2];
   }
+  if (p.tramo && ajuste.recorta > 0.05) console.warn(`Aviso: a ${p.id} se le recortan ${ajuste.recorta.toFixed(1)} s del final.`);
   return ajuste;
 }
 
@@ -247,7 +261,7 @@ async function graficos(plan) {
     );
     for (const p of plan) {
       if (p.tipo === "toma") {
-        const numero = plan.filter((otra) => otra.tipo === "toma").indexOf(p) + 1;
+        const numero = plan.filter((otra) => otra.tipo === "toma" && otra.tramo !== "despues").indexOf(plan.find((otra) => otra.toma === p.toma)) + 1;
         await estudio.foto(
           `fondo-${p.id}`,
           `<aside><div class="logo">${LOGO_SVG}</div><p class="n">${String(numero).padStart(2, "0")}</p><h1>${sinHtml(p.titulo)}</h1></aside>`,
@@ -294,44 +308,40 @@ function renderEscena(p) {
     const fondo = imagen(g(`fondo-${p.id}`));
     entradasFf.push("-i", p.toma);
     const toma = entradasFf.filter((x) => x === "-i").length - 1;
-    const pasos = [];
-    if (p.corte) {
-      filtros.push(
-        `[${toma}:v]split[a0][b0]`,
-        `[a0]trim=end=${p.corte.hasta.toFixed(3)},setpts=PTS-STARTPTS[a1]`,
-        `[b0]trim=start=${p.corte.desde.toFixed(3)},setpts=PTS-STARTPTS[b1]`,
-        `[a1][b1]concat=n=2:v=1[unida]`,
-      );
-      pasos.push("[unida]");
-    } else {
-      pasos.push(`[${toma}:v]`);
+    let fuente = `[${toma}:v]`;
+    if (p.tramos.length > 1 || p.tramos[0][0] > 0) {
+      filtros.push(`[${toma}:v]split=${p.tramos.length}${p.tramos.map((_, i) => `[t${i}]`).join("")}`);
+      p.tramos.forEach(([desde, hasta], i) => {
+        filtros.push(`[t${i}]trim=start=${desde.toFixed(3)}:end=${hasta.toFixed(3)},setpts=PTS-STARTPTS[u${i}]`);
+      });
+      filtros.push(`${p.tramos.map((_, i) => `[u${i}]`).join("")}concat=n=${p.tramos.length}:v=1[unida]`);
+      fuente = "[unida]";
     }
     filtros.push(
-      `${pasos[0]}setpts=PTS/${p.velocidad.toFixed(5)},fps=${LIENZO.fps},scale=${PANTALLA.width}:${PANTALLA.height}:flags=lanczos,` +
+      `${fuente}setpts=PTS/${p.velocidad.toFixed(5)},fps=${LIENZO.fps},scale=${PANTALLA.width}:${PANTALLA.height}:flags=lanczos,` +
         `tpad=stop_mode=clone:stop_duration=${(p.congela + 1).toFixed(3)},trim=duration=${p.segundos.toFixed(3)},setpts=PTS-STARTPTS[toma]`,
       `[${fondo}:v][toma]overlay=${PANTALLA.x}:${PANTALLA.y}[conToma]`,
     );
     const marco = imagen(g("marco"));
     filtros.push(`[conToma][${marco}:v]overlay=0:0[v0]`);
     base = "v0";
-    if (p.corte) {
+    if (p.aviso) {
       const aviso = imagen(g("recorte"));
-      const desde = Math.max(0, p.corteEn - 0.4);
-      filtros.push(`[${base}][${aviso}:v]overlay=0:0:enable='between(t,${desde.toFixed(2)},${(p.pagadoEn + 3.2).toFixed(2)})'[v1]`);
+      filtros.push(`[${base}][${aviso}:v]overlay=0:0:enable='between(t,${p.aviso[0].toFixed(2)},${p.aviso[1].toFixed(2)})'[v1]`);
       base = "v1";
-      if (existsSync(CELULAR)) {
-        entradasFf.push("-i", CELULAR);
-        const celular = entradasFf.filter((x) => x === "-i").length - 1;
-        // La ventana del celular termina justo en «Pagado»: se ve el final del pago en el banco.
-        const largo = Math.min(duracion(CELULAR), 8);
-        const empieza = Math.max(0, p.pagadoEn - largo);
-        filtros.push(
-          `[${celular}:v]trim=start=${Math.max(0, duracion(CELULAR) - largo).toFixed(2)},setpts=PTS-STARTPTS+${empieza.toFixed(2)}/TB,scale=-2:420,` +
-            `pad=iw+12:ih+12:6:6:color=0x261c17[cel]`,
-          `[${base}][cel]overlay=${PANTALLA.x + PANTALLA.width + 70}:40:enable='between(t,${empieza.toFixed(2)},${(p.pagadoEn + 1.5).toFixed(2)})':eof_action=pass[v2]`,
-        );
-        base = "v2";
-      }
+    }
+    if (p.tramo === "antes" && existsSync(CELULAR)) {
+      entradasFf.push("-i", CELULAR);
+      const celular = entradasFf.filter((x) => x === "-i").length - 1;
+      // La ventana del celular termina con el tramo: se ve el final del pago en el banco.
+      const largo = Math.min(duracion(CELULAR), p.segundos - p.aviso[0]);
+      const empieza = p.segundos - largo;
+      filtros.push(
+        `[${celular}:v]trim=start=${Math.max(0, duracion(CELULAR) - largo).toFixed(2)},setpts=PTS-STARTPTS+${empieza.toFixed(2)}/TB,scale=-2:330,` +
+          `pad=iw+12:ih+12:6:6:color=0x261c17[cel]`,
+        `[${base}][cel]overlay=${PANTALLA.x + PANTALLA.width + 70}:40:enable='gte(t,${empieza.toFixed(2)})':eof_action=pass[v2]`,
+      );
+      base = "v2";
     }
   } else {
     const fondo = imagen(g(p.tipo === "imagen" ? p.id : p.tipo));
@@ -357,7 +367,7 @@ function audio(plan, total) {
   if (conVoz.length) {
     const cruda = path.join(TRABAJO, "narracion.wav");
     const filtros = conVoz.map(
-      (p, i) => `[${i + 1}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${Math.round((p.inicio + ENTRADA) * 1000)}:all=1[n${i}]`,
+      (p, i) => `[${i + 1}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${Math.round((p.inicio + p.entrada) * 1000)}:all=1[n${i}]`,
     );
     filtros.push(`[0:a]${conVoz.map((_, i) => `[n${i}]`).join("")}amix=inputs=${conVoz.length + 1}:normalize=0:duration=first[m]`);
     ffmpeg([...silencio, ...conVoz.flatMap((p) => ["-i", p.audio]), "-filter_complex", filtros.join(";"), "-map", "[m]", "-c:a", "pcm_s24le", cruda]);
@@ -413,7 +423,7 @@ function srt(plan) {
 function capitulos(plan, total) {
   const lista = [];
   for (const p of plan) {
-    if (p.tipo === "portada" || p.tipo === "cierre") continue;
+    if (p.tipo === "portada" || p.tipo === "cierre" || p.tramo === "despues") continue;
     lista.push({ inicio: lista.length ? p.inicio : 0, titulo: p.titulo });
   }
   for (let i = lista.length - 1; i >= 1; i -= 1) {
@@ -443,7 +453,7 @@ if (SOLO_CUADROS) {
   // Uno por escena clave: libreta, «Pagado», comprobante válido, Mi cuenta, mostrador y arquitectura.
   const claves = [
     ["escena-02", (p) => p.segundos * 0.35],
-    ["escena-04", (p) => (p.pagadoEn ?? p.segundos * 0.6) + 0.6],
+    ["escena-04b", (p) => (p.pagadoEn ?? 0) + 0.8],
     ["escena-05", (p) => p.segundos * 0.6],
     ["escena-07", (p) => p.segundos * 0.5],
     ["escena-10", (p) => p.segundos * 0.9],
@@ -469,7 +479,7 @@ if (SOLO_CUADROS) {
   writeFileSync(path.join(SALIDA, "fiado-video.srt"), srt(plan));
   writeFileSync(path.join(SALIDA, "capitulos.txt"), `${capitulos(plan, total)}\n`);
   writeFileSync(path.join(SALIDA, "tiempos-criterios.txt"), `${bloques(plan)}\n`);
-  console.log(plan.map((p) => `${reloj(p.inicio).padStart(5)}  ${p.id.padEnd(13)} ${p.segundos.toFixed(2).padStart(6)} s${p.toma ? `  toma ${p.largoToma.toFixed(1)} s ×${p.velocidad.toFixed(2)}${p.congela > 0.05 ? ` congela ${p.congela.toFixed(1)} s` : ""}${p.recorta > 0.05 ? ` recorta ${p.recorta.toFixed(1)} s` : ""}` : ""}`).join("\n"));
+  console.log(plan.map((p) => `${reloj(p.inicio).padStart(5)}  ${p.id.padEnd(13)} ${p.segundos.toFixed(2).padStart(6)} s${p.toma ? `  toma ${p.tramos.reduce((x, [a, b]) => x + b - a, 0).toFixed(1)} s ×${p.velocidad.toFixed(2)}${p.congela > 0.05 ? ` congela ${p.congela.toFixed(1)} s` : ""}${p.recorta > 0.05 ? ` recorta ${p.recorta.toFixed(1)} s` : ""}` : ""}`).join("\n"));
   const pago = plan.find((p) => p.pagadoEn != null);
   if (pago) console.log(`«Pagado» y bocina en ${(pago.inicio + pago.pagadoEn).toFixed(2)} s del video.`);
   console.log(`Duración final: ${duracion(final).toFixed(2)} s (${reloj(duracion(final))}) → ${final}`);
