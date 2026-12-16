@@ -31,6 +31,20 @@ jobs:
       FIADO_REQUIRE_DYNAMODB: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          # gitleaks revisa todo el historial, no solo el último commit.
+          fetch-depth: 0
+      # Versión fija y suma verificada; los permisos están en .gitleaks.toml.
+      - name: Secretos (gitleaks)
+        working-directory: .
+        env:
+          GITLEAKS_VERSION: "8.24.2"
+          GITLEAKS_SHA256: fa0500f6b7e41d28791ebc680f5dd9899cd42b58629218a5f041efa899151a8e
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact .
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"

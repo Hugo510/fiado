@@ -1,0 +1,17 @@
+# Fin de línea: git decide qué es texto y lo guarda con LF en el repositorio.
+* text=auto
+
+# Scripts de Windows con CRLF y de shell con LF, en cualquier sistema.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.sh  text eol=lf
+
+# Binarios: sin conversión de fin de línea ni diff de texto.
+*.mp3   binary
+*.png   binary
+*.jpg   binary
+*.mp4   binary
+*.woff2 binary
+
+# Archivos generados: GitHub los colapsa en los diffs y no los cuenta en las estadísticas.
+package-lock.json linguist-generated=true

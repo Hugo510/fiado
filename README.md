@@ -8,7 +8,7 @@
 
 [Sitio](https://d13kt09jtd9l2z.cloudfront.net) · [Video](https://youtu.be/bOYhRVMbCbs) · [Guía del jurado](#para-el-jurado)
 
-Proyecto del equipo AMIR para el Hackatón México 2026.
+Proyecto del equipo AMIR para el Hackatón México 2026. El estado entregado al hackatón es la versión [v1.0.0](https://github.com/Hugo510/fiado/releases/tag/v1.0.0); los cambios están en [CHANGELOG.md](CHANGELOG.md).
 
 <p align="center">
   <img src="docs/capturas/readme/libreta.png" alt="Libreta de la tienda con lo que está por cobrar" width="24%">
@@ -150,6 +150,7 @@ Conteo del 15 de diciembre de 2026, con `pytest --collect-only`, `node --test` y
 | Punta a punta en navegador (Playwright) | 52 | [e2e/tests/](e2e/tests/) |
 
 - **CI:** cada PR corre lint, formato, todas las pruebas, la compilación estática y `cdk synth` de las dos variantes ([ci.yml](.github/workflows/ci.yml)). No despliega ni usa credenciales.
+- **Secretos:** el CI revisa todo el historial con gitleaks ([.gitleaks.toml](.gitleaks.toml)).
 - **Accesibilidad:** revisión automática con axe-core (reglas WCAG 2.1 A y AA) en [accesibilidad.spec.ts](e2e/tests/accesibilidad.spec.ts).
 - **Producción:** la prueba de humo de arriba, con pagos reales de un centavo.
 
@@ -204,7 +205,10 @@ Servicios y piezas de terceros que usa Fiado:
 - Commits con [Conventional Commits](https://www.conventionalcommits.org/).
 - Los montos se manejan en centavos, como enteros.
 - Solo datos ficticios en el código, las pruebas y los commits. Nunca llaves ni secretos.
+- Cómo trabajar en el repositorio: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Derechos
 
-© 2026 equipo AMIR. Todos los derechos reservados.
+Copyright (c) 2026 Víctor Hugo Pérez Trujillo. Todos los derechos reservados.
+
+El código se publica para su revisión en el Hackatón México 2026. No se concede permiso de uso, copia, modificación ni distribución sin autorización por escrito. El texto completo está en [LICENSE](LICENSE).
