@@ -1,6 +1,6 @@
 {
   "nota": "Guion del video de entrega. «narracion» es lo que dice la voz; «titulo» va junto al teléfono. La portada no lleva voz. «bloque» es el criterio del jurado que empieza en esa escena. La escena 4 va en dos tramos de la misma toma: antes de «Pagado» y después, para que la voz calle mientras habla la bocina.",
-  "voz": { "id": "", "nombre": "" },
+  "voz": { "id": "Wie9IQJjZYrtryZrCVtA", "nombre": "Andrea - Calm (biblioteca de ElevenLabs)" },
   "escenas": [
     { "id": "portada", "tipo": "portada", "segundos": 2, "titulo": "Fiado", "narracion": "" },
     { "id": "escena-01", "tipo": "toma", "titulo": "Del cuaderno al celular",

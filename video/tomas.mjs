@@ -121,12 +121,13 @@ const ESCENAS = {
     if (cliente.balanceCents !== 0) {
       throw new Error(`${CLIENTE_PAGO} ya debe algo: la escena 3 espera que esté al corriente.`);
     }
+    // La toma empieza ya en la cuenta del cliente: la narración de esta escena es corta.
+    await page.goto(`/cliente/?id=${encodeURIComponent(cliente.id)}`);
+    await page.getByRole("heading", { name: CLIENTE_PAGO, level: 2 }).waitFor();
+    await page.waitForLoadState("networkidle");
     await toma(3, page, async () => {
-      await espera(900);
-      await tocar(page, fila(page, CLIENTE_PAGO), { despues: 1500 });
-      await page.getByRole("heading", { name: CLIENTE_PAGO, level: 2 }).waitFor();
       await espera(700);
-      await tocar(page, page.getByRole("button", { name: /^Anotar fiado/ }), { despues: 1100 });
+      await tocar(page, page.getByRole("button", { name: /^Anotar fiado/ }), { antes: 250, despues: 900 });
       const hoja = page.getByRole("dialog", { name: "Anotar fiado" });
       await teclear(page, hoja, "0.01");
       await espera(500);
@@ -307,8 +308,8 @@ const ESCENAS = {
       await aLaVista(seccion);
       const caja = await seccion.boundingBox();
       if (caja) await moverA(page, caja.x + caja.width / 2, caja.y + caja.height / 2);
-      await espera(1300);
-      await tocar(page, page.getByRole("button", { name: /^Anotar fiado/ }), { antes: 250, despues: 800 });
+      await espera(700);
+      await tocar(page, page.getByRole("button", { name: /^Anotar fiado/ }), { antes: 200, despues: 600 });
       const hoja = page.getByRole("dialog", { name: "Anotar fiado" });
       await teclear(page, hoja, "2");
       await hoja.getByRole("status").filter({ hasText: "Pasa el límite" }).waitFor({ timeout: 10_000 });
