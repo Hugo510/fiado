@@ -396,11 +396,11 @@ function audio(plan, total) {
     const partes = CLIPS_BOCINA.map((_, i) => `[${primero + i}:a]aresample=48000,aformat=channel_layouts=stereo[c${i}]`);
     filtros.push(
       ...partes,
-      `${CLIPS_BOCINA.map((_, i) => `[c${i}]`).join("")}concat=n=${CLIPS_BOCINA.length}:v=0:a=1,adelay=${Math.round((pago.inicio + pago.pagadoEn) * 1000)}:all=1[bocina]`,
+      `${CLIPS_BOCINA.map((_, i) => `[c${i}]`).join("")}concat=n=${CLIPS_BOCINA.length}:v=0:a=1,volume=3dB,adelay=${Math.round((pago.inicio + pago.pagadoEn) * 1000)}:all=1[bocina]`,
     );
     pistas.push("[bocina]");
   }
-  filtros.push(`${pistas.join("")}amix=inputs=${pistas.length}:normalize=0:duration=first,alimiter=limit=0.89[a]`);
+  filtros.push(`${pistas.join("")}amix=inputs=${pistas.length}:normalize=0:duration=first,alimiter=limit=0.89:level=disabled[a]`);
   ffmpeg([...entradasFf, "-filter_complex", filtros.join(";"), "-map", "[a]", "-t", total.toFixed(3), "-c:a", "aac", "-b:a", "192k", "-ar", "48000", salida]);
   return salida;
 }
