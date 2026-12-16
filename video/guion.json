@@ -1,0 +1,19 @@
+{
+  "nota": "Guion del video de entrega. «narracion» es lo que dice la voz; «titulo» va junto al teléfono. La portada y el cierre no llevan voz. «bloque» es el criterio del jurado que empieza en esa escena.",
+  "voz": { "id": "", "nombre": "" },
+  "escenas": [
+    { "id": "portada", "tipo": "portada", "segundos": 2, "titulo": "Fiado", "narracion": "" },
+    { "id": "escena-01", "tipo": "toma", "titulo": "La libreta de fiado, con cobro CoDi", "narracion": "" },
+    { "id": "escena-02", "tipo": "toma", "titulo": "La libreta de El Girasol", "narracion": "" },
+    { "id": "escena-03", "tipo": "toma", "titulo": "Anotar un fiado, con centavos", "narracion": "" },
+    { "id": "escena-04", "tipo": "toma", "titulo": "Cobrar con código CoDi", "narracion": "" },
+    { "id": "escena-05", "tipo": "toma", "titulo": "Comprobante que se puede verificar", "narracion": "" },
+    { "id": "escena-06", "tipo": "toma", "titulo": "Día de pago: hoy cobran", "narracion": "" },
+    { "id": "escena-07", "tipo": "toma", "titulo": "Mi cuenta: el lado del cliente", "narracion": "" },
+    { "id": "escena-08", "tipo": "toma", "titulo": "El empleado ve solo lo suyo", "narracion": "" },
+    { "id": "escena-09", "tipo": "toma", "titulo": "Límite de crédito", "narracion": "" },
+    { "id": "escena-10", "tipo": "toma", "titulo": "Corte, En la calle y mostrador", "narracion": "" },
+    { "id": "arquitectura", "tipo": "imagen", "titulo": "Arquitectura", "narracion": "" },
+    { "id": "cierre", "tipo": "cierre", "segundos": 4, "titulo": "Fiado", "narracion": "" }
+  ]
+}

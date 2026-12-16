@@ -23,3 +23,5 @@ web/.next-demo/
 # Muestras de voces de ElevenLabs para elegir una (npm run voz)
 web/voz-muestras/
 !.env.example
+# Video de entrega: audios, tomas y render (video/)
+video/salida/
