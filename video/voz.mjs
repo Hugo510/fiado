@@ -9,7 +9,7 @@
 // La voz del narrador tiene que ser distinta a la de la bocina (web/public/voz/fiado).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { AUDIOS, VIDEO, VOZ_BOCINA } from "./lib/rutas.mjs";
+import { AUDIOS, REPO, VIDEO, VOZ_BOCINA } from "./lib/rutas.mjs";
 
 const API = "https://api.elevenlabs.io";
 const MODELO = process.env.ELEVENLABS_MODEL_ID || "eleven_multilingual_v2";
@@ -19,10 +19,18 @@ const MUESTRA =
   "Fiado es la libreta de la tienda, con cobro CoDi. La dueña anota lo que fía, cobra con un código y el pago se anota solo. El cliente ve su cuenta desde su celular.";
 const GUION = path.join(VIDEO, "guion.json");
 
+/**
+ * La llave sale de ELEVENLABS_API_KEY en la terminal o, si no está, de un archivo
+ * fuera del repositorio (junto al de las cuentas). Nunca se imprime.
+ */
 function llave() {
-  const valor = process.env.ELEVENLABS_API_KEY;
-  if (!valor) throw new Error("Falta ELEVENLABS_API_KEY en esta terminal.");
-  return valor;
+  if (process.env.ELEVENLABS_API_KEY) return process.env.ELEVENLABS_API_KEY;
+  const archivo = process.env.FIADO_ELEVENLABS ?? path.resolve(REPO, "..", "fiado-secretos", "elevenlabs.env");
+  if (existsSync(archivo)) {
+    const match = /^\s*ELEVENLABS_API_KEY\s*=\s*"?([^"\s]+)"?\s*$/m.exec(readFileSync(archivo, "utf8").replace(/^\uFEFF/, ""));
+    if (match) return match[1];
+  }
+  throw new Error("Falta ELEVENLABS_API_KEY en esta terminal (o en el archivo fuera del repositorio).");
 }
 
 async function llamar(ruta, init = {}) {
@@ -136,6 +144,23 @@ if (orden === "plan") {
     console.log(`${voz.voice_id}  [${p}]  ${describir(voz)}${voz.voice_id === bocina ? "   ← es la voz de la bocina: no se usa" : ""}`);
   }
   console.log(`${voces.length} voces en español en la cuenta.`);
+} else if (orden === "biblioteca") {
+  // Voces mexicanas de la biblioteca pública de ElevenLabs (consultar no gasta créditos).
+  const consulta = new URLSearchParams({ language: "es", accent: "mexican", page_size: "40", ...(resto[0] ? { search: resto[0] } : {}) });
+  const cuerpo = await (await llamar(`/v1/shared-voices?${consulta}`)).json();
+  for (const voz of cuerpo.voices ?? []) {
+    console.log(
+      [voz.voice_id, voz.public_owner_id, voz.name, voz.gender, voz.age, voz.accent, voz.use_case, voz.descriptive, voz.category,
+        `usos ${voz.cloned_by_count ?? "?"}`, voz.free_users_allowed ? "libre" : "de paga"].join(" · "),
+    );
+  }
+} else if (orden === "agregar") {
+  // Agrega una voz de la biblioteca a la cuenta: node video/voz.mjs agregar <public_owner_id> <voice_id> <nombre>
+  const [dueno, id, ...nombre] = resto;
+  const respuesta = await llamar(`/v1/voices/add/${encodeURIComponent(dueno)}/${encodeURIComponent(id)}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ new_name: nombre.join(" ") }),
+  });
+  console.log(JSON.stringify(await respuesta.json()));
 } else if (orden === "muestras") {
   const bocina = vozDeLaBocina();
   if (resto.length === 0) throw new Error("Di qué voces: node video/voz.mjs muestras <id> <id>");
