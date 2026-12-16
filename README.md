@@ -54,11 +54,11 @@ Capturas de la prueba de humo en producción del 15 de diciembre de 2026, con da
 
 | Criterio (peso) | Segundo del video | Qué se ve | Código |
 | --- | --- | --- | --- |
-| Uso de CoDi y API de pey (30 %) | 0:38 | QR, solicitud al celular y link de pago; la pantalla dice «Pagado» sola al llegar el webhook | [pey_client.py](services/src/fiado/infrastructure/pey_client.py), [receive_pey_webhook.py](services/src/fiado/application/receive_pey_webhook.py), [charges.py](services/src/fiado/application/charges.py) |
-| Impacto (25 %) | 0:14 | La libreta de fiado de la tienda, el cliente que paga desde «Mi cuenta», día de pago y límite de crédito | [customers.py](services/src/fiado/application/customers.py), [public_account.py](services/src/fiado/application/public_account.py), [paydays.py](services/src/fiado/application/paydays.py) |
+| Uso de CoDi y API de pey (30 %) | 0:36 | QR, solicitud al celular y link de pago; la pantalla dice «Pagado» sola al llegar el webhook | [pey_client.py](services/src/fiado/infrastructure/pey_client.py), [receive_pey_webhook.py](services/src/fiado/application/receive_pey_webhook.py), [charges.py](services/src/fiado/application/charges.py) |
+| Impacto (25 %) | 0:11 | La libreta de fiado de la tienda, el cliente que paga desde «Mi cuenta», día de pago y límite de crédito | [customers.py](services/src/fiado/application/customers.py), [public_account.py](services/src/fiado/application/public_account.py), [paydays.py](services/src/fiado/application/paydays.py) |
 | Ejecución técnica (15 %) | 2:05 | Pago aplicado una vez, bandeja «Por revisar» para lo que no cuadra, pruebas y CI | [settlement.py](services/src/fiado/domain/settlement.py), [test_settlement.py](services/tests/test_settlement.py), [infra/lib/](infra/lib/), [ci.yml](.github/workflows/ci.yml) |
-| Experiencia y diseño (15 %) | 0:26 | Móvil primero, PWA, modo oscuro, captura de montos con centavos y Voz de Fiado en el mostrador | [web/src/features/](web/src/features/), [vozFiado.ts](web/src/features/mostrador/vozFiado.ts), [tokens.css](web/src/app/tokens.css) |
-| Originalidad (15 %) | 0:58 | Fiado de dos lados: comprobante verificable sin sesión, notas en duda y mostrador que habla | [receipts.py](services/src/fiado/application/receipts.py), [disputes.py](services/src/fiado/application/disputes.py), [fiado-de-dos-lados.md](docs/fiado-de-dos-lados.md) |
+| Experiencia y diseño (15 %) | 1:23 | Móvil primero, PWA, modo oscuro, captura de montos con centavos y Voz de Fiado en el mostrador | [web/src/features/](web/src/features/), [vozFiado.ts](web/src/features/mostrador/vozFiado.ts), [tokens.css](web/src/app/tokens.css) |
+| Originalidad (15 %) | 1:43 | Fiado de dos lados: comprobante verificable sin sesión, notas en duda y mostrador que habla | [receipts.py](services/src/fiado/application/receipts.py), [disputes.py](services/src/fiado/application/disputes.py), [fiado-de-dos-lados.md](docs/fiado-de-dos-lados.md) |
 
 ### Prueba de humo en producción (15 de diciembre de 2026)
 

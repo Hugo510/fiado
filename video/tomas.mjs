@@ -353,6 +353,76 @@ const ESCENAS = {
   },
 };
 
+const CLIENTE_FORMAS = "Lupita Ficticia";
+
+// 11) Las otras dos formas de cobrar: solicitud al celular (solo la confirmación del número;
+// no se manda) y link de pago. 12) «Se pagó por fuera» cierra esa misma nota de $0.01.
+Object.assign(ESCENAS, {
+  async 11() {
+    const page = await sesion(CUENTA_DUENA);
+    const cliente = await idDe(page, CLIENTE_FORMAS);
+    if (cliente.examplePhone) throw new Error(`${CLIENTE_FORMAS} es de ejemplo: no muestra la confirmación del número.`);
+    const abrir = async () => {
+      await page.goto(`/cliente/?id=${encodeURIComponent(cliente.id)}`);
+      await page.getByRole("heading", { name: CLIENTE_FORMAS, level: 2 }).waitFor();
+      await page.waitForLoadState("networkidle");
+    };
+    await abrir();
+    if (cliente.availableCents === 0) {
+      await page.getByRole("button", { name: /^Anotar fiado/ }).click();
+      const hoja = page.getByRole("dialog", { name: "Anotar fiado" });
+      const teclado = hoja.getByRole("group", { name: "Teclado de montos" });
+      for (const tecla of ["0", "Escribir centavos", "0", "1"]) await teclado.getByRole("button", { name: tecla, exact: true }).click();
+      await hoja.getByRole("button", { name: "Pan", exact: true }).click();
+      await hoja.getByRole("button", { name: /^Anotar \$0\.01/ }).click();
+      await hoja.waitFor({ state: "hidden", timeout: 20_000 });
+      await abrir();
+    }
+    await toma(11, page, async (marcar) => {
+      await espera(500);
+      await tocar(page, page.getByRole("button", { name: "Cobrar todo: $0.01" }), { antes: 250, despues: 900 });
+      const hoja = page.getByRole("dialog", { name: /^Cobrar a / });
+      await tocar(page, hoja.getByRole("button", { name: "Mandar el cobro a su celular" }), { antes: 250, despues: 500 });
+      await hoja.getByRole("button", { name: "Sí, mandar el cobro" }).waitFor();
+      marcar("confirmacion");
+      await espera(3000);
+      // No se manda: se regresa y se crea el link de pago.
+      await tocar(page, hoja.getByRole("button", { name: "No, regresar" }), { antes: 250, despues: 800 });
+      await tocar(page, hoja.getByRole("button", { name: "Crear un link de pago" }), { antes: 250, despues: 300 });
+      await page.waitForURL(/\/cobro\/\?id=/, { timeout: 30_000 });
+      await page.waitForLoadState("networkidle");
+      marcar("link");
+      await espera(4000);
+    });
+    // El link no se paga: se cancela el cobro para dejar libre la nota.
+    page.once("dialog", (dialogo) => dialogo.accept());
+    await page.getByRole("button", { name: "Cancelar este cobro" }).click();
+    await espera(1500);
+    const confirmar = page.getByRole("button", { name: /^Sí, cancelar/ });
+    if ((await confirmar.count()) > 0) await confirmar.click();
+    await espera(2500);
+  },
+
+  async 12() {
+    const page = await sesion(CUENTA_DUENA);
+    const cliente = await idDe(page, CLIENTE_FORMAS);
+    await page.goto(`/cliente/?id=${encodeURIComponent(cliente.id)}`);
+    await page.getByRole("heading", { name: CLIENTE_FORMAS, level: 2 }).waitFor();
+    await page.waitForLoadState("networkidle");
+    await toma(12, page, async (marcar) => {
+      await espera(600);
+      await tocar(page, page.getByRole("button", { name: "Se pagó por fuera la nota Pan" }), { antes: 250, despues: 900 });
+      const hoja = page.getByRole("dialog", { name: "¿Se pagó por fuera?" });
+      marcar("pregunta");
+      await espera(2200);
+      await tocar(page, hoja.getByRole("button", { name: /^Cerrar la nota/ }), { antes: 250, despues: 400 });
+      await hoja.waitFor({ state: "hidden", timeout: 20_000 });
+      marcar("cerrada");
+      await espera(2600);
+    });
+  },
+});
+
 /** Deja al cliente de la escena 9 sin límite. Se puede correr las veces que haga falta. */
 async function quitarLimite(page) {
   const cliente = await idDe(page, CLIENTE_LIMITE);

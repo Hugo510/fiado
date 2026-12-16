@@ -1,0 +1,62 @@
+{
+  "nota": "Guion de la versión 2, armado por la rúbrica del hackatón. Cada bloque es un audio; «planos» dice qué se ve y desde qué frase. «desde» y «hasta» son segundos de la toma o una marca de tomas/marcas.json con un ajuste (pagado-0.1).",
+  "voz": { "id": "ZtbLGDpImZRjujtsiX9m", "nombre": "Esteban - Impact & Persuasion (biblioteca de ElevenLabs)" },
+  "modelo": "eleven_v4",
+  "bloques": [
+    { "id": "gancho", "capitulo": "El problema: el cuaderno y la captura",
+      "narracion": "En la tiendita se fía de palabra y se apunta en un cuaderno. Y cuando alguien paga, la prueba es una captura. Fiado lo pasa al celular, y cobra cada peso con CoDi.",
+      "planos": [
+        { "imagen": "gancho" },
+        { "frase": "Fiado lo pasa", "toma": "escena-01", "desde": 0, "hasta": 7 }
+      ] },
+    { "id": "impacto", "criterio": "Impacto", "peso": "25 %", "capitulo": "Impacto: dueña, empleado y cliente",
+      "narracion": "Esta es la Tienda El Girasol. La dueña ve toda su libreta: quién debe, cuánto y a quién le toca pagar hoy. El empleado anota y cobra, pero no ve el corte, y del celular del cliente solo ve cuatro dígitos. Y el cliente ve su propia cuenta, sin instalar nada. Tres personas y una sola libreta: la tienda y el cliente ven lo mismo.",
+      "planos": [
+        { "toma": "escena-02", "rol": "Dueña", "zoom": { "x": 195, "y": 150, "z": 1.25, "en": 1.0, "dura": 3.0 } },
+        { "frase": "El empleado anota", "toma": "escena-08", "rol": "Empleado", "zoom": { "x": 150, "y": 150, "z": 1.5, "marca": "celular", "dura": 3.0 } },
+        { "frase": "Y el cliente ve", "toma": "escena-07", "desde": 0, "hasta": 6.5, "rol": "Cliente", "zoom": { "x": 195, "y": 200, "z": 1.25, "en": 0.8, "dura": 3.0 } }
+      ] },
+    { "id": "codi-a", "criterio": "Uso de CoDi y API de pey", "peso": "30 %", "capitulo": "CoDi y pey: tres formas de cobrar",
+      "narracion": "Así se cobra con pey. Anoto un centavo. Fiado le pide a pey un código QR de CoDi. Lo pago desde mi banco, con dinero de verdad. Y sin tocar nada…",
+      "planos": [
+        { "toma": "escena-03", "desde": 1.5, "hasta": 15.5, "rol": "Dueña" },
+        { "frase": "Fiado le pide", "toma": "escena-04", "desde": 0, "hasta": "codigo+1.2", "rol": "Dueña", "nota": "POST /codi/qr" },
+        { "frase": "Lo pago desde", "toma": "escena-04", "desde": "codigo+1.2", "hasta": "codigo+3", "rol": "Dueña", "nota": "POST /codi/qr", "zoom": { "x": 195, "y": 290, "z": 1.3, "en": 0.3, "dura": 20 } }
+      ] },
+    { "id": "codi-b", "bocina": true,
+      "narracion": "pey avisó con un webhook firmado y la nota quedó saldada. El dinero llegó directo a la cuenta de la tienda: nunca pasa por Fiado. Si el aviso no llega, Fiado le pregunta a pey por la transacción. Segunda forma: la solicitud llega al banco del cliente, y antes se confirma su número. A los clientes de ejemplo no les llega nada. Tercera: una liga de pago, lista para WhatsApp. Y cada pago deja un comprobante que cualquiera puede verificar. Una captura ya no engaña a nadie.",
+      "planos": [
+        { "toma": "escena-04", "desde": "pagado-0.1", "hasta": "comprobante-0.5", "rol": "Dueña", "recorte": true, "nota": "Webhook firmado · Standard Webhooks", "zoom": { "x": 195, "y": 120, "z": 1.35, "en": 0.2, "dura": 3.2 } },
+        { "frase": "Si el aviso no llega", "toma": "escena-04", "desde": "comprobante-0.5", "hasta": "fin", "rol": "Dueña", "nota": "GET /transaction · si el aviso no llega" },
+        { "frase": "Segunda forma", "toma": "escena-11", "desde": 0.3, "hasta": "link-2.2", "rol": "Dueña", "nota": "POST /codi/pn", "zoom": { "x": 195, "y": 70, "z": 1.3, "marca": "confirmacion", "dura": 2.6 } },
+        { "frase": "A los clientes de ejemplo", "toma": "escena-06", "desde": "aviso-2.6", "hasta": "aviso+3.5", "rol": "Dueña" },
+        { "frase": "Tercera", "toma": "escena-11", "desde": "link-1", "hasta": "fin", "rol": "Dueña", "nota": "POST /payment-link/create" },
+        { "frase": "Y cada pago deja", "toma": "escena-05", "rol": "Cualquiera, sin sesión", "zoom": { "x": 195, "y": 90, "z": 1.3, "marca": "valido", "dura": 3.0 } }
+      ] },
+    { "id": "experiencia", "criterio": "Experiencia y diseño", "peso": "15 %", "capitulo": "Experiencia y diseño",
+      "narracion": "Todo está pensado para el mostrador y para el celular: funciona en cualquier teléfono, sin instalar nada. Un teclado grande, con centavos, para anotar en segundos. Mi cuenta, donde el cliente paga y elige su día de pago. Y el modo mostrador, donde la Voz de Fiado anuncia cada pago.",
+      "planos": [
+        { "toma": "escena-01", "desde": 7, "hasta": "fin" },
+        { "frase": "Un teclado grande", "toma": "escena-03", "desde": 2.5, "hasta": 9.5, "rol": "Dueña", "zoom": { "x": 195, "y": 620, "z": 1.3, "en": 0.2, "dura": 20 } },
+        { "frase": "Mi cuenta, donde", "toma": "escena-07", "desde": 1, "hasta": "motivos-1.5", "rol": "Cliente" },
+        { "frase": "Y el modo mostrador", "toma": "escena-10", "desde": "mostrador", "hasta": "fin", "rol": "Dueña" }
+      ] },
+    { "id": "originalidad", "criterio": "Originalidad", "peso": "15 %", "capitulo": "Originalidad: los dos lados de la confianza",
+      "narracion": "La confianza va de los dos lados. Si el cliente no reconoce una nota, la marca en duda y la tienda la revisa. Lo que se pagó por fuera queda aparte de CoDi. Lo que no cuadra cae en Por revisar. Y con un límite de crédito, nadie fía de más. La aplicación no decide quién tiene razón: deja todo a la vista.",
+      "planos": [
+        { "toma": "escena-07", "desde": "motivos-3", "hasta": "diaDePago", "rol": "Cliente" },
+        { "frase": "Lo que se pagó por fuera", "toma": "escena-12", "desde": 1.5, "hasta": "fin", "rol": "Dueña" },
+        { "frase": "Lo que no cuadra", "toma": "escena-10", "desde": "porRevisar", "hasta": "mostrador", "rol": "Dueña" },
+        { "frase": "Y con un límite", "toma": "escena-09", "desde": 3.5, "hasta": "fin", "rol": "Dueña", "zoom": { "x": 195, "y": 190, "z": 1.3, "marca": "pasaElLimite", "dura": 20 } }
+      ] },
+    { "id": "tecnica", "criterio": "Ejecución técnica", "peso": "15 %", "capitulo": "Ejecución técnica: AWS, pruebas y seguridad",
+      "narracion": "Por dentro, corre en AWS con infraestructura como código: cuatro stacks de CDK, Lambdas en Python, DynamoDB y Cognito, con alarmas que avisan si algo falla. Cada pago se aplica una sola vez, aunque el aviso llegue repetido. Ocho de ocho pruebas de humo pasan en producción. Seguridad: firmas, roles y secretos cifrados.",
+      "planos": [
+        { "imagen": "arquitectura" },
+        { "frase": "Ocho de ocho", "imagen": "pruebas" }
+      ] },
+    { "id": "cierre", "capitulo": "Cierre",
+      "narracion": "Fiado no presta dinero: cobra lo que la tienda ya fía. Con CoDi, y sin comisiones. Pruébalo con un centavo.",
+      "planos": [ { "imagen": "cierre" } ] }
+  ]
+}

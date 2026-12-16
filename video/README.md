@@ -13,6 +13,16 @@ viven aquí; los audios, las tomas y el render van a `video/salida/`, que git ig
 | Cuadros | `node video/montaje.mjs cuadros` | Seis cuadros de muestra antes del render. |
 | Montaje | `node video/montaje.mjs` | `fiado-video.mp4`, `fiado-video.srt`, `capitulos.txt` y `tiempos-criterios.txt`. |
 
+## Versión 2, por rúbrica
+
+La versión entregada es la 2: un bloque por criterio del jurado, con la narración por bloque.
+
+| Paso | Comando | Qué hace |
+| --- | --- | --- |
+| Tomas extra | `node video/tomas.mjs 11 12` | Confirmación del número (no se manda), link de pago (se cancela) y «Se pagó por fuera». |
+| Audio | `node video/voz2.mjs narrar`, `efectos`, `musica` | Narración por bloque de `guion-v2.json`, efectos y música instrumental. |
+| Montaje | `node video/montaje2.mjs` | `fiado-video-v2.mp4`, su `.srt`, capítulos, segundos por criterio y ocho cuadros de muestra. Sin `audios/v2/musica.mp3`, sale sin música. |
+
 Antes de la primera vez: `npm --prefix video install` (Mermaid) y `npm --prefix e2e install` (Playwright).
 
 ## Reglas
