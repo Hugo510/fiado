@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Hugo510/fiado/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Hugo510/fiado/actions/workflows/ci.yml)
 
-[Sitio](https://d13kt09jtd9l2z.cloudfront.net) · [Video](<ENLACE_VIDEO>) · [Guía del jurado](#para-el-jurado)
+[Sitio](https://d13kt09jtd9l2z.cloudfront.net) · [Video](https://youtu.be/bOYhRVMbCbs) · [Guía del jurado](#para-el-jurado)
 
 Proyecto del equipo AMIR para el Hackatón México 2026.
 
