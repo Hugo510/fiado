@@ -15,7 +15,7 @@ const API = "https://api.elevenlabs.io";
 const MODELO = process.env.ELEVENLABS_MODEL_ID || "eleven_multilingual_v2";
 const FORMATO = process.env.ELEVENLABS_OUTPUT_FORMAT || "mp3_44100_128";
 const AJUSTES = { stability: 0.55, similarity_boost: 0.75, style: 0, use_speaker_boost: true };
-const MUESTRA =
+const MUESTRA = process.env.VOZ_MUESTRA ||
   "Fiado es la libreta de la tienda, con cobro CoDi. La dueña anota lo que fía, cobra con un código y el pago se anota solo. El cliente ve su cuenta desde su celular.";
 const GUION = path.join(VIDEO, "guion.json");
 
