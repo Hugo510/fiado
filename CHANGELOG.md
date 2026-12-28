@@ -4,6 +4,12 @@ Los cambios notables de Fiado se anotan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
 
+## [Unreleased]
+
+### Documentación
+
+- **Estado dormido en AWS:** `docs/despliegue.md` explica qué se apagó el 28 de diciembre de 2026 (el programador del día de pago y las acciones de las alarmas), el riesgo de reactivarlo con un `cdk deploy` y cómo despertarlo o volver a dormirlo.
+
 ## [1.0.0] - 2026-12-15
 
 Entrega al Hackatón México 2026.
@@ -30,4 +36,5 @@ Entrega al Hackatón México 2026.
 
 - **Alta de tiendas** con su propia CLABE: está hecha y detrás del interruptor `selfServiceStores`, apagado. Falta probarla con Cognito y pey reales antes de encenderla.
 
+[Unreleased]: https://github.com/Hugo510/fiado/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/Hugo510/fiado/releases/tag/v1.0.0

@@ -10,6 +10,82 @@ Este documento no trae ningún valor real. Todo lo que va entre `<...>` es un ma
 
 Los comandos están en una sola línea para que funcionen igual en PowerShell y en bash.
 
+## Estado actual: dormido (desde el 28 dic 2026)
+
+Fiado sigue desplegado, pero ya no cobra solo. Lee esta sección antes de volver a desplegar.
+
+**Qué se apagó.** El 28 de diciembre de 2026, en la tienda normal (`FiadoApi`):
+
+- El programador del día de pago (EventBridge Scheduler, cada 15 minutos) quedó en `DISABLED`. La función del día de pago ya no se ejecuta.
+- Las acciones de las cinco alarmas de CloudWatch están desactivadas. Las alarmas siguen evaluando sus métricas, pero ya no avisan al tema de SNS.
+
+**Por qué.** Para que no salgan cobros automáticos a pey después del hackatón.
+
+**Qué sigue en línea.** El sitio y la API. Se puede entrar, anotar y cobrar a mano, y el webhook sigue recibiendo los avisos de pey.
+
+> [!WARNING]
+> El cambio se hizo con la CLI de AWS, fuera de CloudFormation, así que la plantilla de `FiadoApi` sigue diciendo que el programador está encendido y que las alarmas avisan. Un `cdk deploy` de `FiadoApi` que toque el programador o las alarmas puede reactivarlos sin avisar. Antes de desplegar, decide si quieres despertarlo. Si no quieres, revisa el estado al terminar el despliegue con los comandos de «Comprobar el estado» y, si algo se encendió, vuelve a dormirlo.
+
+Los comandos de esta sección son para PowerShell y se ejecutan en la misma terminal, en orden. No traen ningún nombre de la cuenta: los buscan en el momento.
+
+### Buscar los nombres
+
+```powershell
+$env:AWS_PROFILE = "fiado"
+$env:AWS_DEFAULT_REGION = "us-east-2"
+$schedule = aws scheduler list-schedules --name-prefix FiadoApi- --query "Schedules[?contains(Name, 'PaydaySchedule')].Name" --output text
+$alarms = (aws cloudwatch describe-alarms --alarm-name-prefix FiadoApi- --query "MetricAlarms[].AlarmName" --output text) -split "\s+" | Where-Object { $_ }
+$schedule
+$alarms
+```
+
+Deben salir un nombre de programador y cinco de alarmas. Si sale otra cantidad, no sigas: revisa la sesión (`aws sts get-caller-identity`), la región y que `FiadoApi` siga desplegado. Si la sesión venció, entra de nuevo con `aws login --profile fiado`.
+
+El prefijo `FiadoApi-` deja fuera a la variante de demostración (`FiadoDemoApi-`), que tiene su propio programador y sus propias alarmas. Estos comandos no la tocan.
+
+### Comprobar el estado
+
+```powershell
+aws scheduler get-schedule --name $schedule --query "{Estado:State,Expresion:ScheduleExpression,Zona:ScheduleExpressionTimezone,Ventana:FlexibleTimeWindow.Mode,Reintentos:Target.RetryPolicy}"
+aws cloudwatch describe-alarms --alarm-names $alarms --query "MetricAlarms[].[AlarmName,ActionsEnabled]" --output table
+```
+
+Dormido: `Estado` dice `DISABLED` y las cinco alarmas dicen `False`. Despierto: `ENABLED` y `True`.
+
+### Cómo despertarlo
+
+`update-schedule` no cambia un solo campo: sustituye toda la configuración del programador, y lo que no se manda regresa a su valor por defecto ([update-schedule](https://docs.aws.amazon.com/cli/latest/reference/scheduler/update-schedule.html), consultado el 28 de diciembre de 2026). Por eso se lee primero la configuración actual con `get-schedule` y se reenvía completa (expresión, zona horaria, ventana, descripción y destino con su cola de fallos y sus reintentos), cambiando solo el estado. `to_string` la entrega como JSON en ASCII, para que los acentos de la descripción no se dañen en el camino.
+
+```powershell
+$state = "ENABLED"
+$file = Join-Path $env:TEMP "fiado-schedule.json"
+aws scheduler get-schedule --name $schedule --query "to_string({Name:Name,GroupName:GroupName,ScheduleExpression:ScheduleExpression,ScheduleExpressionTimezone:ScheduleExpressionTimezone,FlexibleTimeWindow:FlexibleTimeWindow,Description:Description,ActionAfterCompletion:ActionAfterCompletion,Target:Target,State:'$state'})" --output text | Set-Content -Encoding ascii $file
+aws scheduler update-schedule --cli-input-json "file://$file"
+Remove-Item $file
+aws cloudwatch enable-alarm-actions --alarm-names $alarms
+```
+
+Después repite «Comprobar el estado»: además de `ENABLED`, la expresión debe seguir en `rate(15 minutes)`, la ventana en `OFF` y los reintentos como estaban.
+
+Al despertarlo, el programador vuelve a correr cada 15 minutos y manda los cobros de los clientes que tengan día de pago. Revisa antes en la aplicación quién tiene uno.
+
+### Cómo volver a dormirlo
+
+Lo mismo, con `DISABLED` y `disable-alarm-actions`:
+
+```powershell
+$state = "DISABLED"
+$file = Join-Path $env:TEMP "fiado-schedule.json"
+aws scheduler get-schedule --name $schedule --query "to_string({Name:Name,GroupName:GroupName,ScheduleExpression:ScheduleExpression,ScheduleExpressionTimezone:ScheduleExpressionTimezone,FlexibleTimeWindow:FlexibleTimeWindow,Description:Description,ActionAfterCompletion:ActionAfterCompletion,Target:Target,State:'$state'})" --output text | Set-Content -Encoding ascii $file
+aws scheduler update-schedule --cli-input-json "file://$file"
+Remove-Item $file
+aws cloudwatch disable-alarm-actions --alarm-names $alarms
+```
+
+### Respaldo de los datos
+
+Antes de dormirlo se sacó un respaldo de los datos. Está guardado fuera de este repositorio.
+
 ## Lo que se despliega
 
 Cada variante son cuatro stacks. La de demostración usa los mismos, con otro nombre (`FiadoDemoData`, `FiadoDemoAuth`, `FiadoDemoApi`, `FiadoDemoWeb`) y sus propios recursos: no comparte nada con la normal.
